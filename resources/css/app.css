@@ -1,0 +1,61 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600&display=swap');
+@import 'tailwindcss';
+
+@source '../js/**/*.vue';
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'DM Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --color-atlas-50: #e8f8fa;
+    --color-atlas-100: #c9eff2;
+    --color-atlas-500: #00aebe;
+    --color-atlas-600: #0097a8;
+    --color-atlas-700: #007987;
+    --color-atlas-950: #064d56;
+}
+
+:root {
+    color-scheme: light;
+    font-family: var(--font-sans);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    background: #f4f8f8;
+    color: #18313a;
+}
+
+h1 {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    color: #183b43;
+}
+
+table thead {
+    background: #f7f9f9;
+    color: #28414a;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+    accent-color: var(--color-atlas-600);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+    border-color: var(--color-atlas-500);
+    outline-color: var(--color-atlas-100);
+}
+
+body {
+    min-width: 320px;
+    min-height: 100vh;
+    margin: 0;
+}
+
+button,
+input,
+select {
+    font: inherit;
+}

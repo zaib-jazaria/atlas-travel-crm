@@ -1,0 +1,123 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
+
+class EmployeeController extends Controller
+{
+    public function create(Request $request): InertiaResponse
+    {
+        $this->authorizeManage($request);
+
+        return $this->form($request);
+    }
+
+    public function edit(Request $request, string $id): InertiaResponse
+    {
+        $this->authorizeManage($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail();
+
+        return $this->form($request, $employee);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $this->authorizeManage($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $data = $this->validated($request, $companyId);
+        DB::table('AtlasEmployee')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
+            ...$data, 'createdAt' => now(), 'updatedAt' => now()]);
+
+        return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])->with('success', 'Employee added.');
+    }
+
+    public function update(Request $request, string $id): RedirectResponse
+    {
+        $this->authorizeManage($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail();
+        $data = $this->validated($request, $companyId, $id);
+        if ($employee->employmentStatus === 'TERMINATED' && $data['employmentStatus'] !== 'TERMINATED') {
+            throw ValidationException::withMessages(['employmentStatus' => 'Terminated employee records are retained for payroll audit and cannot be reactivated here.']);
+        }
+        DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)
+            ->update([...$data, 'updatedAt' => now()]);
+
+        return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])->with('success', 'Employee updated.');
+    }
+
+    private function form(Request $request, ?object $employee = null): InertiaResponse
+    {
+        $companyId = $request->attributes->get('atlas.company')->id;
+
+        return Inertia::render('Hr/EmployeeForm', [
+            'employee' => $employee,
+            'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)
+                ->orderByDesc('isHeadOffice')->orderBy('name')->get(['id', 'code', 'name', 'isHeadOffice']),
+            'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
+                ->orderBy('name')->get(['id', 'name']),
+        ]);
+    }
+
+    private function validated(Request $request, string $companyId, ?string $id = null): array
+    {
+        $data = $request->validate([
+            'employeeNo' => ['required', 'string', 'max:50', Rule::unique('AtlasEmployee', 'employeeNo')->where('accountBookId', $companyId)->ignore($id)],
+            'fullName' => ['required', 'string', 'max:160'],
+            'employmentStatus' => ['required', Rule::in(['ACTIVE', 'ON_LEAVE', 'TERMINATED'])],
+            'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)],
+            'startDate' => ['nullable', 'date_format:Y-m-d'], 'endDate' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:startDate'],
+            'department' => ['nullable', 'string', 'max:100'], 'jobTitle' => ['nullable', 'string', 'max:120'],
+            'managerUserId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true)],
+            'basicSalary' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'fixedAllowance' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'identityNumber' => ['nullable', 'string', 'max:40'], 'taxNumber' => ['nullable', 'string', 'max:40'],
+            'epfNumber' => ['nullable', 'string', 'max:40'], 'socsoNumber' => ['nullable', 'string', 'max:40'],
+            'eisNumber' => ['nullable', 'string', 'max:40'], 'countryCode' => ['nullable', 'string', 'size:2'],
+            'citizenship' => ['required', 'string', 'size:2'], 'dateOfBirth' => ['nullable', 'date_format:Y-m-d'],
+            'oldIdentityNumber' => ['nullable', 'string', 'max:40'], 'passportNumber' => ['nullable', 'string', 'max:40'],
+        ]);
+        if ($data['employmentStatus'] === 'TERMINATED' && empty($data['endDate'])) {
+            throw ValidationException::withMessages(['endDate' => 'Enter the employee end date before marking the record terminated.']);
+        }
+        if (trim($data['fullName']) === '') {
+            throw ValidationException::withMessages(['fullName' => 'Enter the employee name.']);
+        }
+        $headOfficeId = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)
+            ->where('isHeadOffice', true)->value('id');
+
+        return [
+            ...$data,
+            'employeeNo' => strtoupper(trim($data['employeeNo'])), 'fullName' => trim($data['fullName']),
+            'startDate' => $data['startDate'] ?? null, 'endDate' => $data['endDate'] ?? null,
+            'department' => isset($data['department']) ? trim($data['department']) : null,
+            'jobTitle' => isset($data['jobTitle']) ? trim($data['jobTitle']) : null,
+            'basicSalary' => $data['basicSalary'] ?? null, 'fixedAllowance' => $data['fixedAllowance'] ?? 0,
+            'dateOfBirth' => $data['dateOfBirth'] ?? null,
+            'identityNumber' => trim($data['identityNumber'] ?? '') ?: null,
+            'taxNumber' => trim($data['taxNumber'] ?? '') ?: null,
+            'epfNumber' => trim($data['epfNumber'] ?? '') ?: null,
+            'socsoNumber' => trim($data['socsoNumber'] ?? '') ?: null,
+            'eisNumber' => trim($data['eisNumber'] ?? '') ?: null,
+            'countryCode' => strtoupper(trim($data['countryCode'] ?? '')) ?: null,
+            'citizenship' => strtoupper($data['citizenship']),
+            'oldIdentityNumber' => trim($data['oldIdentityNumber'] ?? '') ?: null,
+            'passportNumber' => trim($data['passportNumber'] ?? '') ?: null,
+            'branchId' => $data['branchId'] ?: $headOfficeId,
+        ];
+    }
+
+    private function authorizeManage(Request $request): void
+    {
+        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true), 403);
+    }
+}

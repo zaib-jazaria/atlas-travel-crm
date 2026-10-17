@@ -1,0 +1,43 @@
+<?php
+
+namespace App\Providers;
+
+use App\Models\User;
+use App\Policies\AtlasAccessPolicy;
+use App\Services\Assistant\GeminiModelClient;
+use App\Services\Assistant\ModelClient;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * Register any application services.
+     */
+    public function register(): void
+    {
+        $this->app->bind(ModelClient::class, GeminiModelClient::class);
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(): void
+    {
+        foreach (['view-financial-ledger', 'manage-financial-ledger', 'override-commission', 'manage-visa-pipeline', 'use-assistant'] as $ability) {
+            Gate::define($ability, static fn (User $user): bool => app(AtlasAccessPolicy::class)->allows($user, $ability));
+        }
+        RateLimiter::for('assistant-conversations', fn (Request $request): Limit => Limit::perMinute(5)->by($this->assistantLimitKey($request)));
+        RateLimiter::for('assistant-messages', fn (Request $request): Limit => Limit::perMinute(15)->by($this->assistantLimitKey($request)));
+        RateLimiter::for('assistant-uploads', fn (Request $request): Limit => Limit::perMinute(6)->by($this->assistantLimitKey($request)));
+        RateLimiter::for('assistant-approvals', fn (Request $request): Limit => Limit::perMinute(10)->by($this->assistantLimitKey($request)));
+    }
+
+    private function assistantLimitKey(Request $request): string
+    {
+        return ($request->user()?->id ?? $request->ip()).'|'.($request->attributes->get('atlas.company')->id ?? 'none');
+    }
+}

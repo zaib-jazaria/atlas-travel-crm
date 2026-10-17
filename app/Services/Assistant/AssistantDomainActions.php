@@ -1,0 +1,599 @@
+<?php
+
+namespace App\Services\Assistant;
+
+use App\Services\Finance\GeneralLedgerService;
+use App\Services\Hr\LeaveWorkflowService;
+use App\Services\Travel\BookingConfirmationService;
+use App\Services\Travel\BookingQuotationService;
+use App\Support\TravelReceiptPosting;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+final class AssistantDomainActions
+{
+    public function __construct(
+        private BookingQuotationService $quotations,
+        private BookingConfirmationService $confirmation,
+        private LeaveWorkflowService $leave,
+        private TravelReceiptPosting $receipts,
+    ) {}
+
+    public function authorize(string $name, AssistantActor $actor, array $arguments): void
+    {
+        if (in_array($name, ['assistant.help.v1', 'assistant.unsupported.v1', 'booking.search.v1', 'booking.details.v1', 'leave.balance.v1'], true)) {
+            return;
+        }
+        if ($name === 'payment.outstanding.v1') {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+
+            return;
+        }
+        if ($actor->role === 'VIEWER') {
+            abort(403);
+        }
+        if (in_array($name, ['booking.create_quote.v1', 'booking.confirm.v1'], true)) {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+        }
+        if ($name === 'payment.record_receipt.v1') {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+        }
+        if ($name === 'leave.pending.v1' || $name === 'leave.decide.v1') {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+        }
+        if ($name === 'leave.apply.v1') {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function validate(string $name, AssistantActor $actor, array $arguments, ?string $messageId): array
+    {
+        $arguments = array_intersect_key($arguments, array_flip(match ($name) {
+            'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1' => ['query', 'bookingReference'],
+            'leave.balance.v1' => ['employeeName'], 'booking.create_quote.v1' => ['customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId'],
+            'booking.confirm.v1' => ['bookingReference', 'bookingId'],
+            'payment.record_receipt.v1' => ['bookingReference', 'amount', 'date', 'method', 'reference', 'notes', 'attachmentId'],
+            'leave.apply.v1' => ['employeeName', 'leaveType', 'startDate', 'endDate', 'reason', 'attachmentId'],
+            'leave.decide.v1' => ['employeeName', 'leaveType', 'startDate', 'decision', 'requestId'],
+            default => [],
+        }));
+
+        return match ($name) {
+            'booking.create_quote.v1' => $this->validateQuote($actor, $arguments),
+            'booking.confirm.v1' => $this->validateConfirm($actor, $arguments),
+            'payment.record_receipt.v1' => $this->validateReceipt($actor, $arguments, $messageId),
+            'leave.apply.v1' => $this->validateLeave($actor, $arguments, $messageId),
+            'leave.decide.v1' => $this->validateLeaveDecision($actor, $arguments),
+            default => $arguments,
+        };
+    }
+
+    /** @return array<string, mixed> */
+    public function preview(string $name, AssistantActor $actor, array $arguments): array
+    {
+        return match ($name) {
+            'booking.create_quote.v1' => $this->quotePreview($actor, $arguments),
+            'booking.confirm.v1' => $this->confirmPreview($actor, $arguments),
+            'payment.record_receipt.v1' => $this->receiptPreview($actor, $arguments),
+            'leave.apply.v1' => $this->leavePreview($actor, $arguments),
+            'leave.decide.v1' => $this->leaveDecisionPreview($actor, $arguments),
+            default => ['title' => 'Review action', 'summary' => 'Atlas will validate the requested change before execution.'],
+        };
+    }
+
+    /** @return array<string, mixed> */
+    public function fingerprint(string $name, AssistantActor $actor, array $arguments): array
+    {
+        if ($name === 'booking.create_quote.v1') {
+            $package = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('id', $arguments['packageId'] ?? '')->first();
+            $departure = ! empty($arguments['departureId']) ? DB::table('TravelDeparture')->where('accountBookId', $actor->companyId)
+                ->where('id', $arguments['departureId'])->first() : null;
+
+            return ['action' => $name, 'package_id' => $package->id ?? null,
+                'package_hash' => $package ? hash('sha256', json_encode((array) $package)) : null,
+                'departure_id' => $departure->id ?? null, 'departure_hash' => $departure ? hash('sha256', json_encode((array) $departure)) : null];
+        }
+        $row = match ($name) {
+            'booking.confirm.v1' => DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first(),
+            'payment.record_receipt.v1' => DB::table('CustomerInvoice')->where('accountBookId', $actor->companyId)->where('id', $arguments['invoiceId'])->first(),
+            'leave.apply.v1' => DB::table('AtlasEmployee')->where('accountBookId', $actor->companyId)->where('id', $arguments['employeeId'])->first(),
+            'leave.decide.v1' => DB::table('AtlasHrLeaveRequest')->where('accountBookId', $actor->companyId)->where('id', $arguments['requestId'])->first(),
+            default => null,
+        };
+        $revision = match ($name) {
+            'booking.confirm.v1' => ['quote_revision' => DB::table('TravelQuoteRevision')->where('bookingId', $arguments['bookingId'])->orderByDesc('version')->value('status')],
+            'payment.record_receipt.v1' => ['balance_cents' => $row ? GeneralLedgerService::toCents((string) $row->balance) : null],
+            'leave.apply.v1' => ['employment_status' => $row->employmentStatus ?? null, 'start_date' => $row->startDate ?? null],
+            'leave.decide.v1' => ['status' => $row->status ?? null, 'approval_step' => $row->approvalStep ?? null],
+            default => [],
+        };
+
+        return ['action' => $name, 'target_id' => $row->id ?? null, 'target_hash' => $row ? hash('sha256', json_encode((array) $row)) : null, ...$revision];
+    }
+
+    /** @return array<string, mixed> */
+    public function execute(string $name, AssistantActor $actor, array $arguments, string $idempotencyKey): array
+    {
+        return match ($name) {
+            'booking.create_quote.v1' => $this->executeQuote($actor, $arguments),
+            'booking.confirm.v1' => $this->confirmation->confirm($actor->companyId, $actor->user->id, $actor->role, $arguments['bookingId']),
+            'payment.record_receipt.v1' => $this->executeReceipt($actor, $arguments, $idempotencyKey),
+            'leave.apply.v1' => $this->executeLeave($actor, $arguments),
+            'leave.decide.v1' => $this->leave->decide($actor->companyId, $actor->user->id, $actor->role, $arguments['requestId'], $arguments['decision']),
+            default => throw new \RuntimeException('Read-only actions cannot be executed as proposals.'),
+        };
+    }
+
+    /** @return array<string, mixed> */
+    public function read(string $name, AssistantActor $actor, array $arguments): array
+    {
+        return match ($name) {
+            'booking.search.v1' => $this->searchBookings($actor, (string) ($arguments['query'] ?? '')),
+            'booking.details.v1' => $this->bookingDetails($actor, (string) ($arguments['bookingReference'] ?? $arguments['query'] ?? '')),
+            'payment.outstanding.v1' => $this->outstanding($actor, (string) ($arguments['query'] ?? '')),
+            'leave.balance.v1' => $this->leave->balance($actor->companyId, $actor->user->id, $actor->role, $arguments['employeeName'] ?? null),
+            'leave.pending.v1' => ['requests' => $this->leave->pending($actor->companyId, $actor->user->id, $actor->role)],
+            'assistant.help.v1' => ['help' => 'Try: search a booking, show its outstanding balance, prepare a quotation, apply for leave, or show leave awaiting your review. Changes are prepared for review and require approval before they are saved.'],
+            default => ['unsupported' => true, 'help' => 'I can help with bookings, booking payments and leave requests. Please restate the request using one of those workflows.'],
+        };
+    }
+
+    private function validateQuote(AssistantActor $actor, array $arguments): array
+    {
+        $missing = [];
+        $customerName = trim((string) ($arguments['customerName'] ?? ''));
+        if ($customerName === '') {
+            $missing[] = 'customerName';
+        }
+        $packageName = trim((string) ($arguments['packageName'] ?? ''));
+        $package = null;
+        if ($packageName !== '') {
+            $matches = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('active', true)
+                ->whereRaw('LOWER(name) = ?', [mb_strtolower($packageName)])->limit(2)->get();
+            if ($matches->count() === 1) {
+                $package = $matches->first();
+            } elseif ($matches->isEmpty()) {
+                $candidates = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('active', true)
+                    ->where(fn ($query) => $query->where('name', 'like', '%'.$packageName.'%')->orWhere('destination', 'like', '%'.$packageName.'%'))
+                    ->limit(5)->get(['name', 'destination'])->map(fn ($row) => ['package' => $row->name, 'destination' => $row->destination])->all();
+                $missing[] = 'packageName';
+                $arguments['_candidate_selections'] = $candidates;
+            } else {
+                $missing[] = 'packageName';
+            }
+        } else {
+            $missing[] = 'packageName';
+        }
+        if (! isset($arguments['travelers']) || filter_var($arguments['travelers'], FILTER_VALIDATE_INT) === false || (int) $arguments['travelers'] < 1 || (int) $arguments['travelers'] > 50) {
+            $missing[] = 'travelers';
+        }
+        $arguments['_missing_fields'] = array_values(array_unique($missing));
+        if ($package) {
+            $arguments['packageId'] = $package->id;
+            $arguments['packageName'] = $package->name;
+        }
+        if (! $missing) {
+            $arguments = $this->quotations->validate([
+                'customerName' => $customerName, 'customerEmail' => $arguments['customerEmail'] ?? null, 'customerPhone' => $arguments['customerPhone'] ?? null,
+                'packageId' => $package->id, 'departureDate' => $arguments['departureDate'] ?? null, 'departureId' => $arguments['departureId'] ?? null,
+                'travelers' => (int) $arguments['travelers'], 'sellUnitPrice' => $arguments['sellUnitPrice'] ?? null,
+                'extraItems' => $arguments['extraItems'] ?? [], 'enquiryId' => $arguments['enquiryId'] ?? null,
+            ]);
+            $arguments['packageName'] = $package->name;
+        }
+
+        return $arguments;
+    }
+
+    private function validateConfirm(AssistantActor $actor, array $arguments): array
+    {
+        $reference = trim((string) ($arguments['bookingReference'] ?? ''));
+        if ($reference === '') {
+            $arguments['_missing_fields'] = ['bookingReference'];
+
+            return $arguments;
+        }
+        $query = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('reference', $reference)
+            ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('salesUserId', $actor->user->id));
+        $rows = $query->limit(2)->get(['id', 'status', 'reference']);
+        if ($rows->count() !== 1) {
+            $arguments['_missing_fields'] = ['bookingReference'];
+            $arguments['_candidate_selections'] = $rows->map(fn ($row) => ['reference' => $row->reference, 'status' => $row->status])->all();
+
+            return $arguments;
+        }
+        $booking = $rows->first();
+        $arguments['bookingId'] = $booking->id;
+        if ($booking->status !== 'QUOTED') {
+            throw ValidationException::withMessages(['bookingReference' => 'Only an open quotation can be confirmed.']);
+        }
+        $latest = DB::table('TravelQuoteRevision')->where('bookingId', $booking->id)->orderByDesc('version')->value('status');
+        if ($latest && $latest !== 'ACCEPTED') {
+            throw ValidationException::withMessages(['bookingReference' => 'The latest customer quotation must be accepted first.']);
+        }
+
+        return $arguments;
+    }
+
+    private function validateReceipt(AssistantActor $actor, array $arguments, ?string $messageId): array
+    {
+        $reference = trim((string) ($arguments['bookingReference'] ?? ''));
+        $missing = [];
+        if ($reference === '') {
+            $missing[] = 'bookingReference';
+        }
+        $booking = $reference === '' ? null : DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('reference', $reference)
+            ->when($actor->role === 'CLERK', fn ($query) => $query->where('salesUserId', $actor->user->id))->first();
+        if (! $booking) {
+            $missing[] = 'bookingReference';
+        } elseif ($booking->status !== 'CONFIRMED' || ! $booking->financeInvoiceId) {
+            throw ValidationException::withMessages(['bookingReference' => 'A confirmed booking with a Finance invoice is required.']);
+        }
+        if (! isset($arguments['amount']) || ! is_numeric($arguments['amount']) || (float) $arguments['amount'] <= 0
+            || preg_match('/^\d+(?:\.\d{1,2})?$/D', (string) $arguments['amount']) !== 1) {
+            $missing[] = 'amount';
+        }
+        $date = $arguments['date'] ?? null;
+        if (! is_string($date) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) || ! Carbon::canBeCreatedFromFormat($date, 'Y-m-d')) {
+            $date = now('Asia/Kuala_Lumpur')->toDateString();
+        }
+        $arguments['date'] = $date;
+        if (! in_array($arguments['method'] ?? null, ['CASH', 'BANK', 'CHEQUE', 'CARD', 'EFT', 'OTHER'], true)) {
+            $missing[] = 'method';
+        }
+        $attachment = $this->messageAttachment($actor, $messageId, $arguments['attachmentId'] ?? null);
+        if (! $attachment || ! in_array($attachment->mime_type, ['application/pdf', 'image/png', 'image/jpeg'], true)) {
+            $missing[] = 'payment proof (PDF, PNG or JPG)';
+        } else {
+            $arguments['attachmentId'] = $attachment->id;
+        }
+        if ($booking && is_numeric($arguments['amount'] ?? null)) {
+            $invoice = DB::table('CustomerInvoice')->where('accountBookId', $actor->companyId)->where('id', $booking->financeInvoiceId)->first();
+            if (! $invoice) {
+                throw ValidationException::withMessages(['bookingReference' => 'The Finance invoice could not be found.']);
+            }
+            if (GeneralLedgerService::toCents((string) $arguments['amount']) > GeneralLedgerService::toCents((string) $invoice->balance)) {
+                throw ValidationException::withMessages(['amount' => 'Receipt amount exceeds the current invoice balance.']);
+            }
+            $arguments['bookingId'] = $booking->id;
+            $arguments['invoiceId'] = $invoice->id;
+            $arguments['customerId'] = $invoice->customerId;
+        }
+        $arguments['_missing_fields'] = array_values(array_unique($missing));
+
+        return $arguments;
+    }
+
+    private function validateLeave(AssistantActor $actor, array $arguments, ?string $messageId): array
+    {
+        $missing = [];
+        $employee = $this->resolveEmployee($actor, $arguments['employeeName'] ?? null);
+        if (! $employee) {
+            $missing[] = 'employeeName';
+        } else {
+            $arguments['employeeId'] = $employee->id;
+        }
+        foreach (['leaveType', 'startDate', 'endDate'] as $field) {
+            if (! is_string($arguments[$field] ?? null) || trim($arguments[$field]) === '') {
+                $missing[] = $field;
+            }
+        }
+        if (isset($arguments['startDate'], $arguments['endDate'])
+            && Carbon::canBeCreatedFromFormat((string) $arguments['startDate'], 'Y-m-d')
+            && Carbon::canBeCreatedFromFormat((string) $arguments['endDate'], 'Y-m-d')) {
+            if ($arguments['endDate'] < $arguments['startDate']) {
+                throw ValidationException::withMessages(['endDate' => 'The end date must be on or after the start date.']);
+            }
+        }
+        $attachment = $this->messageAttachment($actor, $messageId, $arguments['attachmentId'] ?? null);
+        if ($attachment) {
+            $arguments['attachmentId'] = $attachment->id;
+        }
+        $approval = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-approval')->value('data');
+        $approval = is_string($approval) ? json_decode($approval, true) : $approval;
+        if (($approval['requireReason'] ?? false) && ! trim((string) ($arguments['reason'] ?? ''))) {
+            $missing[] = 'reason';
+        }
+        $policies = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-policies')->value('data');
+        $policies = is_string($policies) ? json_decode($policies, true) : $policies;
+        $policy = collect($policies['policies'] ?? [])->first(fn ($item) => strcasecmp((string) ($item['name'] ?? ''), (string) ($arguments['leaveType'] ?? '')) === 0);
+        if (($policy['attachmentRequired'] ?? false) && ! $attachment) {
+            $missing[] = 'attachment';
+        }
+        if ($missing === []) {
+            $this->leave->validateApplication($actor->companyId, $actor->user->id, $actor->role, [
+                'employeeId' => $arguments['employeeId'], 'leaveType' => $arguments['leaveType'],
+                'startDate' => $arguments['startDate'], 'endDate' => $arguments['endDate'], 'reason' => $arguments['reason'] ?? null,
+            ], $attachment !== null);
+        }
+        $arguments['_missing_fields'] = array_values(array_unique($missing));
+
+        return $arguments;
+    }
+
+    private function validateLeaveDecision(AssistantActor $actor, array $arguments): array
+    {
+        $decision = strtoupper((string) ($arguments['decision'] ?? ''));
+        if (! in_array($decision, ['APPROVED', 'REJECTED'], true)) {
+            $arguments['_missing_fields'] = ['decision'];
+
+            return $arguments;
+        }
+        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+            ->where('leave.accountBookId', $actor->companyId)->where('employee.accountBookId', $actor->companyId)
+            ->where('leave.status', 'PENDING')->where('employee.userId', '<>', $actor->user->id);
+        if (! empty($arguments['requestId'])) {
+            $query->where('leave.id', $arguments['requestId']);
+        } else {
+            if (! empty($arguments['employeeName'])) {
+                $query->whereRaw('LOWER(employee.fullName) = ?', [mb_strtolower(trim($arguments['employeeName']))]);
+            }
+            if (! empty($arguments['leaveType'])) {
+                $query->whereRaw('LOWER(leave.leaveType) = ?', [mb_strtolower(trim($arguments['leaveType']))]);
+            }
+            if (! empty($arguments['startDate'])) {
+                $query->whereDate('leave.startDate', $arguments['startDate']);
+            }
+        }
+        $rows = $query->limit(3)->get(['leave.id', 'leave.leaveType', 'leave.startDate', 'leave.endDate', 'leave.status', 'employee.fullName', 'employee.userId', 'employee.managerUserId']);
+        $authorized = $rows->filter(function ($row) use ($actor): bool {
+            $settings = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-approval')->value('data');
+            $settings = is_string($settings) ? json_decode($settings, true) : $settings;
+            $roles = collect($settings['steps'] ?? [])->pluck('role')->all();
+            $role = $roles[(int) (DB::table('AtlasHrLeaveRequest')->where('id', $row->id)->value('approvalStep') ?? 0)] ?? 'ADMIN';
+
+            return match ($role) {
+                'DIRECT_MANAGER' => $row->managerUserId === $actor->user->id,
+                'OWNER' => $actor->role === 'OWNER',
+                default => in_array($actor->role, ['OWNER', 'ADMIN'], true),
+            };
+        });
+        if ($authorized->count() !== 1) {
+            $arguments['_candidate_selections'] = $authorized->map(fn ($row) => [
+                'requestId' => $row->id, 'employeeName' => $row->fullName, 'leaveType' => $row->leaveType, 'startDate' => $row->startDate, 'endDate' => $row->endDate,
+            ])->all();
+            $arguments['_missing_fields'] = ['leave request'];
+
+            return $arguments;
+        }
+        $arguments['requestId'] = $authorized->first()->id;
+        $arguments['decision'] = $decision;
+
+        return $arguments;
+    }
+
+    private function quotePreview(AssistantActor $actor, array $arguments): array
+    {
+        if (($arguments['_missing_fields'] ?? []) !== []) {
+            return ['title' => 'Quotation details needed', 'summary' => 'Complete the highlighted fields before this quotation can be reviewed.'];
+        }
+        $package = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('id', $arguments['packageId'])->first();
+        $unit = (int) round((float) ($arguments['sellUnitPrice'] ?? $package->promoPrice ?? $package->listPrice) * 100);
+        $travelers = (int) $arguments['travelers'];
+        $extras = collect($arguments['extraItems'] ?? [])->sum(fn ($item) => (int) round((float) $item['quantity'] * (float) $item['unitPrice'] * (! empty($item['perTraveler']) ? $travelers : 1) * 100));
+
+        return ['title' => 'Create booking quotation', 'summary' => "Prepare a quote for {$arguments['customerName']} for {$package->name}.",
+            'customer' => ['name' => $arguments['customerName'], 'email' => $arguments['customerEmail'] ?? null, 'phone' => $arguments['customerPhone'] ?? null],
+            'package' => ['name' => $package->name, 'departure_date' => $arguments['departureDate'] ?? null],
+            'travelers' => $travelers, 'unit_price_myr' => number_format($unit / 100, 2, '.', ''),
+            'extras_myr' => number_format($extras / 100, 2, '.', ''), 'total_myr' => number_format(($unit * $travelers + $extras) / 100, 2, '.', ''),
+            'side_effects' => ['Save a QUOTED booking, match or create the travel customer, update linked enquiry when present.'],
+            'warnings' => ['Customer acceptance and booking confirmation are separate steps; no Finance invoice is created by this quotation.']];
+    }
+
+    private function confirmPreview(AssistantActor $actor, array $arguments): array
+    {
+        if (($arguments['_missing_fields'] ?? []) !== []) {
+            return ['title' => 'Booking selection needed', 'summary' => 'Choose one authorized open quotation before continuing.'];
+        }
+        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+            ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'booking.status', 'booking.total', 'booking.travelers', 'booking.requestedDepartureDate', 'customer.name', 'package.name as package']);
+
+        return ['title' => 'Confirm booking '.$row->reference, 'summary' => "Confirm {$row->package} for {$row->name}.",
+            'booking' => ['reference' => $row->reference, 'status' => $row->status, 'travelers' => $row->travelers, 'departure_date' => $row->requestedDepartureDate],
+            'total_myr' => number_format((float) $row->total, 2),
+            'side_effects' => ['Confirm booking, create or reuse the departure date, mark linked enquiry won, synchronize Finance invoice and commission.'],
+            'warnings' => ['The latest customer quote must already be accepted; seats and invoice synchronization will be rechecked.']];
+    }
+
+    private function receiptPreview(AssistantActor $actor, array $arguments): array
+    {
+        if (($arguments['_missing_fields'] ?? []) !== []) {
+            return ['title' => 'Payment receipt details needed', 'summary' => 'Provide the confirmed booking, amount, method and attach the payment slip.'];
+        }
+        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')->where('booking.accountBookId', $actor->companyId)
+            ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'customer.name', 'invoice.number', 'invoice.balance']);
+        $attachment = DB::table('atlas_ai_attachments')->where('id', $arguments['attachmentId'])->first(['original_name']);
+
+        return ['title' => 'Record customer payment received', 'summary' => "Record payment for booking {$row->reference}.",
+            'booking' => $row->reference, 'invoice' => $row->number, 'customer' => $row->name,
+            'outstanding_myr' => number_format((float) $row->balance, 2), 'amount_myr' => number_format((float) $arguments['amount'], 2),
+            'date' => $arguments['date'], 'method' => $arguments['method'], 'reference' => $arguments['reference'] ?? null, 'proof' => $attachment?->original_name,
+            'side_effects' => ['Post a Finance customer receipt and balanced journal, apply it to the invoice, and record the Travel payment.'],
+            'warnings' => ['This records a payment Atlas has already received. It does not initiate a bank transfer or charge a card.']];
+    }
+
+    private function leavePreview(AssistantActor $actor, array $arguments): array
+    {
+        if (($arguments['_missing_fields'] ?? []) !== []) {
+            return ['title' => 'Leave application details needed', 'summary' => 'Complete the employee, leave type and dates before review.'];
+        }
+        $employee = DB::table('AtlasEmployee')->where('accountBookId', $actor->companyId)->where('id', $arguments['employeeId'])->first();
+        $workingDays = $this->leave->workingDays($arguments['startDate'], $arguments['endDate']);
+        $attachment = ! empty($arguments['attachmentId']) ? DB::table('atlas_ai_attachments')->where('account_book_id', $actor->companyId)
+            ->where('id', $arguments['attachmentId'])->first(['original_name']) : null;
+        $balance = $this->leave->balance($actor->companyId, $employee->userId ?? '', 'OWNER', $employee->fullName);
+
+        return ['title' => 'Submit leave application', 'summary' => "Submit {$arguments['leaveType']} leave for {$employee->fullName}.",
+            'employee' => $employee->fullName, 'leave_type' => $arguments['leaveType'], 'start_date' => $arguments['startDate'], 'end_date' => $arguments['endDate'],
+            'working_days' => $workingDays, 'remaining_entitlement' => $balance['balances'] ?? [],
+            'reason' => $arguments['reason'] ?? null, 'attachment' => $attachment?->original_name,
+            'side_effects' => ['Create a leave request under configured policy and approval steps.'],
+            'warnings' => ['The leave request remains subject to the company approval workflow.']];
+    }
+
+    private function leaveDecisionPreview(AssistantActor $actor, array $arguments): array
+    {
+        if (($arguments['_missing_fields'] ?? []) !== []) {
+            return ['title' => 'Leave request selection needed', 'summary' => 'Choose one leave request that you are authorized to review.'];
+        }
+        $row = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+            ->where('leave.accountBookId', $actor->companyId)->where('leave.id', $arguments['requestId'])
+            ->first(['leave.leaveType', 'leave.startDate', 'leave.endDate', 'leave.reason', 'leave.approvalStep', 'leave.attachmentName', 'employee.fullName', 'employee.userId']);
+        $balance = $this->leave->balance($actor->companyId, $row->userId ?? '', 'OWNER', $row->fullName);
+
+        return ['title' => ucfirst(strtolower($arguments['decision'])).' leave request', 'summary' => "{$arguments['decision']} {$row->leaveType} leave for {$row->fullName}.",
+            'employee' => $row->fullName, 'leave_type' => $row->leaveType, 'start_date' => $row->startDate, 'end_date' => $row->endDate,
+            'working_days' => $this->leave->workingDays($row->startDate, $row->endDate), 'remaining_entitlement' => $balance['balances'] ?? [],
+            'reason' => $row->reason, 'attachment' => $row->attachmentName, 'approval_step' => $row->approvalStep,
+            'side_effects' => ['Record a review trail entry and advance or complete the configured approval workflow.'],
+            'warnings' => ['Self-approval is prohibited; the current approval step and your authority will be checked again.']];
+    }
+
+    private function executeQuote(AssistantActor $actor, array $arguments): array
+    {
+        unset($arguments['_missing_fields'], $arguments['_candidate_selections'], $arguments['_warnings']);
+        $data = $this->quotations->validate($arguments);
+        $id = $this->quotations->create($actor->companyId, $actor->user->id, $actor->role, $data);
+        $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $id)->first(['reference', 'total']);
+
+        return ['booking_id' => $id, 'reference' => $booking->reference, 'status' => 'QUOTED', 'total_myr' => (string) $booking->total,
+            'url' => route('bookings.edit', ['id' => $id])];
+    }
+
+    private function executeReceipt(AssistantActor $actor, array $arguments, string $idempotencyKey): array
+    {
+        $attachment = DB::table('atlas_ai_attachments')->where('account_book_id', $actor->companyId)->where('id', $arguments['attachmentId'])->first();
+        abort_unless($attachment && Storage::disk($attachment->disk)->exists($attachment->storage_path), 422);
+        $extension = match ($attachment->mime_type) {
+            'application/pdf' => 'pdf', 'image/png' => 'png', 'image/jpeg' => 'jpg', default => null
+        };
+        abort_unless($extension, 422);
+        $filename = (string) Str::uuid().'.'.$extension;
+        $proofKey = 'laravel/'.$filename;
+        $target = 'atlas-payment-proofs/'.$filename;
+        abort_unless(Storage::disk('local')->put($target, Storage::disk($attachment->disk)->get($attachment->storage_path)), 500);
+        try {
+            $requestId = substr($idempotencyKey, 0, 8).'-'.substr($idempotencyKey, 8, 4).'-4'.substr($idempotencyKey, 13, 3).'-a'.substr($idempotencyKey, 17, 3).'-'.substr($idempotencyKey, 20, 12);
+            $paymentId = $this->receipts->post($actor->companyId, $arguments['customerId'], [
+                'requestId' => $requestId, 'date' => $arguments['date'], 'amount' => (string) $arguments['amount'],
+                'method' => $arguments['method'], 'reference' => $arguments['reference'] ?? null, 'notes' => $arguments['notes'] ?? null,
+            ], $proofKey, $attachment->original_name, $attachment->mime_type, $attachment->size_bytes,
+                DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first());
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete($target);
+            throw $exception;
+        }
+
+        return ['payment_id' => $paymentId, 'booking_id' => $arguments['bookingId'], 'invoice_id' => $arguments['invoiceId'], 'status' => 'POSTED'];
+    }
+
+    private function executeLeave(AssistantActor $actor, array $arguments): array
+    {
+        $attachment = null;
+        if (! empty($arguments['attachmentId'])) {
+            $row = $this->messageAttachment($actor, null, $arguments['attachmentId']);
+            if ($row && Storage::disk($row->disk)->exists($row->storage_path)) {
+                $attachment = ['name' => $row->original_name, 'mime' => $row->mime_type, 'data' => Storage::disk($row->disk)->get($row->storage_path)];
+            }
+        }
+        $id = $this->leave->submit($actor->companyId, $actor->user->id, $actor->role, [
+            'employeeId' => $arguments['employeeId'], 'leaveType' => $arguments['leaveType'], 'startDate' => $arguments['startDate'],
+            'endDate' => $arguments['endDate'], 'reason' => $arguments['reason'] ?? null,
+        ], $attachment);
+
+        $status = DB::table('AtlasHrLeaveRequest')->where('accountBookId', $actor->companyId)->where('id', $id)->value('status');
+
+        return ['leave_request_id' => $id, 'status' => $status, 'url' => '/modules/hr/leave'];
+    }
+
+    private function searchBookings(AssistantActor $actor, string $term): array
+    {
+        $query = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->leftJoin('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+            ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
+        if (trim($term) !== '') {
+            $like = '%'.trim($term).'%';
+            $query->where(fn ($builder) => $builder->where('booking.reference', 'like', $like)->orWhere('customer.name', 'like', $like)->orWhere('package.name', 'like', $like));
+        }
+        $rows = $query->orderByDesc('booking.createdAt')->limit(20)->get(['booking.id', 'booking.reference', 'booking.status', 'booking.total', 'booking.requestedDepartureDate', 'customer.name as customer', 'package.name as package']);
+
+        return ['bookings' => $rows->map(fn ($row) => [...(array) $row, 'url' => route('bookings.edit', ['id' => $row->id])])->all()];
+    }
+
+    private function bookingDetails(AssistantActor $actor, string $reference): array
+    {
+        $query = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->leftJoin('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+            ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
+        $term = trim($reference);
+        if ($term !== '') {
+            $query->where(fn ($builder) => $builder->where('booking.reference', $term)->orWhere('booking.id', $term));
+        }
+        $rows = $query->limit(2)->get(['booking.id', 'booking.reference', 'booking.status', 'booking.total', 'booking.travelers', 'booking.requestedDepartureDate', 'booking.departureId', 'customer.name as customer', 'customer.email', 'customer.phone', 'package.name as package']);
+        if ($rows->count() !== 1) {
+            return ['needs_selection' => true, 'candidates' => $rows->map(fn ($row) => ['reference' => $row->reference, 'customer' => $row->customer, 'package' => $row->package])->all()];
+        }
+        $booking = (array) $rows->first();
+        $booking['passengers'] = DB::table('TravelPassenger')->where('bookingId', $booking['id'])->get()->map(fn ($row) => (array) $row)->all();
+        $booking['url'] = route('bookings.edit', ['id' => $booking['id']]);
+
+        return ['booking' => $booking];
+    }
+
+    private function outstanding(AssistantActor $actor, string $term): array
+    {
+        $query = DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')
+            ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')->where('booking.accountBookId', $actor->companyId)
+            ->where('invoice.accountBookId', $actor->companyId)->where('booking.status', 'CONFIRMED')->where('invoice.balance', '>', 0)
+            ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
+        if ($term !== '') {
+            $like = '%'.trim($term).'%';
+            $query->where(fn ($builder) => $builder->where('booking.reference', 'like', $like)->orWhere('customer.name', 'like', $like)->orWhere('invoice.number', 'like', $like));
+        }
+
+        return ['payments' => $query->orderByDesc('booking.createdAt')->limit(50)->get(['booking.reference', 'customer.name as customer', 'invoice.number as invoice', 'invoice.currency', 'invoice.balance', 'invoice.dueDate'])
+            ->map(fn ($row) => (array) $row)->all()];
+    }
+
+    private function resolveEmployee(AssistantActor $actor, ?string $name): ?object
+    {
+        $query = DB::table('AtlasEmployee')->where('accountBookId', $actor->companyId)->where('employmentStatus', 'ACTIVE');
+        if (! in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)) {
+            $query->where('userId', $actor->user->id);
+        } elseif ($name) {
+            $query->whereRaw('LOWER(fullName) = ?', [mb_strtolower(trim($name))]);
+        } else {
+            $query->where('userId', $actor->user->id);
+        }
+        $rows = $query->limit(2)->get();
+
+        return $rows->count() === 1 ? $rows->first() : null;
+    }
+
+    private function messageAttachment(AssistantActor $actor, ?string $messageId, ?string $attachmentId): ?object
+    {
+        if (! $attachmentId && $messageId) {
+            $attachmentId = DB::table('atlas_ai_attachments as attachment')->join('atlas_ai_messages as message', 'message.id', '=', 'attachment.message_id')
+                ->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
+                ->where('conversation.account_book_id', $actor->companyId)->where('message.id', $messageId)->value('attachment.id');
+        }
+        if (! $attachmentId) {
+            return null;
+        }
+        $query = DB::table('atlas_ai_attachments as attachment')->join('atlas_ai_messages as message', 'message.id', '=', 'attachment.message_id')
+            ->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
+            ->where('conversation.account_book_id', $actor->companyId)->where('attachment.id', $attachmentId);
+        if ($messageId) {
+            $query->where('message.id', $messageId);
+        }
+
+        return $query->first(['attachment.*']);
+    }
+}

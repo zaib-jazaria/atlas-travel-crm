@@ -1,0 +1,456 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class BookingWorkflowTest extends TestCase
+{
+    private const PACKAGE_ID = '11111111-1111-4111-8111-111111111111';
+
+    public function test_quote_is_saved_with_itemised_extras_and_correct_total(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'customerEmail' => 'AMINA@EXAMPLE.TEST', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2, 'sellUnitPrice' => 900,
+            'extraItems' => [['name' => 'Tipping', 'quantity' => 1, 'unitPrice' => 40, 'perTraveler' => true]],
+        ])->assertRedirect('/modules/travel/bookings');
+
+        $booking = DB::table('TravelBooking')->first();
+        $this->assertSame('QUOTED', $booking->status);
+        $this->assertEquals(1880, $booking->total);
+        $this->assertEquals(100, $booking->discountPerTraveler);
+        $this->assertSame('2026-12-15', $booking->requestedDepartureDate);
+        $this->assertSame('amina@example.test', DB::table('TravelCustomer')->value('email'));
+    }
+
+    public function test_cross_company_booking_cannot_be_edited(): void
+    {
+        $this->seedData();
+        DB::table('TravelBooking')->insert(['id' => 'foreign', 'accountBookId' => 'other', 'reference' => 'FOREIGN', 'status' => 'QUOTED']);
+        $this->actingAs(User::query()->findOrFail('owner'))->get('/travel/bookings/foreign/edit')->assertNotFound();
+    }
+
+    public function test_quote_link_acceptance_keeps_booking_unconfirmed(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $booking = DB::table('TravelBooking')->first();
+        $this->actingAs(User::query()->findOrFail('owner'))
+            ->post("/travel/bookings/{$booking->id}/quote-link")->assertRedirect();
+        $url = session('quoteUrl');
+        $this->assertIsString($url);
+        $token = basename(parse_url($url, PHP_URL_PATH));
+        $this->assertSame(hash('sha256', $token), DB::table('TravelQuoteRevision')->value('tokenHash'));
+        $this->get("/quote/{$token}")->assertOk();
+        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina'])
+            ->assertRedirect("/quote/{$token}");
+        $this->assertSame('ACCEPTED', DB::table('TravelQuoteRevision')->value('status'));
+        $this->assertSame('QUOTED', DB::table('TravelBooking')->value('status'));
+        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina'])
+            ->assertSessionHasErrors('decision');
+    }
+
+    public function test_confirmed_custom_date_creates_departure_and_posted_invoice_once(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->actingAs(User::query()->findOrFail('owner'))
+            ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect("/travel/bookings/{$bookingId}/edit");
+        $booking = DB::table('TravelBooking')->where('id', $bookingId)->first();
+        $this->assertSame('CONFIRMED', $booking->status);
+        $this->assertNotNull($booking->departureId);
+        $this->assertSame('2026-12-15', DB::table('TravelDeparture')->value('departureDate'));
+        $this->assertSame('INV-00001', $booking->financeInvoiceNumber);
+        $this->assertEquals(1800, DB::table('CustomerInvoice')->value('total'));
+        $this->assertSame(1, DB::table('CustomerInvoice')->count());
+        $this->assertSame(1, DB::table('JournalEntry')->count());
+        $this->actingAs(User::query()->findOrFail('owner'))
+            ->post("/travel/bookings/{$bookingId}/confirm")->assertSessionHasErrors('booking');
+        $this->assertSame(1, DB::table('CustomerInvoice')->count());
+    }
+
+    public function test_invoice_receipt_updates_finance_and_is_idempotent(): void
+    {
+        $this->seedData();
+        Storage::fake('local');
+        $owner = User::query()->findOrFail('owner');
+        $this->actingAs($owner)->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->actingAs($owner)->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect();
+        $payload = ['requestId' => '22222222-2222-4222-8222-222222222222', 'date' => '2026-10-16',
+            'amount' => 500, 'method' => 'BANK', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n")];
+        $this->actingAs($owner)->post("/travel/payments/bookings/{$bookingId}", $payload)->assertRedirect();
+        $invoice = DB::table('CustomerInvoice')->first();
+        $this->assertEquals(500, $invoice->paid);
+        $this->assertEquals(1300, $invoice->balance);
+        $this->assertSame(1, DB::table('TravelBookingPayment')->count());
+        $this->assertSame(1, DB::table('CustomerPayment')->count());
+        $this->assertSame(2, DB::table('JournalEntry')->count());
+        $this->actingAs($owner)->get('/travel/payments/'.DB::table('CustomerPayment')->value('id').'/proof')->assertOk();
+        $this->actingAs($owner)->post("/travel/payments/bookings/{$bookingId}", [
+            ...$payload, 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n"),
+        ])->assertRedirect();
+        $this->assertSame(1, DB::table('CustomerPayment')->count());
+    }
+
+    public function test_unallocated_deposit_posts_to_customer_deposit_account(): void
+    {
+        $this->seedData();
+        Storage::fake('local');
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/payments/deposits', [
+            'requestId' => '33333333-3333-4333-8333-333333333333', 'customerName' => 'Nadia',
+            'customerEmail' => 'nadia@example.test', 'date' => '2026-10-16', 'amount' => 300,
+            'method' => 'BANK', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n"),
+        ])->assertRedirect();
+        $this->assertSame(1, DB::table('TravelUnallocatedDeposit')->count());
+        $this->assertSame(0, DB::table('CustomerPaymentApplication')->count());
+        $this->assertEquals(300, DB::table('CustomerPayment')->value('amount'));
+        $this->assertSame('deposit', DB::table('JournalLine')->where('credit', 300)->value('accountId'));
+    }
+
+    public function test_deposit_allocation_reduces_invoice_balance_and_posts_transfer(): void
+    {
+        $this->seedData();
+        Storage::fake('local');
+        $owner = User::query()->findOrFail('owner');
+        $this->actingAs($owner)->post('/travel/payments/deposits', [
+            'requestId' => '33333333-3333-4333-8333-333333333333', 'customerName' => 'Amina',
+            'customerEmail' => 'amina@example.test', 'date' => '2026-10-16', 'amount' => 300,
+            'method' => 'BANK', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n"),
+        ])->assertRedirect();
+        $this->actingAs($owner)->post('/travel/bookings', [
+            'customerName' => 'Amina', 'customerEmail' => 'amina@example.test', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->actingAs($owner)->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect();
+        $depositId = DB::table('TravelUnallocatedDeposit')->value('id');
+        $this->actingAs($owner)->post("/travel/payments/deposits/{$depositId}/allocate", [
+            'bookingId' => $bookingId, 'amount' => 200,
+        ])->assertRedirect();
+        $this->assertEquals(200, DB::table('CustomerInvoice')->value('paid'));
+        $this->assertEquals(1600, DB::table('CustomerInvoice')->value('balance'));
+        $this->assertSame(1, DB::table('TravelDepositAllocation')->count());
+        $this->assertSame(3, DB::table('JournalEntry')->count());
+        $this->actingAs($owner)->post("/travel/payments/deposits/{$depositId}/allocate", [
+            'bookingId' => $bookingId, 'amount' => 200,
+        ])->assertSessionHasErrors('bookingId');
+    }
+
+    private function seedData(): void
+    {
+        Schema::create('AccountBook', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('name');
+            $table->string('code');
+            $table->string('baseCurrency');
+            $table->boolean('active');
+        });
+        Schema::create('User', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('name');
+            $table->string('email');
+            $table->string('passwordHash');
+            $table->string('role');
+            $table->string('accountBookId');
+            $table->boolean('active');
+        });
+        Schema::create('AtlasCompanyMembership', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('userId');
+            $table->string('role');
+            $table->boolean('active');
+        });
+        Schema::create('TravelPackage', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('code');
+            $table->string('name');
+            $table->string('destination')->nullable();
+            $table->text('specialRequirements')->nullable();
+            $table->string('currency')->default('MYR');
+            $table->integer('durationDays')->default(7);
+            $table->integer('defaultMinPax')->nullable();
+            $table->integer('defaultMaxPax')->nullable();
+            $table->decimal('listPrice');
+            $table->decimal('promoPrice')->nullable();
+            $table->string('commissionType');
+            $table->decimal('commissionValue');
+            $table->string('commissionUnit');
+            $table->boolean('active');
+        });
+        Schema::create('TravelCustomer', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('name');
+            $table->string('email')->nullable();
+            $table->string('phone')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelBooking', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('reference');
+            $table->string('customerId')->nullable();
+            $table->string('packageId')->nullable();
+            $table->string('departureId')->nullable();
+            $table->date('requestedDepartureDate')->nullable();
+            $table->string('enquiryId')->nullable();
+            $table->string('salesUserId')->nullable();
+            $table->string('status');
+            $table->integer('travelers')->nullable();
+            $table->decimal('listUnitPrice')->nullable();
+            $table->decimal('discountPerTraveler')->nullable();
+            $table->text('extraItems')->nullable();
+            $table->decimal('total')->nullable();
+            $table->string('commissionType')->nullable();
+            $table->decimal('commissionValue')->nullable();
+            $table->string('commissionUnit')->nullable();
+            $table->decimal('commissionAmount')->nullable();
+            $table->string('commissionStatus')->nullable();
+            $table->string('financeInvoiceId')->nullable();
+            $table->string('financeInvoiceNumber')->nullable();
+            $table->text('financeSyncError')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('packageId');
+            $table->date('departureDate');
+            $table->date('returnDate')->nullable();
+            $table->integer('minimumPax')->nullable();
+            $table->integer('maximumPax')->nullable();
+            $table->string('status');
+            $table->text('instructions')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelEnquiry', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('assignedToUserId');
+            $table->string('status');
+            $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelBookingPayment', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('bookingId');
+            $table->string('financePaymentId');
+            $table->string('paymentNumber');
+            $table->decimal('amount');
+            $table->date('date');
+            $table->string('method');
+            $table->string('reference')->nullable();
+            $table->string('proofStorageKey');
+            $table->string('proofFileName');
+            $table->string('proofMimeType');
+            $table->integer('proofSizeBytes');
+            $table->dateTime('createdAt');
+        });
+        Schema::create('TravelPassenger', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('bookingId');
+        });
+        Schema::create('TravelQuoteRevision', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('bookingId');
+            $table->integer('version');
+            $table->string('tokenHash');
+            $table->text('snapshot');
+            $table->string('status');
+            $table->dateTime('expiresAt');
+            $table->dateTime('respondedAt')->nullable();
+            $table->string('respondent')->nullable();
+            $table->string('createdById');
+            $table->dateTime('createdAt');
+        });
+        Schema::create('TravelPackageInvoiceComponent', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('packageId');
+            $table->string('type');
+            $table->string('description');
+            $table->decimal('unitListPrice');
+            $table->integer('sortOrder');
+        });
+        Schema::create('Customer', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('code');
+            $table->string('externalReference')->nullable();
+            $table->string('name');
+            $table->string('email')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('country');
+            $table->string('currency');
+            $table->decimal('creditLimit');
+            $table->decimal('outstanding');
+            $table->boolean('active');
+            $table->dateTime('createdAt');
+            $table->dateTime('updatedAt');
+        });
+        Schema::create('CustomerInvoice', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('customerId');
+            $table->string('number');
+            $table->string('externalReference');
+            $table->date('date');
+            $table->date('dueDate');
+            $table->string('currency');
+            $table->decimal('exchangeRate');
+            $table->decimal('subtotal');
+            $table->decimal('taxTotal');
+            $table->decimal('total');
+            $table->decimal('paid');
+            $table->decimal('balance');
+            $table->string('status');
+            $table->text('notes');
+            $table->string('einvoiceStatus');
+            $table->dateTime('createdAt');
+            $table->dateTime('updatedAt');
+        });
+        Schema::create('CustomerInvoiceLine', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('invoiceId');
+            $table->string('description');
+            $table->decimal('quantity');
+            $table->decimal('unitPrice');
+            $table->decimal('discount');
+            $table->decimal('taxAmount');
+            $table->decimal('subtotal');
+            $table->decimal('total');
+            $table->integer('lineNo');
+        });
+        Schema::create('CustomerPayment', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('number');
+            $table->string('externalReference');
+            $table->string('customerId');
+            $table->date('date');
+            $table->decimal('amount');
+            $table->string('method');
+            $table->string('reference')->nullable();
+            $table->text('notes')->nullable();
+            $table->string('proofStorageKey');
+            $table->string('proofFileName');
+            $table->string('proofMimeType');
+            $table->integer('proofSizeBytes');
+            $table->string('status');
+            $table->string('journalId')->nullable();
+            $table->dateTime('createdAt');
+            $table->dateTime('updatedAt');
+        });
+        Schema::create('CustomerPaymentApplication', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('paymentId');
+            $table->string('invoiceId');
+            $table->decimal('amount');
+            $table->dateTime('createdAt');
+        });
+        Schema::create('TravelUnallocatedDeposit', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('customerId');
+            $table->string('financePaymentId');
+            $table->string('paymentNumber');
+            $table->decimal('amount');
+            $table->date('date');
+            $table->string('method');
+            $table->string('reference')->nullable();
+            $table->text('notes')->nullable();
+            $table->string('proofStorageKey');
+            $table->string('proofFileName');
+            $table->string('proofMimeType');
+            $table->integer('proofSizeBytes');
+            $table->dateTime('createdAt');
+        });
+        Schema::create('TravelDepositAllocation', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('depositId');
+            $table->string('bookingId');
+            $table->string('financePaymentApplicationId');
+            $table->decimal('amount');
+            $table->string('journalId');
+            $table->string('createdById');
+            $table->dateTime('createdAt');
+        });
+        Schema::create('FiscalYear', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->date('startDate');
+            $table->date('endDate');
+            $table->boolean('closed');
+        });
+        Schema::create('Account', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('code');
+        });
+        Schema::create('document_sequence', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('prefix');
+            $table->integer('nextValue');
+            $table->dateTime('updatedAt');
+        });
+        Schema::create('JournalEntry', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('number');
+            $table->string('fiscalYearId');
+            $table->date('date');
+            $table->string('description');
+            $table->string('reference');
+            $table->string('status');
+            $table->decimal('totalDebit');
+            $table->decimal('totalCredit');
+            $table->dateTime('createdAt');
+            $table->dateTime('updatedAt');
+        });
+        Schema::create('JournalLine', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('journalId');
+            $table->string('accountId');
+            $table->decimal('debit');
+            $table->decimal('credit');
+            $table->string('description');
+        });
+        DB::table('AccountBook')->insert(['id' => 'company', 'name' => 'Atlas', 'code' => 'AT', 'baseCurrency' => 'MYR', 'active' => true]);
+        DB::table('User')->insert(['id' => 'owner', 'name' => 'Owner', 'email' => 'owner@example.test', 'passwordHash' => 'hash', 'role' => 'OWNER', 'accountBookId' => 'company', 'active' => true]);
+        DB::table('TravelPackage')->insert(['id' => self::PACKAGE_ID, 'accountBookId' => 'company', 'code' => 'PKG', 'name' => 'Korea', 'destination' => 'Seoul',
+            'listPrice' => 1000, 'promoPrice' => 900, 'commissionType' => 'PERCENT', 'commissionValue' => 5,
+            'commissionUnit' => 'PER_TRAVELER', 'active' => true]);
+        DB::table('FiscalYear')->insert(['id' => 'fy', 'accountBookId' => 'company', 'startDate' => '2020-01-01', 'endDate' => '2040-12-31', 'closed' => false]);
+        DB::table('Account')->insert([['id' => 'ar', 'accountBookId' => 'company', 'code' => '1200'],
+            ['id' => 'sales', 'accountBookId' => 'company', 'code' => '4000'],
+            ['id' => 'bank', 'accountBookId' => 'company', 'code' => '1100'],
+            ['id' => 'deposit', 'accountBookId' => 'company', 'code' => '2200']]);
+        DB::table('document_sequence')->insert([['id' => 'sequence-inv', 'accountBookId' => 'company', 'prefix' => 'INV', 'nextValue' => 0, 'updatedAt' => now()],
+            ['id' => 'sequence-jv', 'accountBookId' => 'company', 'prefix' => 'JV', 'nextValue' => 0, 'updatedAt' => now()],
+            ['id' => 'sequence-rcp', 'accountBookId' => 'company', 'prefix' => 'RCP', 'nextValue' => 0, 'updatedAt' => now()]]);
+    }
+}

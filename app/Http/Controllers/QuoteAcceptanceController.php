@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
+
+class QuoteAcceptanceController extends Controller
+{
+    public function createLink(Request $request, string $id): RedirectResponse
+    {
+        return back()->with('quoteUrl', $this->issue($request, $id));
+    }
+
+    public function issue(Request $request, string $id): string
+    {
+        abort_if($request->attributes->get('atlas.role') === 'VIEWER', 403);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        DB::transaction(function () use ($request, $companyId, $id, $token): void {
+            $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)
+                ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
+                ->lockForUpdate()->first();
+            abort_unless($booking, 404);
+            if ($booking->status !== 'QUOTED') {
+                throw ValidationException::withMessages(['booking' => 'Only an open quotation can be sent for acceptance.']);
+            }
+            $customer = DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $booking->customerId)->first();
+            $package = DB::table('TravelPackage')->where('accountBookId', $companyId)->where('id', $booking->packageId)->first();
+            $departure = $booking->departureId ? DB::table('TravelDeparture')->where('accountBookId', $companyId)->where('id', $booking->departureId)->first() : null;
+            abort_unless($customer && $package, 404);
+            $latest = DB::table('TravelQuoteRevision')->where('bookingId', $id)->max('version') ?? 0;
+            DB::table('TravelQuoteRevision')->where('bookingId', $id)->where('status', 'SENT')->update(['status' => 'SUPERSEDED']);
+            DB::table('TravelQuoteRevision')->insert([
+                'id' => (string) Str::uuid(), 'bookingId' => $id, 'version' => $latest + 1,
+                'tokenHash' => hash('sha256', $token), 'status' => 'SENT',
+                'snapshot' => json_encode([
+                    'reference' => $booking->reference, 'customerName' => $customer->name,
+                    'packageName' => $package->name, 'destination' => $package->destination,
+                    'departureDate' => $departure?->departureDate ?? $booking->requestedDepartureDate,
+                    'travelers' => $booking->travelers,
+                    'unitPrice' => round((float) $booking->listUnitPrice - (float) $booking->discountPerTraveler, 2),
+                    'extras' => is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems,
+                    'total' => (float) $booking->total, 'currency' => 'MYR',
+                    'specialRequirements' => $package->specialRequirements,
+                ], JSON_THROW_ON_ERROR),
+                'expiresAt' => now()->addDays(7), 'createdById' => $request->user()->id, 'createdAt' => now(),
+            ]);
+        });
+
+        return route('quotes.public', ['token' => $token]);
+    }
+
+    public function show(string $token): InertiaResponse
+    {
+        $quote = $this->find($token);
+        $booking = DB::table('TravelBooking')->where('id', $quote->bookingId)->first(['status']);
+
+        return Inertia::render('Travel/PublicQuote', [
+            'quote' => [
+                'version' => $quote->version, 'snapshot' => json_decode($quote->snapshot, true),
+                'status' => $quote->status, 'expiresAt' => $quote->expiresAt,
+                'active' => $quote->status === 'SENT' && now()->lessThan($quote->expiresAt) && $booking?->status === 'QUOTED',
+            ],
+            'token' => $token,
+        ]);
+    }
+
+    public function respond(Request $request, string $token): RedirectResponse
+    {
+        $data = $request->validate(['decision' => ['required', Rule::in(['ACCEPTED', 'DECLINED'])],
+            'respondent' => ['required', 'string', 'min:2', 'max:160']]);
+        $quote = $this->find($token);
+        $updated = DB::table('TravelQuoteRevision')->where('id', $quote->id)->where('status', 'SENT')
+            ->where('expiresAt', '>', now())
+            ->whereExists(fn ($query) => $query->selectRaw('1')->from('TravelBooking')
+                ->whereColumn('TravelBooking.id', 'TravelQuoteRevision.bookingId')->where('TravelBooking.status', 'QUOTED'))
+            ->update(['status' => $data['decision'], 'respondedAt' => now(), 'respondent' => trim($data['respondent'])]);
+        if ($updated !== 1) {
+            throw ValidationException::withMessages(['decision' => 'This quotation has expired or has already been answered.']);
+        }
+
+        return redirect()->route('quotes.public', ['token' => $token]);
+    }
+
+    private function find(string $token): object
+    {
+        abort_unless(preg_match('/^[A-Za-z0-9_-]{40,100}$/D', $token) === 1, 404);
+
+        return DB::table('TravelQuoteRevision')->where('tokenHash', hash('sha256', $token))->firstOrFail();
+    }
+}

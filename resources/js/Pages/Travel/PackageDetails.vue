@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { Link, router, useForm } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+
+interface Day { id: string; dayNumber: number; title: string; description: string; meals: string | null }
+interface Component { id: string; type: string; description: string; unitListPrice: string }
+const props = defineProps<{
+    package: { id: string; code: string; name: string; durationDays: number; listPrice: string; currency: string };
+    days: Day[];
+    components: Component[];
+    canEditItinerary: boolean;
+    canEditSplit: boolean;
+}>();
+
+const base = `/travel/packages/${props.package.id}`;
+const editingDay = ref<number | null>(null);
+const dayForm = useForm({ dayNumber: 1, title: '', description: '', meals: '' });
+const splitForm = useForm({ components: props.components.map((row) => ({ type: row.type, description: row.description, unitListPrice: String(row.unitListPrice) })) });
+const types = ['FLIGHT', 'LAND', 'VISA', 'INSURANCE', 'OTHER'];
+const splitTotal = () => splitForm.components.reduce((sum, item) => sum + Number(item.unitListPrice || 0), 0);
+
+function editDay(day: Day) {
+    editingDay.value = day.dayNumber;
+    Object.assign(dayForm, { dayNumber: day.dayNumber, title: day.title, description: day.description, meals: day.meals ?? '' });
+}
+function saveDay() {
+    dayForm.post(`${base}/itinerary`, { onSuccess: () => { editingDay.value = null; dayForm.reset(); } });
+}
+function removeDay(id: string) {
+    if (window.confirm('Remove this itinerary day?')) router.delete(`${base}/itinerary/${id}`);
+}
+</script>
+
+<template>
+    <AtlasLayout>
+        <Link href="/modules/travel/packages" class="text-sm font-medium text-atlas-600">← Packages</Link>
+        <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ package.name }}</h1>
+        <p class="mt-1 text-sm text-slate-600">{{ package.code }} · {{ package.durationDays }} days · {{ package.currency }} {{ package.listPrice }} per traveller</p>
+        <section class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 class="text-xl font-semibold text-slate-950">Itinerary</h2>
+            <div v-for="day in days" :key="day.id" class="mt-4 rounded-xl border border-slate-200 p-4">
+                <div class="flex items-start justify-between gap-3"><div><p class="font-semibold text-slate-900">Day {{ day.dayNumber }} · {{ day.title }}</p><p class="mt-2 whitespace-pre-line text-sm text-slate-600">{{ day.description }}</p><p v-if="day.meals" class="mt-2 text-xs text-slate-500">Meals: {{ day.meals }}</p></div><div v-if="canEditItinerary" class="flex gap-3 text-sm"><button class="text-atlas-600" @click="editDay(day)">Edit</button><button class="text-red-600" @click="removeDay(day.id)">Delete</button></div></div>
+            </div>
+            <p v-if="!days.length" class="mt-4 text-sm text-slate-500">No itinerary days yet.</p>
+            <form v-if="canEditItinerary" class="mt-6 grid gap-3 border-t border-slate-200 pt-5 sm:grid-cols-2" @submit.prevent="saveDay">
+                <label class="text-sm">Day number<input v-model.number="dayForm.dayNumber" required type="number" min="1" :max="package.durationDays" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"></label>
+                <label class="text-sm">Title<input v-model="dayForm.title" required maxlength="160" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"></label>
+                <label class="text-sm sm:col-span-2">Description<textarea v-model="dayForm.description" required rows="3" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"></textarea></label>
+                <label class="text-sm sm:col-span-2">Meals<input v-model="dayForm.meals" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"></label>
+                <p v-if="Object.keys(dayForm.errors).length" class="text-sm text-red-600 sm:col-span-2">{{ Object.values(dayForm.errors).join(' · ') }}</p>
+                <div class="flex gap-3 sm:col-span-2"><button :disabled="dayForm.processing" class="rounded-xl bg-atlas-500 px-4 py-2 text-sm font-semibold text-white">{{ editingDay ? 'Update day' : 'Add day' }}</button><button v-if="editingDay" type="button" class="text-sm text-slate-600" @click="editingDay = null; dayForm.reset()">Cancel</button></div>
+            </form>
+        </section>
+        <section class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 class="text-xl font-semibold text-slate-950">Finance invoice components</h2>
+            <p class="mt-1 text-sm text-slate-500">Split the regular package price into flight, land and other components. The total must equal {{ package.currency }} {{ package.listPrice }}.</p>
+            <form v-if="canEditSplit" class="mt-5 space-y-3" @submit.prevent="splitForm.put(`${base}/invoice-components`)">
+                <div v-for="(component, index) in splitForm.components" :key="index" class="grid items-end gap-3 sm:grid-cols-[9rem_1fr_10rem_auto]">
+                    <label class="text-sm">Type<select v-model="component.type" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"><option v-for="type in types" :key="type">{{ type }}</option></select></label>
+                    <label class="text-sm">Description<input v-model="component.description" required minlength="2" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"></label>
+                    <label class="text-sm">Unit price<input v-model="component.unitListPrice" required type="number" min="0.01" step="0.01" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"></label>
+                    <button type="button" class="pb-2 text-sm text-red-600" @click="splitForm.components.splice(index, 1)">Remove</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-4 pt-2"><button type="button" class="text-sm font-medium text-atlas-600" @click="splitForm.components.push({ type: 'OTHER', description: '', unitListPrice: '' })">+ Add component</button><p class="text-sm font-medium">Total: {{ package.currency }} {{ splitTotal().toFixed(2) }}</p></div>
+                <p v-if="Object.keys(splitForm.errors).length" class="text-sm text-red-600">{{ Object.values(splitForm.errors).join(' · ') }}</p>
+                <button :disabled="splitForm.processing" class="rounded-xl bg-atlas-500 px-4 py-2 text-sm font-semibold text-white">Save split</button>
+            </form>
+            <div v-else class="mt-4 space-y-2 text-sm"><p v-for="component in components" :key="component.id">{{ component.type }} · {{ component.description }} · {{ package.currency }} {{ component.unitListPrice }}</p><p v-if="!components.length" class="text-slate-500">No component split configured.</p></div>
+        </section>
+    </AtlasLayout>
+</template>

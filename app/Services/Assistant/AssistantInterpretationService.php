@@ -1,0 +1,150 @@
+<?php
+
+namespace App\Services\Assistant;
+
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+final class AssistantInterpretationService
+{
+    public function __construct(
+        private ModelClient $model,
+        private AssistantActorResolver $actors,
+        private AssistantContextBuilder $context,
+        private AssistantActionRegistry $actions,
+        private AssistantUsageBudget $usageBudget,
+    ) {}
+
+    public function handle(string $messageId): void
+    {
+        $message = DB::table('atlas_ai_messages as message')->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
+            ->where('message.id', $messageId)->first(['message.id', 'message.content', 'message.status', 'message.conversation_id',
+                'conversation.account_book_id', 'conversation.user_id']);
+        if (! $message || $message->status === 'COMPLETED') {
+            return;
+        }
+        DB::table('atlas_ai_messages')->where('id', $messageId)->update(['status' => 'PROCESSING', 'updated_at' => now()]);
+        try {
+            $actor = $this->actors->resolve($message->user_id, $message->account_book_id);
+            if (! config('assistant.enabled') || config('assistant.provider') !== 'gemini' || ! config('assistant.api_key')) {
+                throw new \RuntimeException('Atlas Assistant is currently unavailable.');
+            }
+            $usageId = $this->usageBudget->reserve($actor, $message->conversation_id);
+            $generated = $this->model->interpret($message->content, $this->context->build($actor, $message->content));
+            $this->usageBudget->settle($usageId, $generated['usage']);
+            $response = $this->validateResponse($generated['response']);
+            $actionName = $response['action_name'];
+            try {
+                $action = $this->actions->get($actionName);
+            } catch (\InvalidArgumentException) {
+                $action = $this->actions->get('assistant.unsupported.v1');
+                $actionName = $action->name();
+            }
+            if ($response['schema_version'] !== $action->schemaVersion()) {
+                throw new \UnexpectedValueException('The model returned an unsupported action schema version.');
+            }
+            $action->authorize($actor, $response['arguments']);
+            if (! $action->mutates()) {
+                $data = $action->read($actor, $response['arguments']);
+                $this->complete($message, $response['reply'], ['data' => $data, 'intent' => $response['intent'], 'action_name' => $actionName]);
+
+                return;
+            }
+
+            $arguments = $action->validate($actor, $response['arguments'], $messageId);
+            $missing = array_values(array_slice($arguments['_missing_fields'] ?? [], 0, 15));
+            $candidates = array_values(array_slice($arguments['_candidate_selections'] ?? [], 0, 10));
+            $preview = $action->preview($actor, $arguments);
+            $warnings = array_values(array_slice(array_filter($response['warnings'], 'is_string'), 0, 5));
+            $executableArguments = array_diff_key($arguments, array_flip(['_missing_fields', '_candidate_selections', '_warnings']));
+            $fingerprint = $missing === [] ? $action->fingerprint($actor, $executableArguments) : [];
+            if ($candidates !== []) {
+                $preview['candidate_selections'] = $candidates;
+            }
+            $hash = CanonicalProposal::hash(['action_name' => $actionName, 'schema_version' => $action->schemaVersion(),
+                'arguments' => $executableArguments, 'target_fingerprint' => $fingerprint]);
+            $proposalId = (string) Str::uuid();
+            $now = now();
+            DB::table('atlas_ai_proposals')->insert([
+                'id' => $proposalId, 'account_book_id' => $actor->companyId, 'requesting_user_id' => $actor->user->id,
+                'conversation_id' => $message->conversation_id, 'message_id' => $messageId,
+                'action_name' => $actionName, 'schema_version' => $action->schemaVersion(), 'arguments' => json_encode($executableArguments),
+                'preview' => json_encode($preview), 'missing_fields' => json_encode($missing), 'warnings' => json_encode($warnings),
+                'side_effects' => json_encode($preview['side_effects'] ?? []), 'target_fingerprint' => json_encode($fingerprint),
+                'required_permission' => $this->requiredPermission($actionName), 'risk_level' => $this->riskLevel($actionName),
+                'status' => $missing === [] ? 'READY_FOR_REVIEW' : 'NEEDS_INPUT', 'revision' => 1, 'content_hash' => $hash,
+                'idempotency_key' => hash('sha256', $proposalId.'|'.$actor->companyId),
+                'expires_at' => Carbon::now()->addMinutes((int) config('assistant.proposal_expiry_minutes')),
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $response['reply']);
+            $this->complete($message, $reply, ['intent' => $response['intent'], 'action_name' => $actionName, 'proposal_id' => $proposalId]);
+        } catch (ValidationException $exception) {
+            $detail = collect($exception->errors())->flatten()->first();
+            $this->fail($message, is_string($detail) ? $detail : 'Please check the request details and try again.');
+        } catch (Throwable $exception) {
+            report($exception);
+            if (app()->environment('testing')) {
+                throw $exception;
+            }
+            $this->fail($message, 'I could not safely prepare that request. Please try again or use the Atlas form.');
+        }
+    }
+
+    private function fail(object $message, string $reply): void
+    {
+        $now = now();
+        DB::table('atlas_ai_messages')->where('id', $message->id)->update(['status' => 'FAILED', 'updated_at' => $now]);
+        DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $message->conversation_id,
+            'role' => 'assistant', 'content' => mb_substr($reply, 0, 1000), 'status' => 'FAILED',
+            'created_at' => $now, 'updated_at' => $now]);
+    }
+
+    /** @return array<string, mixed> */
+    private function validateResponse(array $response): array
+    {
+        $required = ['reply', 'intent', 'action_name', 'schema_version', 'arguments', 'missing_fields', 'candidate_selections', 'warnings', 'requires_confirmation'];
+        if (array_diff($required, array_keys($response)) !== [] || ! is_string($response['reply']) || ! is_string($response['intent'])
+            || ! is_string($response['action_name']) || ! is_int($response['schema_version']) || ! is_array($response['arguments'])
+            || ! is_array($response['warnings']) || ! is_array($response['missing_fields']) || ! is_array($response['candidate_selections'])) {
+            throw new \UnexpectedValueException('Model output did not satisfy the assistant response schema.');
+        }
+        $response['reply'] = mb_substr(strip_tags($response['reply']), 0, 1500);
+        $response['intent'] = mb_substr($response['intent'], 0, 80);
+        $response['warnings'] = array_slice($response['warnings'], 0, 5);
+
+        return $response;
+    }
+
+    private function complete(object $message, string $reply, array $metadata): void
+    {
+        $now = now();
+        DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $message->conversation_id,
+            'role' => 'assistant', 'content' => $reply, 'status' => 'COMPLETED', 'response_metadata' => json_encode($metadata),
+            'created_at' => $now, 'updated_at' => $now]);
+        DB::table('atlas_ai_messages')->where('id', $message->id)->update(['status' => 'COMPLETED', 'updated_at' => $now]);
+        DB::table('atlas_ai_conversations')->where('id', $message->conversation_id)->update(['updated_at' => $now]);
+    }
+
+    private function missingFieldsReply(array $missing, string $reply): string
+    {
+        return trim($reply) !== '' ? $reply.' I still need: '.implode(', ', $missing).'.' : 'I still need: '.implode(', ', $missing).'.';
+    }
+
+    private function requiredPermission(string $action): string
+    {
+        return match ($action) {
+            'payment.record_receipt.v1' => 'travel.payment.record', 'leave.apply.v1' => 'hr.leave.apply',
+            'leave.decide.v1' => 'hr.leave.decide', 'booking.confirm.v1' => 'travel.booking.confirm',
+            default => 'travel.booking.create_quote',
+        };
+    }
+
+    private function riskLevel(string $action): string
+    {
+        return $action === 'payment.record_receipt.v1' ? 'FINANCIAL' : (str_starts_with($action, 'leave.') ? 'HR' : 'STANDARD');
+    }
+}

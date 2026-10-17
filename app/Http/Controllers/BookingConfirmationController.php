@@ -1,0 +1,37 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\Travel\BookingConfirmationService;
+use App\Support\TravelInvoiceSync;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class BookingConfirmationController extends Controller
+{
+    public function __construct(private TravelInvoiceSync $invoiceSync, private BookingConfirmationService $confirmation) {}
+
+    public function confirm(Request $request, string $id): RedirectResponse
+    {
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $result = $this->confirmation->confirm($companyId, $request->user()->id, $request->attributes->get('atlas.role'), $id);
+        $invoiceError = $result['invoice_error'];
+
+        return redirect()->route('bookings.edit', ['id' => $id])->with('success', $invoiceError
+            ? 'Booking confirmed. Finance invoice needs attention: '.$invoiceError
+            : 'Booking confirmed and Finance invoice posted.');
+    }
+
+    public function retryInvoice(Request $request, string $id): RedirectResponse
+    {
+        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail(['status']);
+        abort_unless($booking->status === 'CONFIRMED', 422);
+        $this->invoiceSync->sync($companyId, $id);
+        $invoiceError = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeSyncError');
+
+        return back()->with('success', $invoiceError ? 'Invoice sync needs attention: '.$invoiceError : 'Finance invoice posted.');
+    }
+}

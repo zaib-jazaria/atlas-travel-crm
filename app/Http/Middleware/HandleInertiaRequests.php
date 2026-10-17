@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Inertia\Middleware;
+
+class HandleInertiaRequests extends Middleware
+{
+    protected $rootView = 'app';
+
+    public function share(Request $request): array
+    {
+        return [
+            ...parent::share($request),
+            'auth' => [
+                'user' => $request->user() ? [
+                    'id' => $request->user()->id,
+                    'name' => $request->user()->name,
+                    'email' => $request->user()->email,
+                    'role' => $request->user()->role,
+                    'staffId' => $request->user()->staffId,
+                    'photoData' => $this->photoDataUri($request),
+                ] : null,
+            ],
+            'atlas' => [
+                'company' => fn () => $request->attributes->get('atlas.company'),
+                'companies' => fn () => $request->attributes->get('atlas.companies', []),
+                'role' => fn () => $request->attributes->get('atlas.role'),
+                'branding' => fn () => $this->companyBranding($request),
+                'assistantEnabled' => (bool) config('assistant.enabled'),
+            ],
+            'flash' => [
+                'success' => fn (): ?string => $request->session()->get('success'),
+                'status' => fn (): ?string => $request->session()->get('status'),
+                'quoteUrl' => fn (): ?string => $request->session()->get('quoteUrl'),
+            ],
+        ];
+    }
+
+    private function photoDataUri(Request $request): ?string
+    {
+        $user = $request->user();
+        $mimeType = $user?->photoMimeType;
+        $data = $user?->photoData;
+
+        if (
+            ! is_string($mimeType)
+            || ! in_array($mimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
+            || ! is_string($data)
+            || strlen($data) > 1_400_000
+            || preg_match('/^[A-Za-z0-9+\/]*={0,2}$/D', $data) !== 1
+        ) {
+            return null;
+        }
+
+        return "data:{$mimeType};base64,{$data}";
+    }
+
+    private function companyBranding(Request $request): array
+    {
+        $companyId = $request->attributes->get('atlas.company')?->id;
+        if (! $companyId) {
+            return ['logoData' => null];
+        }
+
+        $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first(['logoData', 'logoMimeType']);
+        $data = $profile?->logoData;
+        $mimeType = $profile?->logoMimeType;
+        $valid = is_string($data) && strlen($data) <= 600_000
+            && is_string($mimeType) && in_array($mimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
+            && preg_match('/^[A-Za-z0-9+\/]*={0,2}$/D', $data) === 1;
+
+        return ['logoData' => $valid ? "data:{$mimeType};base64,{$data}" : null];
+    }
+}

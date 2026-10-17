@@ -1,0 +1,422 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+
+type Extra = { name: string; quantity: number; unitPrice: number; perTraveler: boolean };
+type Package = { id: string; code: string; name: string; destination: string; region: string | null; durationDays: number; durationNights: number; listPrice: number | string; promoPrice: number | string | null; defaultMinPax: number | null; specialRequirements: string | null };
+type Departure = { id: string; packageId: string; departureDate: string; maximumPax: number | null };
+
+const props = defineProps<{
+    canRetryInvoice: boolean;
+    initialEnquiryId: string | null;
+    initialPackageSearch: string;
+    booking: { id: string; reference: string; packageId: string; departureId: string | null; requestedDepartureDate: string | null; enquiryId: string | null; travelers: number; listUnitPrice: number | string; discountPerTraveler: number | string; extraItems: Extra[]; status: string; financeInvoiceId: string | null; financeInvoiceNumber: string | null; financeSyncError: string | null } | null;
+    customer: { name: string; email: string | null; phone: string | null } | null;
+    packages: Package[];
+    departures: Departure[];
+    enquiries: { id: string; reference: string; customerName: string }[];
+}>();
+
+const page = usePage();
+const quoteUrl = computed(() => (page.props.flash as { quoteUrl?: string } | undefined)?.quoteUrl ?? '');
+const steps = ['Customer', 'Departure', 'Pax & pricing', 'Review'];
+const activeStep = ref(0);
+const packageSearch = ref(props.initialPackageSearch);
+const customDepartureDateInput = ref<HTMLInputElement | null>(null);
+const isReadOnly = computed(() => Boolean(props.booking && props.booking.status !== 'QUOTED'));
+const form = useForm({
+    customerName: props.customer?.name ?? '',
+    customerEmail: props.customer?.email ?? '',
+    customerPhone: props.customer?.phone ?? '',
+    packageId: props.booking?.packageId ?? '',
+    departureId: props.booking?.departureId ?? '',
+    departureDate: props.booking?.requestedDepartureDate?.slice(0, 10) ?? '',
+    enquiryId: props.booking?.enquiryId ?? props.initialEnquiryId ?? '',
+    travelers: props.booking?.travelers ?? 1,
+    sellUnitPrice: props.booking ? Number(props.booking.listUnitPrice) - Number(props.booking.discountPerTraveler) : null as number | null,
+    extraItems: props.booking?.extraItems ?? [] as Extra[],
+});
+
+const selectedPackage = computed(() => props.packages.find((item) => item.id === form.packageId));
+const filteredPackages = computed(() => {
+    const search = packageSearch.value.trim().toLowerCase();
+    return props.packages.filter((item) => `${item.code} ${item.name} ${item.destination} ${item.region ?? ''}`.toLowerCase().includes(search));
+});
+const today = new Date();
+const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+const availableDepartures = computed(() => props.departures.filter((item) => item.packageId === form.packageId && (item.departureDate.slice(0, 10) >= todayIso || item.id === form.departureId)));
+const selectedDeparture = computed(() => availableDepartures.value.find((item) => item.id === form.departureId));
+function upcomingDeparturesFor(packageId: string): Departure[] {
+    return props.departures.filter((item) => item.packageId === packageId && item.departureDate.slice(0, 10) >= todayIso);
+}
+function formatDepartureDate(value: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }): string {
+    return new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', options);
+}
+const packageDepartureSummary = (packageId: string): string => {
+    const departures = upcomingDeparturesFor(packageId);
+    if (!departures.length) return 'Flexible date · no departure scheduled';
+    const next = departures[0];
+    return `${departures.length} upcoming ${departures.length === 1 ? 'departure' : 'departures'} · next ${formatDepartureDate(next.departureDate)}`;
+};
+const departureDateOptions = computed(() => availableDepartures.value.map((departure) => ({
+    ...departure,
+    label: `${formatDepartureDate(departure.departureDate, { day: 'numeric', month: 'short', year: 'numeric' })} · ${departure.maximumPax ?? 'Open'} seats`,
+})));
+const unitPrice = computed(() => Number(form.sellUnitPrice ?? selectedPackage.value?.promoPrice ?? selectedPackage.value?.listPrice ?? 0));
+const extrasTotal = computed(() => form.extraItems.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0) * (item.perTraveler ? Number(form.travelers || 0) : 1), 0));
+const estimatedTotal = computed(() => unitPrice.value * Number(form.travelers || 0) + extrasTotal.value);
+const formatMoney = (amount: number | string) => `RM ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function openCustomDepartureCalendar(): void {
+    const input = customDepartureDateInput.value as (HTMLInputElement & { showPicker?: () => void }) | null;
+    if (!input || input.disabled) return;
+
+    if (typeof input.showPicker === 'function') {
+        try {
+            input.showPicker();
+            return;
+        } catch {
+        }
+    }
+
+    input.focus();
+    input.click();
+}
+
+watch(() => form.packageId, (value, previous) => {
+    if (!props.booking || value !== props.booking.packageId) {
+        form.departureId = '';
+        form.departureDate = '';
+        form.sellUnitPrice = null;
+    }
+    if (value !== previous) {
+        form.clearErrors('packageId', 'departureId', 'departureDate', 'sellUnitPrice');
+    }
+});
+watch(() => form.departureId, (value) => {
+    if (value) {
+        form.departureDate = '';
+    }
+});
+watch(() => form.departureDate, (value) => {
+    if (value) {
+        form.departureId = '';
+    }
+});
+
+function validateStep(): boolean {
+    form.clearErrors();
+
+    if (activeStep.value === 0) {
+        if (form.customerName.trim().length < 2) {
+            form.setError('customerName', 'Enter the lead traveller’s name.');
+            return false;
+        }
+        const emailInput = document.querySelector<HTMLInputElement>('#customer-email');
+        if (form.customerEmail && emailInput && !emailInput.validity.valid) {
+            form.setError('customerEmail', 'Enter a valid email address.');
+            return false;
+        }
+    }
+
+    if (activeStep.value === 1 && !form.packageId) {
+        form.setError('packageId', 'Choose a travel package to continue.');
+        return false;
+    }
+
+    if (activeStep.value === 2) {
+        if (!Number.isInteger(Number(form.travelers)) || Number(form.travelers) < 1 || Number(form.travelers) > 50) {
+            form.setError('travelers', 'Enter a passenger count from 1 to 50.');
+            return false;
+        }
+        if (unitPrice.value < 0 || unitPrice.value > Number(selectedPackage.value?.listPrice ?? 0)) {
+            form.setError('sellUnitPrice', 'The selling price cannot exceed the package list price.');
+            return false;
+        }
+        const invalidExtra = form.extraItems.find((item) => !item.name.trim() || Number(item.quantity) <= 0 || Number(item.unitPrice) < 0);
+        if (invalidExtra) {
+            form.setError('extraItems', 'Complete each travel extra with a name, positive quantity and valid price.');
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function continueStep(): void {
+    if (isReadOnly.value) {
+        return;
+    }
+    if (validateStep() && activeStep.value < steps.length - 1) {
+        activeStep.value += 1;
+    }
+}
+
+function previousStep(): void {
+    form.clearErrors();
+    if (activeStep.value > 0) {
+        activeStep.value -= 1;
+    }
+}
+
+function goToStep(index: number): void {
+    if (index < activeStep.value && !isReadOnly.value) {
+        form.clearErrors();
+        activeStep.value = index;
+    }
+}
+
+function save(): void {
+    if (isReadOnly.value) {
+        return;
+    }
+
+    const onError = (errors: Record<string, string>) => {
+        const fields = Object.keys(errors);
+        if (fields.some((field) => ['customerName', 'customerEmail', 'customerPhone', 'enquiryId'].includes(field))) {
+            activeStep.value = 0;
+        } else if (fields.some((field) => ['packageId', 'departureId', 'departureDate'].includes(field))) {
+            activeStep.value = 1;
+        } else if (fields.some((field) => ['travelers', 'sellUnitPrice', 'extraItems'].includes(field) || field.startsWith('extraItems.'))) {
+            activeStep.value = 2;
+        }
+    };
+
+    if (props.booking) {
+        form.put(`/travel/bookings/${props.booking.id}`, { onError });
+    } else {
+        form.post('/travel/bookings', { onError });
+    }
+}
+
+function closeWizard(): void {
+    router.visit('/modules/travel/bookings');
+}
+
+function remove(): void {
+    if (props.booking && window.confirm('Remove this draft quotation?')) {
+        router.delete(`/travel/bookings/${props.booking.id}`);
+    }
+}
+
+function confirmBooking(): void {
+    if (props.booking && window.confirm('Confirm this booking and issue its Finance invoice?')) {
+        router.post(`/travel/bookings/${props.booking.id}/confirm`);
+    }
+}
+</script>
+
+<template>
+    <AtlasLayout>
+        <div class="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/45 p-0 backdrop-blur-[3px] sm:p-5">
+            <section class="relative flex min-h-dvh w-full max-w-[860px] flex-col overflow-hidden bg-white shadow-2xl shadow-slate-950/20 sm:min-h-0 sm:max-h-[calc(100dvh-2.5rem)] sm:rounded-2xl" role="dialog" aria-modal="true" aria-labelledby="journey-title" aria-describedby="journey-description">
+                <header class="flex shrink-0 items-start justify-between gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-5">
+                    <div>
+                        <h1 id="journey-title" class="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">{{ booking ? `Update quotation ${booking.reference}` : 'Create a new journey' }}</h1>
+                        <p id="journey-description" class="mt-1 text-sm leading-5 text-slate-500">Prepare a connected package quote, then convert it to a booking when the customer confirms.</p>
+                    </div>
+                    <button type="button" aria-label="Close booking creation" class="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="closeWizard">×</button>
+                </header>
+
+                <nav class="shrink-0 border-y border-slate-100 px-5 py-3 sm:px-7" aria-label="Booking creation steps">
+                    <ol class="grid grid-cols-4 gap-2">
+                        <li v-for="(step, index) in steps" :key="step">
+                            <button type="button" :aria-current="activeStep === index ? 'step' : undefined" :disabled="index >= activeStep || isReadOnly" class="flex w-full items-center gap-2 text-left disabled:cursor-default" @click="goToStep(index)">
+                                <span :class="activeStep === index ? 'bg-atlas-600 text-white' : index < activeStep ? 'bg-atlas-50 text-atlas-700' : 'bg-slate-100 text-slate-500'" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold">{{ index + 1 }}</span>
+                                <span :class="activeStep === index ? 'font-medium text-atlas-700' : 'text-slate-500'" class="hidden text-xs sm:inline sm:text-sm">{{ step }}</span>
+                            </button>
+                        </li>
+                    </ol>
+                </nav>
+
+                <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="activeStep < steps.length - 1 ? continueStep() : save()">
+                    <div class="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6">
+                        <div v-if="isReadOnly" class="mb-5 rounded-xl border border-atlas-100 bg-atlas-50 px-4 py-3 text-sm text-atlas-800">
+                            <p class="font-semibold">This booking is {{ booking?.status.toLowerCase() }} and can no longer be edited here.</p>
+                            <p v-if="booking?.financeInvoiceNumber" class="mt-1">Finance invoice {{ booking.financeInvoiceNumber }}</p>
+                            <p v-if="booking?.financeSyncError" class="mt-1 text-red-700">{{ booking.financeSyncError }}</p>
+                        </div>
+
+                        <section v-if="activeStep === 0" aria-labelledby="step-customer-title">
+                            <h2 id="step-customer-title" class="text-xl font-semibold text-slate-900">Who is travelling?</h2>
+                            <p class="mt-1 text-sm text-slate-500">Add the lead customer. You can prepare the quotation before assigning individual passengers.</p>
+
+                            <div class="mt-5 grid gap-x-4 gap-y-4 sm:grid-cols-2">
+                                <label for="customer-name" class="text-xs font-medium text-slate-600">Lead traveller name <span class="text-rose-600">*</span>
+                                    <input id="customer-name" v-model="form.customerName" required minlength="2" maxlength="160" autocomplete="name" placeholder="Full name" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                </label>
+                                <label for="customer-email" class="text-xs font-medium text-slate-600">Email address
+                                    <input id="customer-email" v-model="form.customerEmail" type="email" maxlength="255" autocomplete="email" placeholder="traveler@example.com" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    <span class="mt-1 block text-[11px] font-normal text-slate-400">Optional</span>
+                                </label>
+                                <label for="customer-phone" class="text-xs font-medium text-slate-600">WhatsApp / phone
+                                    <input id="customer-phone" v-model="form.customerPhone" type="tel" maxlength="40" autocomplete="tel" placeholder="+60..." :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    <span class="mt-1 block text-[11px] font-normal text-slate-400">Optional</span>
+                                </label>
+                                <label for="related-enquiry" class="text-xs font-medium text-slate-600">Related enquiry
+                                    <select id="related-enquiry" v-model="form.enquiryId" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                        <option value="">None</option>
+                                        <option v-for="enquiry in enquiries" :key="enquiry.id" :value="enquiry.id">{{ enquiry.reference }} · {{ enquiry.customerName }}</option>
+                                    </select>
+                                </label>
+                            </div>
+                        </section>
+
+                        <section v-else-if="activeStep === 1" aria-labelledby="step-departure-title">
+                            <h2 id="step-departure-title" class="text-xl font-semibold text-slate-900">Choose their next destination</h2>
+                            <p class="mt-1 text-sm text-slate-500">Select a package. Departure dates are optional while the customer is still deciding.</p>
+
+                            <label for="package-search" class="sr-only">Search packages</label>
+                            <input id="package-search" v-model="packageSearch" type="search" placeholder="Search packages or destinations" :disabled="isReadOnly" class="mt-4 h-10 w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                            <div class="mt-3 grid max-h-[min(42vh,360px)] min-h-[180px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                                <button v-for="item in filteredPackages" :key="item.id" type="button" :aria-pressed="form.packageId === item.id" :disabled="isReadOnly" :class="form.packageId === item.id ? 'border-atlas-500 bg-atlas-50 ring-1 ring-atlas-500' : 'border-slate-200 bg-white hover:border-atlas-300 hover:bg-slate-50'" class="flex min-h-[78px] items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:cursor-default" @click="form.packageId = item.id">
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm font-semibold text-slate-900">{{ item.name }}</span>
+                                        <span class="mt-1 block truncate text-xs text-slate-500">{{ item.destination }}<span v-if="item.region"> · {{ item.region }}</span> · {{ item.durationDays }}D{{ item.durationNights }}N</span>
+                                        <span class="mt-1 block truncate text-[11px] text-slate-400">{{ item.code }} · {{ packageDepartureSummary(item.id) }}</span>
+                                    </span>
+                                    <span class="shrink-0 text-right"><span class="block whitespace-nowrap text-sm font-semibold text-atlas-800">{{ formatMoney(item.promoPrice ?? item.listPrice) }}</span><span class="block text-[10px] text-slate-500">per traveller</span></span>
+                                </button>
+                                <p v-if="!filteredPackages.length" class="py-5 text-sm text-slate-500 sm:col-span-2">No packages match that search.</p>
+                            </div>
+                        </section>
+
+                        <section v-else-if="activeStep === 2" aria-labelledby="step-pricing-title">
+                            <h2 id="step-pricing-title" class="text-xl font-semibold text-slate-900">Passengers & pricing</h2>
+                            <p class="mt-1 text-sm text-slate-500">Set the passenger count and quotation amount. Add any travel-related items your customer needs.</p>
+
+                            <div class="mt-5 grid gap-4 sm:grid-cols-2">
+                                <label for="travellers" class="text-xs font-medium text-slate-600">Number of passengers
+                                    <input id="travellers" v-model.number="form.travelers" type="number" min="1" max="50" required :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                </label>
+                                <label for="sell-price" class="text-xs font-medium text-slate-600">Price per passenger (MYR)
+                                    <input id="sell-price" v-model.number="form.sellUnitPrice" type="number" min="0" :max="selectedPackage?.listPrice" step="0.01" :placeholder="String(selectedPackage?.promoPrice ?? selectedPackage?.listPrice ?? '')" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    <span class="mt-1 block text-[11px] font-normal text-slate-400">Package list price: {{ formatMoney(selectedPackage?.listPrice ?? 0) }}</span>
+                                </label>
+                            </div>
+
+                            <div class="mt-6 border-t border-slate-100 pt-4">
+                                <div class="flex items-center justify-between gap-3"><div><h3 class="text-sm font-semibold text-slate-800">Travel extras</h3><p class="mt-0.5 text-xs text-slate-500">Examples: tipping, infant seat, luggage or other travel items.</p></div><button type="button" :disabled="isReadOnly || form.extraItems.length >= 30" class="shrink-0 rounded-lg border border-atlas-200 px-3 py-2 text-xs font-semibold text-atlas-700 transition hover:bg-atlas-50 disabled:opacity-50" @click="form.extraItems.push({ name: '', quantity: 1, unitPrice: 0, perTraveler: false })">+ Add item</button></div>
+                                <div v-for="(item, index) in form.extraItems" :key="index" class="mt-3 grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[minmax(0,2fr)_minmax(88px,1fr)_minmax(108px,1fr)_auto]">
+                                    <label class="text-[11px] font-medium text-slate-500">Item<input v-model="item.name" :disabled="isReadOnly" placeholder="e.g. Tipping, infant seat" maxlength="120" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
+                                    <label class="text-[11px] font-medium text-slate-500">Quantity<input v-model.number="item.quantity" :disabled="isReadOnly" type="number" step="0.01" min="0.01" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
+                                    <label class="text-[11px] font-medium text-slate-500">Unit price<input v-model.number="item.unitPrice" :disabled="isReadOnly" type="number" step="0.01" min="0" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
+                                    <button v-if="!isReadOnly" type="button" :aria-label="`Remove ${item.name || 'travel extra'}`" class="self-end rounded-md px-2 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300" @click="form.extraItems.splice(index, 1)">Remove</button>
+                                    <label :for="`extra-per-traveler-${index}`" class="inline-flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-xs text-slate-600 transition hover:bg-atlas-50 focus-within:ring-2 focus-within:ring-atlas-200 sm:col-span-4">
+                                        <input :id="`extra-per-traveler-${index}`" v-model="item.perTraveler" type="checkbox" :disabled="isReadOnly" class="size-4 shrink-0 rounded border-slate-300 accent-atlas-600 disabled:opacity-60">
+                                        <span class="min-w-0 break-words">{{ item.name || `Item ${index + 1}` }} applies to each passenger</span>
+                                    </label>
+                                </div>
+                                <p v-if="!form.extraItems.length" class="mt-3 rounded-lg bg-slate-50 px-3 py-3 text-xs text-slate-500">No additional items added.</p>
+                            </div>
+
+                            <div class="mt-5 flex items-center justify-between rounded-xl bg-atlas-50 px-4 py-3"><span class="text-sm font-medium text-slate-700">Estimated quote total</span><strong class="text-lg font-semibold text-atlas-800">{{ formatMoney(estimatedTotal) }}</strong></div>
+                        </section>
+
+                        <section v-else aria-labelledby="step-review-title">
+                            <h2 id="step-review-title" class="text-xl font-semibold text-slate-900">Review quotation</h2>
+                            <p class="mt-1 text-sm text-slate-500">Check the details before saving. Saving a quotation does not create a Finance invoice.</p>
+
+                            <div class="mt-5 grid overflow-hidden rounded-xl border border-atlas-100 bg-white sm:grid-cols-2">
+                                <section class="border-b border-atlas-100 p-4 sm:border-r" aria-labelledby="review-customer-title">
+                                    <div class="flex items-center justify-between gap-3">
+                                        <h3 id="review-customer-title" class="text-[10px] font-semibold uppercase tracking-[0.12em] text-atlas-700">Lead customer</h3>
+                                        <button v-if="!isReadOnly" type="button" class="text-xs font-semibold text-atlas-700 hover:underline" @click="goToStep(0)">Edit</button>
+                                    </div>
+                                    <p class="mt-1.5 text-sm font-semibold text-slate-900">{{ form.customerName }}</p>
+                                    <p class="mt-1 text-xs text-slate-500">{{ form.customerEmail || 'No email' }} · {{ form.customerPhone || 'No phone' }}</p>
+                                </section>
+
+                                <section class="border-b border-atlas-100 p-4" aria-labelledby="review-package-title">
+                                    <div class="flex items-center justify-between gap-3">
+                                        <h3 id="review-package-title" class="text-[10px] font-semibold uppercase tracking-[0.12em] text-atlas-700">Package & departure</h3>
+                                        <button v-if="!isReadOnly" type="button" class="text-xs font-semibold text-atlas-700 hover:underline" @click="goToStep(1)">Edit</button>
+                                    </div>
+                                    <p class="mt-1.5 text-sm font-semibold text-slate-900">{{ selectedPackage?.name || 'No package selected' }}</p>
+                                    <p class="mt-1 text-xs text-slate-500">{{ selectedPackage?.destination }}<span v-if="selectedPackage?.region"> · {{ selectedPackage.region }}</span><span> · {{ selectedDeparture ? formatDepartureDate(selectedDeparture.departureDate, { day: 'numeric', month: 'short', year: 'numeric' }) : form.departureDate ? formatDepartureDate(form.departureDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed' }}</span></p>
+                                </section>
+
+                                <section class="border-b border-atlas-100 p-4 sm:border-b-0 sm:border-r" aria-labelledby="review-travelers-title">
+                                    <div class="flex items-center justify-between gap-3">
+                                        <h3 id="review-travelers-title" class="text-[10px] font-semibold uppercase tracking-[0.12em] text-atlas-700">Travellers</h3>
+                                        <button v-if="!isReadOnly" type="button" class="text-xs font-semibold text-atlas-700 hover:underline" @click="goToStep(2)">Edit</button>
+                                    </div>
+                                    <p class="mt-1.5 text-sm font-semibold text-slate-900">{{ form.travelers }}</p>
+                                    <p class="mt-1 text-xs text-slate-500">{{ formatMoney(unitPrice) }} per traveller · package {{ formatMoney(selectedPackage?.promoPrice ?? selectedPackage?.listPrice ?? 0) }}</p>
+                                    <ul v-if="form.extraItems.length" class="mt-2 space-y-1 text-xs text-slate-500">
+                                        <li v-for="(item, index) in form.extraItems" :key="index">{{ item.name || `Item ${index + 1}` }} · {{ item.quantity }} × {{ formatMoney(item.unitPrice) }}<span v-if="item.perTraveler"> per traveller</span></li>
+                                    </ul>
+                                </section>
+
+                                <section class="bg-atlas-50 p-4" aria-labelledby="review-total-title">
+                                    <h3 id="review-total-title" class="text-[10px] font-semibold uppercase tracking-[0.12em] text-atlas-700">Quote total</h3>
+                                    <p class="mt-1.5 text-xl font-bold text-atlas-800">{{ formatMoney(estimatedTotal) }}</p>
+                                    <p class="mt-1 text-xs text-slate-600">Invoice created when the quotation is confirmed as a booking.</p>
+                                </section>
+                            </div>
+
+                            <aside class="mt-3 rounded-lg border border-amber-200 bg-amber-50/80 px-4 py-3" aria-labelledby="package-terms-title">
+                                <h3 id="package-terms-title" class="text-xs font-semibold text-amber-900">Package terms to reconfirm</h3>
+                                <p class="mt-1.5 whitespace-pre-line text-[11px] leading-4 text-amber-900/75">{{ selectedPackage?.specialRequirements || 'Confirm the departure date, availability, flights, hotels, package price, payment terms and passenger minimum with the supplier before offering this trip.' }}</p>
+                                <p v-if="selectedPackage?.defaultMinPax" class="mt-1.5 text-[11px] font-medium text-amber-900">Configured package minimum: {{ selectedPackage.defaultMinPax }} travellers.</p>
+                            </aside>
+
+                            <div v-if="booking?.status === 'QUOTED'" class="mt-4 rounded-xl border border-atlas-100 bg-atlas-50 p-4">
+                                <h3 class="text-sm font-semibold text-slate-800">Customer quote acceptance</h3>
+                                <p class="mt-1 text-xs leading-5 text-slate-600">Generate a seven-day acceptance link to this quotation snapshot. Saving changes supersedes earlier links.</p>
+                                <button type="button" class="mt-3 rounded-lg bg-atlas-600 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="router.post(`/travel/bookings/${booking.id}/quote-link`)">Generate new link</button>
+                                <a v-if="quoteUrl" :href="quoteUrl" target="_blank" rel="noopener noreferrer" class="mt-3 block break-all text-xs font-medium text-atlas-700 underline">{{ quoteUrl }}</a>
+                                <button type="button" class="mt-3 block text-xs font-semibold text-atlas-700 hover:underline" @click="confirmBooking">Confirm booking and issue invoice</button>
+                            </div>
+                            <div v-if="booking?.status === 'CONFIRMED'" class="mt-4 rounded-xl border border-slate-200 p-4"><p class="text-sm font-semibold text-slate-800">{{ booking.financeInvoiceNumber ? `Finance invoice ${booking.financeInvoiceNumber}` : 'Finance invoice pending' }}</p><p v-if="booking.financeSyncError" class="mt-1 text-xs text-rose-700">{{ booking.financeSyncError }}</p><button v-if="canRetryInvoice && !booking.financeInvoiceId" type="button" class="mt-2 text-xs font-semibold text-atlas-700 hover:underline" @click="router.post(`/travel/bookings/${booking.id}/retry-invoice`)">Retry invoice sync</button><Link :href="`/travel/bookings/${booking.id}/passengers`" class="mt-3 inline-flex text-xs font-semibold text-atlas-700 hover:underline">Manage passengers and rooming →</Link></div>
+                        </section>
+
+                        <div v-if="Object.keys(form.errors).length" class="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700" role="alert"><p v-for="(message, field) in form.errors" :key="field">{{ message }}</p></div>
+                    </div>
+
+                    <section v-if="activeStep === 1" aria-labelledby="departure-date-label" class="shrink-0 border-t border-slate-100 bg-slate-50/70 px-5 py-3 sm:px-7">
+                        <div class="grid gap-3 sm:grid-cols-[minmax(150px,1fr)_minmax(220px,1.2fr)_minmax(200px,1fr)] sm:items-center">
+                            <div>
+                                <h3 id="departure-date-label" class="text-sm font-semibold text-slate-800">Departure date</h3>
+                                <p class="mt-0.5 text-[11px] leading-4 text-slate-500">Choose a scheduled date, set a custom date, or leave it undecided.</p>
+                            </div>
+                            <label for="scheduled-departure" class="sr-only">Choose a scheduled departure</label>
+                            <select id="scheduled-departure" v-model="form.departureId" :disabled="isReadOnly || !selectedPackage || !departureDateOptions.length" class="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-100 disabled:text-slate-400">
+                                <option value="">{{ selectedPackage ? (departureDateOptions.length ? 'Choose a scheduled departure' : 'No scheduled departure') : 'Select a package first' }}</option>
+                                <option v-for="departure in departureDateOptions" :key="departure.id" :value="departure.id">{{ departure.label }}</option>
+                            </select>
+                            <div class="flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-600 transition focus-within:border-atlas-500 focus-within:ring-2 focus-within:ring-atlas-100" :class="!selectedPackage || isReadOnly ? 'bg-slate-100 text-slate-400' : ''">
+                                <label for="custom-departure-date" class="sr-only">Custom departure date</label>
+                                <input id="custom-departure-date" ref="customDepartureDateInput" v-model="form.departureDate" type="date" :min="todayIso" :disabled="isReadOnly || !selectedPackage" class="hide-native-calendar-icon min-w-0 flex-1 bg-transparent text-sm text-slate-700 outline-none disabled:text-slate-400">
+                                <button type="button" aria-label="Open custom departure date calendar" :disabled="isReadOnly || !selectedPackage" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-atlas-700 transition hover:bg-atlas-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:cursor-not-allowed disabled:text-slate-400" @click="openCustomDepartureCalendar">
+                                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" class="h-4 w-4" xmlns="http://www.w3.org/2000/svg"><rect x="2.75" y="4.25" width="14.5" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6.25 2.75v3M13.75 2.75v3M3 8h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6.5 11h.01M10 11h.01M13.5 11h.01M6.5 14h.01M10 14h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 bg-white px-5 py-4 sm:px-7">
+                        <div class="flex items-center gap-3">
+                            <button v-if="activeStep === 0" type="button" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="closeWizard">Cancel</button>
+                            <button v-else type="button" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="previousStep">Back</button>
+                            <span class="hidden text-xs text-slate-400 sm:inline">Step {{ activeStep + 1 }} of {{ steps.length }}</span>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <button v-if="booking?.status === 'QUOTED' && activeStep === steps.length - 1" type="button" class="hidden text-xs font-medium text-rose-700 hover:underline sm:inline" @click="remove">Delete draft</button>
+                            <button v-if="activeStep < steps.length - 1" type="button" :disabled="isReadOnly" class="inline-flex items-center gap-2 rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" @click="continueStep">Continue <span aria-hidden="true">→</span></button>
+                            <button v-else-if="!isReadOnly" type="submit" :disabled="form.processing || !form.packageId" class="inline-flex items-center gap-2 rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50">{{ form.processing ? 'Saving…' : booking ? 'Save changes' : 'Save quotation' }}</button>
+                            <button v-else type="button" class="rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white" @click="closeWizard">Done</button>
+                        </div>
+                    </footer>
+                </form>
+            </section>
+        </div>
+    </AtlasLayout>
+</template>
+
+<style scoped>
+.hide-native-calendar-icon::-webkit-calendar-picker-indicator {
+    display: none;
+}
+</style>

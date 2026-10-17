@@ -1,0 +1,144 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+class LeaveWorkflowTest extends TestCase
+{
+    private const EMPLOYEE_ID = '11111111-1111-4111-8111-111111111111';
+
+    private const OTHER_EMPLOYEE_ID = '22222222-2222-4222-8222-222222222222';
+
+    public function test_employee_can_apply_and_manager_can_approve(): void
+    {
+        $this->seedCompany();
+        $employee = User::query()->findOrFail('staff');
+        $manager = User::query()->findOrFail('manager');
+
+        $this->actingAs($employee)->post('/hr/leave', [
+            'employeeId' => self::EMPLOYEE_ID, 'leaveType' => 'Annual', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+        ])->assertRedirect('/modules/hr/leave');
+
+        $row = DB::table('AtlasHrLeaveRequest')->first();
+        $this->assertSame('company', $row->accountBookId);
+        $this->assertSame('PENDING', $row->status);
+
+        $this->actingAs($manager)->post("/hr/leave/{$row->id}/decision", ['decision' => 'APPROVED'])
+            ->assertRedirect('/modules/hr/leave');
+        $this->assertSame('APPROVED', DB::table('AtlasHrLeaveRequest')->where('id', $row->id)->value('status'));
+    }
+
+    public function test_employee_cannot_apply_for_another_employee_or_approve_own_request(): void
+    {
+        $this->seedCompany();
+        $employee = User::query()->findOrFail('staff');
+        $this->actingAs($employee)->post('/hr/leave', [
+            'employeeId' => self::OTHER_EMPLOYEE_ID, 'leaveType' => 'Annual', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+        ])->assertNotFound();
+        $this->actingAs($employee)->post('/hr/leave', [
+            'employeeId' => self::EMPLOYEE_ID, 'leaveType' => 'Annual', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+        ])->assertRedirect();
+        $id = DB::table('AtlasHrLeaveRequest')->value('id');
+        $this->actingAs($employee)->post("/hr/leave/{$id}/decision", ['decision' => 'APPROVED'])->assertForbidden();
+    }
+
+    public function test_leave_policy_entitlement_and_attachment_are_enforced(): void
+    {
+        $this->seedCompany();
+        DB::table('AtlasHrSetting')->insert([
+            'id' => 'policy', 'accountBookId' => 'company', 'key' => 'leave-policies',
+            'data' => json_encode(['policies' => [['name' => 'Sick', 'enabled' => true, 'entitlementDays' => 1, 'attachmentRequired' => true]]]),
+        ]);
+        $this->actingAs(User::query()->findOrFail('staff'))->post('/hr/leave', [
+            'employeeId' => self::EMPLOYEE_ID, 'leaveType' => 'Sick', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+        ])->assertSessionHasErrors('attachment');
+    }
+
+    public function test_leave_record_from_another_company_is_hidden(): void
+    {
+        $this->seedCompany();
+        DB::table('AtlasHrLeaveRequest')->insert([
+            'id' => 'foreign-leave', 'accountBookId' => 'other-company', 'employeeId' => self::OTHER_EMPLOYEE_ID,
+            'leaveType' => 'Annual', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+            'status' => 'PENDING', 'approvalStep' => 0,
+        ]);
+        $this->actingAs(User::query()->findOrFail('manager'))->get('/hr/leave/foreign-leave/edit')->assertNotFound();
+    }
+
+    private function seedCompany(): void
+    {
+        Schema::create('AccountBook', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('name');
+            $table->string('code');
+            $table->string('baseCurrency');
+            $table->boolean('active');
+        });
+        Schema::create('User', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('email');
+            $table->string('name');
+            $table->string('passwordHash');
+            $table->string('role');
+            $table->string('accountBookId');
+            $table->boolean('active');
+        });
+        Schema::create('AtlasCompanyMembership', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('userId');
+            $table->string('accountBookId');
+            $table->string('role');
+            $table->boolean('active');
+        });
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('userId')->nullable();
+            $table->string('managerUserId')->nullable();
+            $table->string('employeeNo');
+            $table->string('fullName');
+            $table->string('employmentStatus');
+            $table->date('startDate')->nullable();
+        });
+        Schema::create('AtlasHrSetting', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('key');
+            $table->json('data');
+        });
+        Schema::create('AtlasHrLeaveRequest', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('employeeId');
+            $table->string('leaveType');
+            $table->date('startDate');
+            $table->date('endDate');
+            $table->text('reason')->nullable();
+            $table->string('attachmentName')->nullable();
+            $table->string('attachmentMime')->nullable();
+            $table->binary('attachmentData')->nullable();
+            $table->string('status');
+            $table->integer('approvalStep');
+            $table->json('reviewTrail')->nullable();
+            $table->string('reviewedById')->nullable();
+            $table->dateTime('reviewedAt')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+
+        DB::table('AccountBook')->insert(['id' => 'company', 'name' => 'Atlas', 'code' => 'ATL', 'baseCurrency' => 'MYR', 'active' => true]);
+        DB::table('User')->insert([
+            ['id' => 'staff', 'email' => 'staff@example.test', 'name' => 'Staff', 'passwordHash' => 'hash', 'role' => 'CLERK', 'accountBookId' => 'company', 'active' => true],
+            ['id' => 'manager', 'email' => 'manager@example.test', 'name' => 'Manager', 'passwordHash' => 'hash', 'role' => 'ADMIN', 'accountBookId' => 'company', 'active' => true],
+        ]);
+        DB::table('AtlasEmployee')->insert([
+            ['id' => self::EMPLOYEE_ID, 'accountBookId' => 'company', 'userId' => 'staff', 'managerUserId' => 'manager', 'employeeNo' => 'E-1', 'fullName' => 'Staff', 'employmentStatus' => 'ACTIVE', 'startDate' => '2026-01-01'],
+            ['id' => self::OTHER_EMPLOYEE_ID, 'accountBookId' => 'other-company', 'userId' => null, 'managerUserId' => null, 'employeeNo' => 'E-2', 'fullName' => 'Other', 'employmentStatus' => 'ACTIVE', 'startDate' => '2026-01-01'],
+        ]);
+    }
+}

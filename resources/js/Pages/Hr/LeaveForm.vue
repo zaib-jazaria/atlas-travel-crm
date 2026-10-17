@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { Link, router, useForm } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+
+interface Leave {
+    id: string;
+    employeeId: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    reason: string | null;
+    attachmentName: string | null;
+    status: string;
+    approvalStep: number;
+}
+
+const props = defineProps<{
+    leave: Leave | null;
+    employees: Array<{ id: string; fullName: string; employeeNo: string }>;
+    policies: string[];
+    canDecide: boolean;
+    canEdit: boolean;
+}>();
+
+const editing = computed(() => props.leave !== null);
+const editable = computed(() => props.canEdit && (!props.leave || (props.leave.status === 'PENDING' && props.leave.approvalStep === 0)));
+const form = useForm({
+    employeeId: props.leave?.employeeId ?? props.employees[0]?.id ?? '',
+    leaveType: props.leave?.leaveType ?? props.policies[0] ?? '',
+    startDate: props.leave?.startDate?.slice(0, 10) ?? '',
+    endDate: props.leave?.endDate?.slice(0, 10) ?? '',
+    reason: props.leave?.reason ?? '',
+    attachment: null as File | null,
+});
+
+function save() {
+    if (props.leave) {
+        form.transform((data) => ({ ...data, _method: 'put' })).post(`/hr/leave/${props.leave.id}`, { forceFormData: true });
+    } else {
+        form.post('/hr/leave', { forceFormData: true });
+    }
+}
+
+function remove() {
+    if (props.leave && window.confirm('Remove this pending leave request?')) {
+        router.delete(`/hr/leave/${props.leave.id}`);
+    }
+}
+
+function decide(decision: 'APPROVED' | 'REJECTED') {
+    if (props.leave && window.confirm(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} this leave request?`)) {
+        router.post(`/hr/leave/${props.leave.id}/decision`, { decision });
+    }
+}
+</script>
+
+<template>
+    <AtlasLayout>
+        <div class="mx-auto max-w-4xl">
+            <Link href="/modules/hr/leave" class="text-sm font-medium text-atlas-600">← Leave requests</Link>
+            <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ editing ? 'Leave request' : 'Apply for leave' }}</h1>
+            <p v-if="leave" class="mt-2 text-sm text-slate-600">Status: <strong>{{ leave.status }}</strong></p>
+
+            <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
+                <div class="grid gap-5 sm:grid-cols-2">
+                    <label class="text-sm font-medium text-slate-700">Employee *
+                        <select v-model="form.employeeId" :disabled="!editable" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
+                            <option v-for="employee in employees" :key="employee.id" :value="employee.id">{{ employee.fullName }} · {{ employee.employeeNo }}</option>
+                        </select>
+                        <span v-if="form.errors.employeeId" class="mt-1 block text-red-600">{{ form.errors.employeeId }}</span>
+                    </label>
+                    <label class="text-sm font-medium text-slate-700">Leave type *
+                        <select v-if="policies.length" v-model="form.leaveType" :disabled="!editable" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
+                            <option v-for="policy in policies" :key="policy" :value="policy">{{ policy }}</option>
+                        </select>
+                        <input v-else v-model="form.leaveType" :disabled="!editable" required maxlength="100" class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                        <span v-if="form.errors.leaveType" class="mt-1 block text-red-600">{{ form.errors.leaveType }}</span>
+                    </label>
+                    <label class="text-sm font-medium text-slate-700">Start date *<input v-model="form.startDate" :disabled="!editable" type="date" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.startDate" class="mt-1 block text-red-600">{{ form.errors.startDate }}</span></label>
+                    <label class="text-sm font-medium text-slate-700">End date *<input v-model="form.endDate" :disabled="!editable" type="date" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.endDate" class="mt-1 block text-red-600">{{ form.errors.endDate }}</span></label>
+                    <label class="text-sm font-medium text-slate-700 sm:col-span-2">Reason<textarea v-model="form.reason" :disabled="!editable" rows="3" maxlength="5000" class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"></textarea><span v-if="form.errors.reason" class="mt-1 block text-red-600">{{ form.errors.reason }}</span></label>
+                    <label v-if="editable" class="text-sm font-medium text-slate-700 sm:col-span-2">Supporting document (PDF, PNG or JPG, up to 3 MB)<input type="file" accept=".pdf,.png,.jpg,.jpeg" class="mt-2 block w-full text-sm" @change="form.attachment = ($event.target as HTMLInputElement).files?.[0] ?? null"><span v-if="form.errors.attachment" class="mt-1 block text-red-600">{{ form.errors.attachment }}</span></label>
+                </div>
+                <a v-if="leave?.attachmentName" :href="`/hr/leave/${leave.id}/attachment`" class="mt-4 inline-block text-sm font-medium text-atlas-600 underline">Download {{ leave.attachmentName }}</a>
+                <p v-if="form.errors.leave" class="mt-4 text-sm text-red-600">{{ form.errors.leave }}</p>
+                <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
+                    <button v-if="leave && editable" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove">Remove request</button><span v-else />
+                    <div class="flex gap-3">
+                        <button v-if="canDecide" type="button" class="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700" @click="decide('REJECTED')">Reject</button>
+                        <button v-if="canDecide" type="button" class="rounded-xl border border-atlas-500 px-4 py-2.5 text-sm font-semibold text-atlas-600" @click="decide('APPROVED')">Approve</button>
+                        <button v-if="editable" :disabled="form.processing" type="submit" class="rounded-xl bg-atlas-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save request' }}</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </AtlasLayout>
+</template>

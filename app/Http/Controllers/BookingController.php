@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\Travel\BookingQuotationService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+use Inertia\Response as InertiaResponse;
+
+class BookingController extends Controller
+{
+    public function __construct(private BookingQuotationService $quotations) {}
+
+    public function create(Request $request): InertiaResponse
+    {
+        $this->authorizeWrite($request);
+
+        return $this->form($request);
+    }
+
+    public function edit(Request $request, string $id): InertiaResponse
+    {
+        $this->authorizeWrite($request);
+
+        return $this->form($request, $this->booking($request, $id));
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        $this->authorizeWrite($request);
+        $data = $this->validated($request);
+        $this->quotations->create($request->attributes->get('atlas.company')->id, $request->user()->id,
+            $request->attributes->get('atlas.role'), $data);
+
+        return $this->backToList()->with('success', 'Quotation saved.');
+    }
+
+    public function update(Request $request, string $id): RedirectResponse
+    {
+        $this->authorizeWrite($request);
+        $data = $this->validated($request);
+        $this->quotations->update($request->attributes->get('atlas.company')->id, $request->user()->id,
+            $request->attributes->get('atlas.role'), $id, $data);
+
+        return $this->backToList()->with('success', 'Quotation updated. Previous acceptance links were superseded.');
+    }
+
+    public function destroy(Request $request, string $id): RedirectResponse
+    {
+        $this->authorizeWrite($request);
+        $this->quotations->delete($request->attributes->get('atlas.company')->id, $request->user()->id,
+            $request->attributes->get('atlas.role'), $id);
+
+        return $this->backToList()->with('success', 'Quotation removed.');
+    }
+
+    private function form(Request $request, ?object $booking = null): InertiaResponse
+    {
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $customer = $booking ? DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $booking->customerId)
+            ->first(['name', 'email', 'phone']) : null;
+        $enquiry = ! $booking && $request->query('enquiryId') ? DB::table('TravelEnquiry')
+            ->where('accountBookId', $companyId)->where('id', $request->query('enquiryId'))
+            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assignedToUserId', $request->user()->id))
+            ->first(['id', 'customerName', 'email', 'phone', 'requestedDestination']) : null;
+
+        return Inertia::render('Travel/BookingForm', [
+            'canRetryInvoice' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
+            'booking' => $booking ? [...(array) $booking, 'extraItems' => is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems] : null,
+            'customer' => $customer ?? ($enquiry ? (object) ['name' => $enquiry->customerName, 'email' => $enquiry->email, 'phone' => $enquiry->phone] : null),
+            'initialEnquiryId' => $enquiry?->id,
+            'initialPackageSearch' => $enquiry?->requestedDestination ?? '',
+            'packages' => DB::table('TravelPackage')->where('accountBookId', $companyId)->where('active', true)
+                ->orderBy('name')->get(['id', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice', 'promoPrice', 'defaultMinPax', 'specialRequirements']),
+            'departures' => DB::table('TravelDeparture')->where('accountBookId', $companyId)
+                ->whereNotIn('status', ['CANCELLED', 'COMPLETED', 'FULL'])->orderBy('departureDate')
+                ->get(['id', 'packageId', 'departureDate', 'maximumPax']),
+            'enquiries' => DB::table('TravelEnquiry')->where('accountBookId', $companyId)
+                ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assignedToUserId', $request->user()->id))
+                ->whereNotIn('status', ['LOST', 'WON'])->orderByDesc('createdAt')->limit(100)
+                ->get(['id', 'reference', 'customerName']),
+        ]);
+    }
+
+    private function booking(Request $request, string $id, bool $lock = false): object
+    {
+        $query = DB::table('TravelBooking')->where('accountBookId', $request->attributes->get('atlas.company')->id)->where('id', $id);
+        if ($request->attributes->get('atlas.role') === 'CLERK') {
+            $query->where('salesUserId', $request->user()->id);
+        }
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->firstOrFail();
+    }
+
+    private function validated(Request $request): array
+    {
+        return $this->quotations->validate($request->all());
+    }
+
+    private function authorizeWrite(Request $request): void
+    {
+        abort_if($request->attributes->get('atlas.role') === 'VIEWER', 403);
+    }
+
+    private function backToList(): RedirectResponse
+    {
+        return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'bookings']);
+    }
+}
