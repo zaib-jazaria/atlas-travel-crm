@@ -47,23 +47,38 @@ class DashboardController extends Controller
             'travelPackage' => ['name' => $row->packageName, 'destination' => $row->destination, 'defaultMaxPax' => $row->defaultMaxPax]];
         $monthRows = $monthDepartures->map($travelPackage)->values();
         $upcomingRows = $upcomingDepartures->map($travelPackage)->values();
-        $sales = $role === 'VIEWER' ? (object) ['total' => 0, 'travelers' => 0, 'bookings' => 0] : (clone $bookingQuery)->where('status', 'CONFIRMED')->where('createdAt', '>=', $monthStart)->where('createdAt', '<', $nextMonth)->selectRaw('COALESCE(SUM(total), 0) as total, COALESCE(SUM(travelers), 0) as travelers, COUNT(*) as bookings')->first();
-        $confirmedBookings = (clone $bookingQuery)->where('status', 'CONFIRMED')->count();
-        $openQuotes = (clone $bookingQuery)->where('status', 'QUOTED')->count();
+        $grammar = DB::connection()->getQueryGrammar();
+        $bookingSummary = (clone $bookingQuery)->selectRaw(
+            'COALESCE(SUM(CASE WHEN '.$grammar->wrap('status').' = ? AND '.$grammar->wrap('createdAt').' >= ? AND '.$grammar->wrap('createdAt').' < ? THEN '.$grammar->wrap('total').' ELSE 0 END), 0) as sales_total, '
+            .'SUM(CASE WHEN '.$grammar->wrap('status').' = ? THEN 1 ELSE 0 END) as confirmed_bookings, '
+            .'SUM(CASE WHEN '.$grammar->wrap('status').' = ? THEN 1 ELSE 0 END) as open_quotes, '
+            .'COALESCE(SUM(CASE WHEN '.$grammar->wrap('commissionStatus').' = ? THEN '.$grammar->wrap('commissionAmount').' ELSE 0 END), 0) as pending_commission_amount, '
+            .'SUM(CASE WHEN '.$grammar->wrap('commissionStatus').' = ? THEN 1 ELSE 0 END) as pending_commission_count, '
+            .'SUM(CASE WHEN '.$grammar->wrap('financeSyncError').' IS NOT NULL THEN 1 ELSE 0 END) as finance_sync_errors',
+            ['CONFIRMED', $monthStart, $nextMonth, 'CONFIRMED', 'QUOTED', 'PENDING', 'PENDING'],
+        )->first();
+        $confirmedBookings = (int) $bookingSummary->confirmed_bookings;
+        $openQuotes = (int) $bookingSummary->open_quotes;
         $receivablesQuery = DB::table('CustomerInvoice')->where('accountBookId', $accountBookId)->where('balance', '>', 0)
             ->when($role === 'CLERK', function ($query) use ($bookingQuery): void {
                 $query->whereIn('id', (clone $bookingQuery)->whereNotNull('financeInvoiceId')->select('financeInvoiceId'));
             })->when(! $canSeeFinance && $role !== 'CLERK', fn ($query) => $query->whereRaw('1 = 0'));
-        $receivables = (clone $receivablesQuery)->selectRaw('COALESCE(SUM(balance), 0) as amount, COUNT(*) as count')->first();
-        $overdue = (clone $receivablesQuery)->where('dueDate', '<', $today->toDateString())->selectRaw('COALESCE(SUM(balance), 0) as amount, COUNT(*) as count')->first();
+        $receivableSummary = (clone $receivablesQuery)->selectRaw(
+            'COALESCE(SUM(balance), 0) as amount, COUNT(*) as count, '
+            .'COALESCE(SUM(CASE WHEN '.$grammar->wrap('dueDate').' < ? THEN balance ELSE 0 END), 0) as overdue_amount, '
+            .'SUM(CASE WHEN '.$grammar->wrap('dueDate').' < ? THEN 1 ELSE 0 END) as overdue_count, '
+            .'SUM(CASE WHEN '.$grammar->wrap('einvoiceStatus').' IN (?, ?) THEN 1 ELSE 0 END) as pending_einvoices',
+            [$today->toDateString(), $today->toDateString(), 'NOT_SUBMITTED', 'INVALID'],
+        )->first();
         $costingRequired = DB::table('TravelDeparture as departure')->where('departure.accountBookId', $accountBookId)
             ->where('departure.departureDate', '>=', $today->toDateString())->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('TourCostSheet as sheet')->whereColumn('sheet.departureId', 'departure.id')->where('sheet.accountBookId', $accountBookId))->count();
-        // The legacy PostgreSQL schema uses quoted camelCase identifiers. Raw SQL
-        // expressions bypass Laravel's identifier quoting, so quote the column here.
-        $pendingCommission = $role === 'VIEWER' ? (object) ['amount' => 0, 'count' => 0] : (clone $bookingQuery)->where('commissionStatus', 'PENDING')->selectRaw('COALESCE(SUM("commissionAmount"), 0) as amount, COUNT(*) as count')->first();
-        $financeSyncErrors = (clone $bookingQuery)->whereNotNull('financeSyncError')->count();
-        $pendingEinvoices = $canSeeFinance ? (clone $receivablesQuery)->whereIn('einvoiceStatus', ['NOT_SUBMITTED', 'INVALID'])->count() : 0;
+        $pendingCommission = $role === 'VIEWER' ? (object) ['amount' => 0, 'count' => 0] : (object) [
+            'amount' => (float) $bookingSummary->pending_commission_amount,
+            'count' => (int) $bookingSummary->pending_commission_count,
+        ];
+        $financeSyncErrors = (int) $bookingSummary->finance_sync_errors;
+        $pendingEinvoices = $canSeeFinance ? (int) $receivableSummary->pending_einvoices : 0;
         $dueReminders = DB::table('TravelReminder')->where('accountBookId', $accountBookId)->where('status', 'OPEN')->where('dueAt', '<=', now())
             ->when($role === 'CLERK', fn ($query) => $query->where('assigneeId', $request->user()->id))->count();
         $belowMinimumSoon = (clone $departures)->where('departure.departureDate', '<=', $today->copy()->addDays(90)->toDateString())
@@ -74,29 +89,45 @@ class DashboardController extends Controller
             $cashflow[$month->format('Y-m')] = ['key' => $month->format('Y-m'), 'label' => $month->format('M'), 'revenue' => 0.0, 'collections' => 0.0];
         }
         if ($canSeeFinance) {
-            foreach (DB::table('CustomerInvoice')->where('accountBookId', $accountBookId)->where('status', '<>', 'VOID')
-                ->where('date', '>=', $chartStart->toDateString())->where('date', '<', $nextMonth->toDateString())->get(['date', 'total']) as $row) {
-                $key = substr((string) $row->date, 0, 7);
-                if (isset($cashflow[$key])) {
-                    $cashflow[$key]['revenue'] += (float) $row->total;
+            $monthExpression = match (DB::connection()->getDriverName()) {
+                'pgsql' => "TO_CHAR({$grammar->wrap('date')}, 'YYYY-MM')",
+                'mysql', 'mariadb' => "DATE_FORMAT({$grammar->wrap('date')}, '%Y-%m')",
+                'sqlite' => "strftime('%Y-%m', {$grammar->wrap('date')})",
+                default => null,
+            };
+
+            if ($monthExpression !== null) {
+                foreach (DB::table('CustomerInvoice')->where('accountBookId', $accountBookId)->where('status', '<>', 'VOID')
+                    ->where('date', '>=', $chartStart->toDateString())->where('date', '<', $nextMonth->toDateString())
+                    ->selectRaw($monthExpression.' as period, COALESCE(SUM(total), 0) as amount')->groupByRaw($monthExpression)->get() as $row) {
+                    if (isset($cashflow[$row->period])) {
+                        $cashflow[$row->period]['revenue'] = (float) $row->amount;
+                    }
                 }
-            }
-            foreach (DB::table('CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
-                ->where('date', '>=', $chartStart->toDateString())->where('date', '<', $nextMonth->toDateString())->get(['date', 'amount']) as $row) {
-                $key = substr((string) $row->date, 0, 7);
-                if (isset($cashflow[$key])) {
-                    $cashflow[$key]['collections'] += (float) $row->amount;
+
+                foreach (DB::table('CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
+                    ->where('date', '>=', $chartStart->toDateString())->where('date', '<', $nextMonth->toDateString())
+                    ->selectRaw($monthExpression.' as period, COALESCE(SUM(amount), 0) as amount')->groupByRaw($monthExpression)->get() as $row) {
+                    if (isset($cashflow[$row->period])) {
+                        $cashflow[$row->period]['collections'] = (float) $row->amount;
+                    }
                 }
             }
         }
         $payrollRun = $canSeeHrManagement ? DB::table('AtlasPayrollRun')->where('accountBookId', $accountBookId)->orderByDesc('year')->orderByDesc('month')->first(['year', 'month', 'status']) : null;
         $clockedIn = DB::table('AtlasHrAttendance')->where('accountBookId', $accountBookId)->whereDate('clockIn', $today->toDateString())->whereNull('clockOut')->count();
+        $leaveReviewQuery = DB::table('AtlasHrLeaveRequest')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
+            ->when(! $canSeeHrManagement, fn ($query) => $query->whereIn('employeeId', $employeeIds));
+        $claimReviewQuery = DB::table('AtlasHrClaim')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
+            ->when(! $canSeeHrManagement, fn ($query) => $query->whereIn('employeeId', $employeeIds));
+        $leaveToReview = $leaveReviewQuery->count();
+        $claimsToReview = $claimReviewQuery->count();
         $departingTravelers = (int) $monthDepartures->sum('confirmed_pax');
         $tourSummary = ['departures' => $upcomingDepartureCount, 'belowBreakEven' => $belowMinimumSoon, 'costingRequired' => $costingRequired,
             'seatsToReview' => (int) $upcomingRows->sum(fn (array $item): int => max(0, (int) ($item['maximumPax'] ?? $item['minimumPax']) - $item['confirmedPax']))];
         $attention = [];
-        if ($canSeeFinance && (int) $overdue->count > 0) {
-            $attention[] = ['label' => 'Overdue invoices', 'detail' => 'RM '.number_format((float) $overdue->amount, 0).' requires collection', 'count' => (int) $overdue->count, 'tone' => 'danger', 'href' => '/modules/finance/invoices'];
+        if ($canSeeFinance && (int) $receivableSummary->overdue_count > 0) {
+            $attention[] = ['label' => 'Overdue invoices', 'detail' => 'RM '.number_format((float) $receivableSummary->overdue_amount, 0).' requires collection', 'count' => (int) $receivableSummary->overdue_count, 'tone' => 'danger', 'href' => '/modules/finance/invoices'];
         }
         if ($canSeeFinance && $pendingEinvoices > 0) {
             $attention[] = ['label' => 'e-Invoices to review', 'detail' => 'Not submitted or invalid in Finance', 'count' => $pendingEinvoices, 'tone' => 'warning', 'href' => '/finance/myinvois'];
@@ -123,28 +154,28 @@ class DashboardController extends Controller
             'cashflow' => $canSeeFinance ? array_values($cashflow) : null,
             'people' => $canSeeHrManagement ? [
                 'activeEmployees' => DB::table('AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->count(),
-                'leaveToReview' => DB::table('AtlasHrLeaveRequest')->where('accountBookId', $accountBookId)->where('status', 'PENDING')->count(),
-                'claimsToReview' => DB::table('AtlasHrClaim')->where('accountBookId', $accountBookId)->where('status', 'PENDING')->count(),
+                'leaveToReview' => $leaveToReview,
+                'claimsToReview' => $claimsToReview,
                 'clockedIn' => $clockedIn,
             ] : null,
             'payrollRun' => $payrollRun,
             'metrics' => [
-                'confirmedSalesThisMonth' => (float) $sales->total,
-                'confirmedSalesCount' => (int) $sales->bookings,
+                'confirmedSalesThisMonth' => $role === 'VIEWER' ? 0.0 : (float) $bookingSummary->sales_total,
+                'confirmedSalesCount' => $role === 'VIEWER' ? 0 : (int) $bookingSummary->confirmed_bookings,
                 'travellersThisMonth' => $departingTravelers,
                 'departuresThisMonth' => $monthDepartures->count(),
                 'openQuotes' => $openQuotes,
-                'receivables' => (float) $receivables->amount,
-                'invoiceCount' => (int) $receivables->count,
-                'overdueInvoices' => (int) $overdue->count,
-                'overdueAmount' => (float) $overdue->amount,
+                'receivables' => (float) $receivableSummary->amount,
+                'invoiceCount' => (int) $receivableSummary->count,
+                'overdueInvoices' => (int) $receivableSummary->overdue_count,
+                'overdueAmount' => (float) $receivableSummary->overdue_amount,
                 'pendingCommission' => (float) $pendingCommission->amount,
                 'commissionCount' => (int) $pendingCommission->count,
                 'belowMinimum' => $belowMinimumSoon,
                 'activeBookings' => $confirmedBookings,
                 'upcomingDepartures' => $upcomingDepartureCount,
-                'leaveToReview' => DB::table('AtlasHrLeaveRequest')->where('accountBookId', $accountBookId)->where('status', 'PENDING')->when(! $canSeeHrManagement, fn ($query) => $query->whereIn('employeeId', $employeeIds))->count(),
-                'claimsToReview' => DB::table('AtlasHrClaim')->where('accountBookId', $accountBookId)->where('status', 'PENDING')->when(! $canSeeHrManagement, fn ($query) => $query->whereIn('employeeId', $employeeIds))->count(),
+                'leaveToReview' => $leaveToReview,
+                'claimsToReview' => $claimsToReview,
             ],
         ]);
     }

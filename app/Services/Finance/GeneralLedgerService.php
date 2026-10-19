@@ -101,7 +101,7 @@ final class GeneralLedgerService
      *
      * @param  list<array{accountId: string, debitCents: int, creditCents: int, description?: ?string}>  $lines
      */
-    public function post(string $companyId, string $date, string $description, ?string $reference, array $lines): string
+    public function post(string $companyId, string $date, string $description, ?string $reference, array $lines, ?string $branchId = null, ?string $customNumber = null): string
     {
         if (count($lines) < 2) {
             throw ValidationException::withMessages(['lines' => 'A journal must contain at least two lines.']);
@@ -129,7 +129,7 @@ final class GeneralLedgerService
             throw ValidationException::withMessages(['lines' => 'Journal debits and credits must balance to the cent.']);
         }
 
-        return DB::transaction(function () use ($companyId, $date, $description, $reference, $lines, $debitCents, $accountIds): string {
+        return DB::transaction(function () use ($companyId, $date, $description, $reference, $lines, $debitCents, $accountIds, $branchId, $customNumber): string {
             $year = DB::table('FiscalYear')->where('accountBookId', $companyId)
                 ->where('startDate', '<=', $date)->where('endDate', '>=', $date)
                 ->where('closed', false)->lockForUpdate()->first();
@@ -145,7 +145,7 @@ final class GeneralLedgerService
 
             $now = now();
             $journalId = (string) Str::uuid();
-            $number = $this->numbers->next($companyId, 'JV', 4);
+            $number = $this->numbers->next($companyId, 'JV', 4, $branchId, $customNumber);
             DB::table('JournalEntry')->insert([
                 'id' => $journalId,
                 'accountBookId' => $companyId,

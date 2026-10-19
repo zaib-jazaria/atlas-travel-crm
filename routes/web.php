@@ -28,6 +28,7 @@ use App\Http\Controllers\FinancePartyController;
 use App\Http\Controllers\FinancePaymentController;
 use App\Http\Controllers\FinanceRecurringInvoiceController;
 use App\Http\Controllers\FinanceReportsController;
+use App\Http\Controllers\FinanceSettingsController;
 use App\Http\Controllers\HrSettingsController;
 use App\Http\Controllers\LeaveController;
 use App\Http\Controllers\ModuleController;
@@ -201,6 +202,12 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/travel/departures/{departureId}/supplier-matches', [SupplierMatchController::class, 'store'])->name('tour.supplier-matches.store');
         Route::delete('/travel/departures/{departureId}/supplier-matches/{matchId}', [SupplierMatchController::class, 'destroy'])->name('tour.supplier-matches.destroy');
         Route::get('/finance/accounting', [FinanceLedgerController::class, 'index'])->name('finance.accounting');
+        Route::get('/finance/journals', [FinanceLedgerController::class, 'index'])->name('finance.journals');
+        Route::get('/finance/settings', [FinanceSettingsController::class, 'index'])->name('finance.settings');
+        Route::put('/finance/settings/document-numbers', [FinanceSettingsController::class, 'save'])->name('finance.settings.document-numbers');
+        Route::get('/finance/settings/chart-of-accounts', [FinanceLedgerController::class, 'chartOfAccounts'])->name('finance.settings.accounts');
+        Route::get('/finance/opening-balances', [FinanceLedgerController::class, 'openingBalances'])->name('finance.opening-balances');
+        Route::post('/finance/opening-balances', [FinanceLedgerController::class, 'storeOpeningBalances'])->name('finance.opening-balances.store');
         Route::post('/finance/accounts', [FinanceLedgerController::class, 'storeAccount'])->name('finance.accounts.store');
         Route::put('/finance/accounts/{id}', [FinanceLedgerController::class, 'updateAccount'])->name('finance.accounts.update');
         Route::post('/finance/journals', [FinanceLedgerController::class, 'storeJournal'])->name('finance.journals.store');
@@ -238,6 +245,10 @@ Route::middleware('auth')->group(function (): void {
         // constrain kinds so a document ID can never consume a finance action URL.
         Route::get('/finance/{kind}/create', [FinanceInvoiceController::class, 'create'])
             ->whereIn('kind', ['invoices', 'supplier-bills'])->name('finance.documents.create');
+        Route::get('/finance/invoices/{id}/edit', [FinanceInvoiceController::class, 'edit'])->name('finance.invoices.edit');
+        Route::put('/finance/invoices/{id}', [FinanceInvoiceController::class, 'update'])->name('finance.invoices.update');
+        Route::post('/finance/invoices/{id}/void', [FinanceInvoiceController::class, 'void'])->name('finance.invoices.void');
+        Route::get('/finance/invoices/{id}/pdf', [FinanceDocumentController::class, 'pdf'])->name('finance.invoices.pdf');
         Route::get('/finance/{kind}/{id}', [FinanceDocumentController::class, 'show'])
             ->whereIn('kind', ['invoices', 'receipts', 'supplier-bills', 'supplier-payments'])->name('finance.documents.show');
         Route::post('/finance/{kind}', [FinanceInvoiceController::class, 'store'])

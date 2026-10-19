@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -52,6 +53,32 @@ class FinanceDocumentController extends Controller
             'lines' => $lines,
             'applications' => $applications,
             'myInvois' => $myInvois,
+            'companyProfile' => DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first(),
         ]);
+    }
+
+    public function pdf(Request $request, string $id): \Symfony\Component\HttpFoundation\Response
+    {
+        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $invoice = DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $id)->first();
+        abort_unless($invoice, 404);
+        $customer = DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->first();
+        $lines = DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->orderBy('lineNo')->get();
+        $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first();
+        $companyName = $profile?->name ?: DB::table('AccountBook')->where('id', $companyId)->value('name');
+        $logo = null;
+        if ($profile?->logoData && in_array($profile->logoMimeType, ['image/png', 'image/jpeg', 'image/webp'], true)) {
+            $logo = 'data:'.$profile->logoMimeType.';base64,'.$profile->logoData;
+        }
+
+        return Pdf::loadView('finance.invoice-pdf', [
+            'invoice' => $invoice,
+            'customer' => $customer,
+            'lines' => $lines,
+            'profile' => $profile,
+            'companyName' => $companyName,
+            'logo' => $logo,
+        ])->setPaper('a4')->download('Invoice-'.$invoice->number.'.pdf');
     }
 }

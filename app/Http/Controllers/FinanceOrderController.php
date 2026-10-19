@@ -40,7 +40,9 @@ class FinanceOrderController extends Controller
             }
         }
 
-        return Inertia::render('Finance/Orders', ['salesOrders' => $sales, 'purchaseOrders' => $purchases, 'customers' => $customers, 'suppliers' => $suppliers, 'items' => $items, 'taxCodes' => $taxCodes]);
+        $branches = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']);
+        $numberSettings = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->whereIn('documentType', ['SO', 'PO'])->get(['documentType', 'branchId', 'editableOnEntry']);
+        return Inertia::render('Finance/Orders', ['salesOrders' => $sales, 'purchaseOrders' => $purchases, 'customers' => $customers, 'suppliers' => $suppliers, 'items' => $items, 'taxCodes' => $taxCodes, 'branches' => $branches, 'numberSettings' => $numberSettings]);
     }
 
     public function store(Request $request, string $kind, DocumentNumber $numbers): RedirectResponse
@@ -51,7 +53,7 @@ class FinanceOrderController extends Controller
         $partyKey = $isSales ? 'customerId' : 'supplierId';
         $partyTable = $isSales ? 'Customer' : 'Supplier';
         $data = $request->validate([
-            $partyKey => ['required', 'string', 'max:80'], 'date' => ['required', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:1000'],
+            $partyKey => ['required', 'string', 'max:80'], 'date' => ['required', 'date_format:Y-m-d'], 'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)], 'documentNumber' => ['nullable', 'string', 'max:80', 'regex:/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,79}$/'], 'notes' => ['nullable', 'string', 'max:1000'],
             'lines' => ['required', 'array', 'min:1', 'max:100'], 'lines.*.itemId' => ['nullable', 'string', 'max:80'],
             'lines.*.description' => ['required', 'string', 'max:300'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,4'],
             'lines.*.unitPrice' => ['required', 'numeric', 'min:0', 'decimal:0,4'], 'lines.*.discount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
@@ -64,7 +66,7 @@ class FinanceOrderController extends Controller
             $id = (string) Str::uuid();
             $headerTable = $isSales ? 'SalesOrder' : 'PurchaseOrder';
             $lineTable = $isSales ? 'SalesOrderLine' : 'PurchaseOrderLine';
-            $number = $numbers->next($companyId, $isSales ? 'SO' : 'PO', 5);
+            $number = $numbers->next($companyId, $isSales ? 'SO' : 'PO', 5, $data['branchId'] ?? null, $data['documentNumber'] ?? null);
             $subtotal = array_sum(array_column($rows, 'subtotalCents'));
             $tax = array_sum(array_column($rows, 'taxCents'));
             DB::table($headerTable)->insert([

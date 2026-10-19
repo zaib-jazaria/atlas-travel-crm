@@ -44,9 +44,9 @@ watch(currentPath, (path) => {
     if (path.startsWith('/hr/settings/')) openHrSettingsGroup.value = path.split('/')[3] ?? null;
 });
 const modules = [
-    { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], ['itinerary', 'Itinerary'], ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['deposits', 'Deposits'], ['payments', 'Payments'], ['supplier-matching', 'Supplier matching'], ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
+    { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], ['itinerary', 'Itinerary'], ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['payments', 'Payments'], ['supplier-matching', 'Supplier matching'], ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
-    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['accounting', 'Chart of accounts & journals'], ['reports', 'Financial reports'], ['banks', 'Bank accounts'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
+    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['opening-balances', 'Opening balances'], ['chart-of-accounts', 'Chart of accounts'], ['finance-settings', 'Company settings'], ['reports', 'Financial reports'], ['banks', 'Bank accounts'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'], ['team', 'Account & users']] },
 ];
 const hrSettingsGroups = [
@@ -81,15 +81,24 @@ function moduleHref(moduleKey: string, key: string): string {
     if (moduleKey === 'travel' && travelPaths[key]) return travelPaths[key];
     if (moduleKey === 'finance' && key === 'myinvois') return '/finance/myinvois';
     if (moduleKey === 'finance' && ['customers', 'suppliers'].includes(key)) return `/finance/parties/${key}`;
-    const financePaths: Record<string, string> = { accounting: '/finance/accounting', reports: '/finance/reports', banks: '/finance/banks', inventory: '/finance/inventory', orders: '/finance/orders', adjustments: '/finance/adjustments', recurring: '/finance/recurring-invoices' };
+    const financePaths: Record<string, string> = { journals: '/finance/journals', 'opening-balances': '/finance/opening-balances', 'chart-of-accounts': '/finance/settings/chart-of-accounts', 'finance-settings': '/finance/settings', reports: '/finance/reports', banks: '/finance/banks', inventory: '/finance/inventory', orders: '/finance/orders', adjustments: '/finance/adjustments', recurring: '/finance/recurring-invoices' };
     if (moduleKey === 'finance' && financePaths[key]) return financePaths[key];
     return `/modules/${moduleKey}/${key}`;
 }
 
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
+    if (moduleKey === 'travel') {
+        if (key === 'bookings') {
+            return currentPath.value === href || currentPath.value === '/travel/bookings/create'
+                || /^\/travel\/bookings\/[^/]+\/edit$/.test(currentPath.value);
+        }
+        if (key === 'trips') return currentPath.value.startsWith('/travel/trips');
+        if (key === 'passengers') return /^\/travel\/bookings\/[^/]+\/passengers(?:\/|$)/.test(currentPath.value);
+    }
     if (currentPath.value === href) return true;
-    if (moduleKey === 'finance' && href.startsWith('/finance/')) return currentPath.value.startsWith(href);
+    if (moduleKey === 'finance' && key === 'finance-settings') return currentPath.value === href || currentPath.value === `${href}/document-numbers`;
+    if (moduleKey === 'finance' && href.startsWith('/finance/')) return currentPath.value === href || currentPath.value.startsWith(`${href}/`);
     return (key === 'payroll' && currentPath.value.startsWith('/hr/payroll'))
         || (key === 'company' && currentPath.value.startsWith('/settings/company-profile'))
         || (key === 'myinvois' && currentPath.value.startsWith('/finance/myinvois'));

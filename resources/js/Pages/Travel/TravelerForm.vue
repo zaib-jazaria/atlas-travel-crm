@@ -34,7 +34,7 @@ function remove() {
                 </div>
                 <p v-if="form.errors.traveler" class="mt-4 text-sm text-red-600">{{ form.errors.traveler }}</p>
                 <div class="mt-6 flex items-center justify-between gap-3 border-t border-slate-200 pt-5">
-                    <button v-if="traveler" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove">Delete traveller</button><span v-else />
+                    <button v-if="traveler" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove" aria-label="Delete traveller" title="Delete traveller"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button><span v-else />
                     <button :disabled="form.processing" type="submit" class="rounded-xl bg-atlas-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">Save traveller</button>
                 </div>
             </form>

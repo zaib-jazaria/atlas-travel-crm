@@ -6,6 +6,7 @@ const page = usePage<{ flash: { success?: string | null } }>();
 const form = useForm({ email: '', password: '' });
 const showPassword = ref(false);
 const travelHeroImage = '/travel-login-hero-8k.png';
+const travelHeroImageWebp = '/travel-login-hero.webp';
 </script>
 
 <template>
@@ -20,7 +21,10 @@ const travelHeroImage = '/travel-login-hero-8k.png';
                 </Link>
 
                 <figure class="aspect-[2.2/1] w-full overflow-hidden rounded-[1.25rem] bg-[#fffefa]">
-                    <img :src="travelHeroImage" alt="Travel illustration featuring an airplane, globe, compass and world landmarks" width="7680" height="3072" fetchpriority="high" decoding="async" class="block h-full w-full select-none object-cover object-left" />
+                    <picture class="block h-full w-full">
+                        <source :srcset="travelHeroImageWebp" type="image/webp" />
+                        <img :src="travelHeroImage" alt="Travel illustration featuring an airplane, globe, compass and world landmarks" width="1983" height="793" fetchpriority="high" decoding="async" class="block h-full w-full select-none object-cover object-left" />
+                    </picture>
                 </figure>
 
                 <div class="hidden max-w-xl pb-1 md:block">

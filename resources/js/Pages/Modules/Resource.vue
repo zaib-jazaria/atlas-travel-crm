@@ -40,6 +40,12 @@ function submitSearch() {
     router.get(`/modules/${props.module}/${props.resource}`, { search: query.value }, { preserveState: true, replace: true });
 }
 
+function voidInvoice(row: Record<string, unknown>) {
+    if (!window.confirm(`Void invoice ${String(row.number ?? '')}? This creates a reversing ledger entry.`)) return;
+    const reason = window.prompt('Enter the reason for voiding this invoice:')?.trim();
+    if (reason) router.post(`/finance/invoices/${String(row.id)}/void`, { reason });
+}
+
 function titleCase(value: string): string {
     return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (letter) => letter.toUpperCase());
 }
@@ -71,7 +77,7 @@ function display(value: unknown): string {
             <Link v-if="canManagePackages" href="/travel/packages/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New package</Link>
             <Link v-if="canManageDepartures" href="/travel/departures/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New departure</Link>
             <Link v-if="canCreateTraveler" href="/travel/travellers/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New traveller</Link>
-            <Link v-if="canCreateBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New quotation</Link>
+            <Link v-if="canCreateBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New booking</Link>
             <Link v-if="canManageWhatsAppLines" href="/settings/whatsapp-lines/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New WhatsApp line</Link>
             <Link v-if="canManageEmployees && !employeeRegister" href="/hr/employees/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Add employee</Link>
             <Link v-if="canManageEmployees && !employeeRegister" href="/hr/employees/import" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700">Import employees</Link>
@@ -138,7 +144,7 @@ function display(value: unknown): string {
                             <td v-if="canCreateBooking" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/bookings/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Open</Link><Link v-if="row.status === 'CONFIRMED'" :href="`/travel/bookings/${row.id}/passengers`" class="ml-3 font-medium text-atlas-600 hover:underline">Passengers</Link></td>
                             <td v-if="canManageWhatsAppLines" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/whatsapp-lines/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Edit</Link></td>
                             <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Edit</Link></td>
-                            <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="font-medium text-atlas-600 hover:underline">Details</Link></td>
+                            <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="font-medium text-atlas-600 hover:underline">Details</Link><template v-if="resource === 'invoices'"><Link v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" :href="`/finance/invoices/${row.id}/edit`" class="ml-3 font-medium text-atlas-600 hover:underline">Edit</Link><a :href="`/finance/invoices/${row.id}/pdf`" class="ml-3 font-medium text-atlas-600 hover:underline">Print PDF</a><button v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" type="button" class="ml-3 font-medium text-rose-700 hover:underline" @click="voidInvoice(row)">Void</button></template></td>
                             <td v-if="module === 'hr' && resource === 'leave'" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/leave/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Open</Link></td>
                             <td v-if="module === 'hr' && resource === 'claims'" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/claims/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Open</Link></td>
                         </tr>

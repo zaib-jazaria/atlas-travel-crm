@@ -26,19 +26,14 @@ const form = useForm({
     registrationNumber: String(props.profile?.registrationNumber ?? ''),
     remark: String(props.profile?.remark ?? ''),
     msicCode: String(props.profile?.msicCode ?? '79110'),
-    bankAccountNumber: String(props.profile?.bankAccountNumber ?? ''),
     businessActivity: String(props.profile?.businessActivity ?? ''),
     tin: String(props.profile?.tin ?? ''),
     tourismRegistrationNo: String(props.profile?.tourismRegistrationNo ?? ''),
-    lhdnEmployerNumber: String(props.profile?.lhdnEmployerNumber ?? ''),
-    epfEmployerNumber: String(props.profile?.epfEmployerNumber ?? ''),
-    socsoEmployerCode: String(props.profile?.socsoEmployerCode ?? ''),
     allowTinSearch: Boolean(props.profile?.allowTinSearch ?? false),
     sstRegistrationNo: String(props.profile?.sstRegistrationNo ?? ''),
     sstCommenceDate: String(props.profile?.sstCommenceDate ?? '').slice(0, 10),
     sstCeaseDate: String(props.profile?.sstCeaseDate ?? '').slice(0, 10),
     sstStatus: String(props.profile?.sstStatus ?? ''),
-    marginSchemeNo: String(props.profile?.marginSchemeNo ?? ''),
     phonePrimary: String(props.profile?.phonePrimary ?? ''),
     phoneSecondary: String(props.profile?.phoneSecondary ?? ''),
     fax: String(props.profile?.fax ?? ''),
@@ -108,15 +103,10 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
                         <label class="text-sm font-medium">MSIC code<input v-model="form.msicCode" :disabled="!canManage" maxlength="5" inputmode="numeric" :class="inputClass"></label>
                         <label class="text-sm font-medium">Business activity<input v-model="form.businessActivity" :disabled="!canManage" maxlength="300" :class="inputClass"></label>
                         <label class="text-sm font-medium">Tourism registration number<input v-model="form.tourismRegistrationNo" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
-                        <label class="text-sm font-medium">LHDN employer number<input v-model="form.lhdnEmployerNumber" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
-                        <label class="text-sm font-medium">EPF employer number<input v-model="form.epfEmployerNumber" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
-                        <label class="text-sm font-medium">PERKESO / SOCSO employer code<input v-model="form.socsoEmployerCode" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
                         <label class="text-sm font-medium">SST registration number<input v-model="form.sstRegistrationNo" :disabled="!canManage" maxlength="30" :class="inputClass"></label>
                         <label class="text-sm font-medium">SST status<input v-model="form.sstStatus" :disabled="!canManage" maxlength="30" placeholder="Registered, exempt, or not registered" :class="inputClass"></label>
                         <label class="text-sm font-medium">SST commencement date<input v-model="form.sstCommenceDate" :disabled="!canManage" type="date" :class="inputClass"></label>
                         <label class="text-sm font-medium">SST cessation date<input v-model="form.sstCeaseDate" :disabled="!canManage" type="date" :class="inputClass"></label>
-                        <label class="text-sm font-medium">Margin scheme number<input v-model="form.marginSchemeNo" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
-                        <label class="text-sm font-medium">Bank account number<input v-model="form.bankAccountNumber" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
                         <div class="text-sm text-slate-600 md:col-span-2">Verification status: <span class="font-medium text-slate-800">{{ profile?.verificationStatus || 'New' }}</span><span v-if="profile?.lastVerifiedDate"> · Last verified {{ String(profile.lastVerifiedDate).slice(0, 10) }}</span></div>
                     </div>
                 </section>

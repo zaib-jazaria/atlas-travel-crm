@@ -8,6 +8,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -35,6 +36,8 @@ class FinanceAdjustmentController extends Controller
             'invoices' => DB::table('CustomerInvoice')->where('accountBookId', $companyId)->orderByDesc('date')->limit(200)->get(['id', 'number', 'customerId', 'total', 'balance']),
             'bills' => DB::table('SupplierInvoice')->where('accountBookId', $companyId)->orderByDesc('date')->limit(200)->get(['id', 'number', 'supplierId', 'total', 'balance']),
             'taxCodes' => DB::table('TaxCode')->where('accountBookId', $companyId)->where('active', true)->orderBy('code')->get(['id', 'code', 'name', 'rate']),
+            'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']),
+            'numberSettings' => DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->whereIn('documentType', ['CN', 'DN'])->get(['documentType', 'branchId', 'editableOnEntry']),
             'today' => now('Asia/Kuala_Lumpur')->toDateString(),
         ]);
     }
@@ -53,7 +56,7 @@ class FinanceAdjustmentController extends Controller
         $prefix = $isCredit ? 'CN' : 'DN';
         $data = $request->validate([
             $partyKey => ['required', 'string', 'max:80'], 'invoiceId' => ['nullable', 'string', 'max:80'],
-            'date' => ['required', 'date_format:Y-m-d'], 'reason' => ['nullable', 'string', 'max:500'],
+            'date' => ['required', 'date_format:Y-m-d'], 'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)], 'documentNumber' => ['nullable', 'string', 'max:80', 'regex:/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,79}$/'], 'reason' => ['nullable', 'string', 'max:500'],
             'currency' => ['required', 'string', 'size:3'], 'notes' => ['nullable', 'string', 'max:2000'],
             'lines' => ['required', 'array', 'min:1', 'max:100'], 'lines.*.description' => ['required', 'string', 'max:500'],
             'lines.*.quantity' => ['required', 'numeric', 'gt:0', 'decimal:0,4'], 'lines.*.unitPrice' => ['required', 'numeric', 'min:0', 'decimal:0,4'],
@@ -95,7 +98,7 @@ class FinanceAdjustmentController extends Controller
             }
             $id = (string) Str::uuid();
             $totalCents = $subtotalCents + $taxCents;
-            $number = $numbers->next($companyId, $prefix);
+            $number = $numbers->next($companyId, $prefix, 5, $data['branchId'] ?? null, $data['documentNumber'] ?? null);
             DB::table($headerTable)->insert([
                 'id' => $id, 'accountBookId' => $companyId, $partyKey => $data[$partyKey], 'invoiceId' => $data['invoiceId'] ?? null,
                 'number' => $number, 'date' => $data['date'], 'reason' => $data['reason'] ?? null,
@@ -109,7 +112,7 @@ class FinanceAdjustmentController extends Controller
             }
             DB::table($partyTable)->where('accountBookId', $companyId)->where('id', $data[$partyKey])
                 ->increment('outstanding', GeneralLedgerService::fromCents(($isCredit ? -1 : 1) * $totalCents), ['updatedAt' => $now]);
-            $this->postJournal($companyId, $isCredit, $number, $data['date'], $subtotalCents, $taxCents, $totalCents, $ledger);
+            $this->postJournal($companyId, $isCredit, $number, $data['date'], $subtotalCents, $taxCents, $totalCents, $ledger, $data['branchId'] ?? null);
         }, 3);
 
         return back()->with('success', ($isCredit ? 'Credit' : 'Debit').' note issued.');
@@ -159,7 +162,7 @@ class FinanceAdjustmentController extends Controller
         return $kind === 'credit-notes';
     }
 
-    private function postJournal(string $companyId, bool $isCredit, string $number, string $date, int $subtotal, int $tax, int $total, GeneralLedgerService $ledger): void
+    private function postJournal(string $companyId, bool $isCredit, string $number, string $date, int $subtotal, int $tax, int $total, GeneralLedgerService $ledger, ?string $branchId = null): void
     {
         $year = DB::table('FiscalYear')->where('accountBookId', $companyId)->where('startDate', '<=', $date)
             ->where('endDate', '>=', $date)->where('closed', false)->first();
@@ -184,7 +187,7 @@ class FinanceAdjustmentController extends Controller
         }
         $ledger->post($companyId, $date, 'Auto-posted from '.($isCredit ? 'credit note ' : 'debit note ').$number, $number,
             array_map(fn (array $line): array => ['accountId' => $accounts[$line['code']]->id,
-                'debitCents' => $line['debitCents'], 'creditCents' => $line['creditCents'], 'description' => $number], $lines));
+                'debitCents' => $line['debitCents'], 'creditCents' => $line['creditCents'], 'description' => $number], $lines), $branchId);
     }
 
     private function authorizeFinance(Request $request): void

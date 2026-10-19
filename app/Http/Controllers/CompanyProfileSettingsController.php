@@ -48,13 +48,12 @@ final class CompanyProfileSettingsController extends Controller
             'branchIds.*' => ['required', 'uuid'],
             'registrationType' => ['required', Rule::in(['BRN', 'NRIC', 'PASSPORT', 'ARMY', 'POLICE'])],
             'registrationNumber' => ['nullable', 'string', 'max:30'], 'remark' => ['nullable', 'string', 'max:1000'],
-            'msicCode' => ['nullable', 'regex:/^\d{5}$/'], 'bankAccountNumber' => ['nullable', 'string', 'max:40'],
+            'msicCode' => ['nullable', 'regex:/^\d{5}$/'],
             'businessActivity' => ['nullable', 'string', 'max:300'], 'tin' => ['nullable', 'string', 'max:30'],
-            'tourismRegistrationNo' => ['nullable', 'string', 'max:40'], 'lhdnEmployerNumber' => ['nullable', 'string', 'max:40'],
-            'epfEmployerNumber' => ['nullable', 'string', 'max:40'], 'socsoEmployerCode' => ['nullable', 'string', 'max:40'],
+            'tourismRegistrationNo' => ['nullable', 'string', 'max:40'],
             'allowTinSearch' => ['required', 'boolean'], 'sstRegistrationNo' => ['nullable', 'string', 'max:30'],
             'sstCommenceDate' => ['nullable', 'date_format:Y-m-d'], 'sstCeaseDate' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:sstCommenceDate'],
-            'sstStatus' => ['nullable', 'string', 'max:30'], 'marginSchemeNo' => ['nullable', 'string', 'max:40'],
+            'sstStatus' => ['nullable', 'string', 'max:30'],
             'phonePrimary' => ['nullable', 'string', 'max:40'], 'phoneSecondary' => ['nullable', 'string', 'max:40'],
             'fax' => ['nullable', 'string', 'max:40'], 'email' => ['nullable', 'email', 'max:160'], 'website' => ['nullable', 'url', 'max:200'],
             'mailingAddress1' => ['nullable', 'string', 'max:160'], 'mailingAddress2' => ['nullable', 'string', 'max:160'],
@@ -72,9 +71,9 @@ final class CompanyProfileSettingsController extends Controller
 
         $taxRegistry = array_intersect_key($data, array_flip(['tin', 'registrationNumber', 'msicCode', 'businessActivity', 'sstRegistrationNo', 'sstCommenceDate', 'sstCeaseDate', 'tourismRegistrationNo']));
         $profileValues = array_intersect_key($data, array_flip([
-            'registrationType', 'registrationNumber', 'remark', 'msicCode', 'bankAccountNumber', 'businessActivity', 'tin',
-            'tourismRegistrationNo', 'lhdnEmployerNumber', 'epfEmployerNumber', 'socsoEmployerCode', 'allowTinSearch',
-            'sstRegistrationNo', 'sstCommenceDate', 'sstCeaseDate', 'sstStatus', 'marginSchemeNo', 'phonePrimary',
+            'registrationType', 'registrationNumber', 'remark', 'msicCode', 'businessActivity', 'tin',
+            'tourismRegistrationNo', 'allowTinSearch',
+            'sstRegistrationNo', 'sstCommenceDate', 'sstCeaseDate', 'sstStatus', 'phonePrimary',
             'phoneSecondary', 'fax', 'email', 'website', 'mailingAddress1', 'mailingAddress2', 'mailingCity', 'mailingState',
             'mailingPostCode', 'mailingCountry', 'legalAddress1', 'legalAddress2', 'legalCity', 'legalState', 'legalPostCode', 'legalCountry',
         ]));

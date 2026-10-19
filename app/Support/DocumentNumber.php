@@ -4,13 +4,51 @@ namespace App\Support;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 final class DocumentNumber
 {
     /** Allocate a number using the advisory lock and sequence table shared with the existing Finance service. */
-    public function next(string $companyId, string $prefix, int $width = 5): string
+    public function next(string $companyId, string $prefix, int $width = 5, ?string $branchId = null, ?string $customNumber = null): string
     {
+        $configured = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)
+            ->where('documentType', $prefix)
+            ->whereIn('branchKey', array_values(array_unique(array_filter([$branchId, 'DEFAULT']))))
+            ->orderByRaw('CASE WHEN '.DB::getQueryGrammar()->wrap('branchKey').' = ? THEN 0 ELSE 1 END', [$branchId ?: 'DEFAULT'])
+            ->lockForUpdate()->first();
+        if ($customNumber !== null && trim($customNumber) !== '') {
+            if (! $configured || ! $configured->editableOnEntry) {
+                throw ValidationException::withMessages(['documentNumber' => 'Manual document numbers are disabled for this sequence.']);
+            }
+            $customNumber = trim($customNumber);
+            foreach ($this->sourceTables($prefix) as $table) {
+                if (DB::table($table)->where('accountBookId', $companyId)->where('number', $customNumber)->exists()) {
+                    throw ValidationException::withMessages(['documentNumber' => 'This document number is already in use.']);
+                }
+            }
+            $sequencePattern = '/^'.preg_quote((string) $configured->prefix, '/').'(?:-\d{4})?-(\d+)'.preg_quote((string) $configured->suffix, '/').'$/';
+            if (preg_match($sequencePattern, $customNumber, $matches) === 1) {
+                $nextNumber = max((int) $configured->nextNumber, (int) $matches[1] + 1);
+                DB::table('AtlasFinanceDocumentNumber')->where('id', $configured->id)->update(['nextNumber' => $nextNumber, 'updatedAt' => now()]);
+            }
+
+            return $customNumber;
+        }
+        if ($configured) {
+            $number = (int) $configured->nextNumber;
+            if ($number < 1 || $number >= 2147483647) {
+                throw new RuntimeException("The {$prefix} document number sequence has reached its limit.");
+            }
+            DB::table('AtlasFinanceDocumentNumber')->where('id', $configured->id)->update([
+                'nextNumber' => $number + 1, 'updatedAt' => now(),
+            ]);
+            $suffix = str_pad((string) $number, (int) $configured->numberWidth, '0', STR_PAD_LEFT);
+            $year = $configured->includeYear ? '-'.now('Asia/Kuala_Lumpur')->format('Y') : '';
+
+            return $configured->prefix.$year.'-'.$suffix.($configured->suffix ?? '');
+        }
+
         $key = $this->fnvKey("{$companyId}|{$prefix}");
         if (DB::getDriverName() === 'pgsql') {
             DB::select('SELECT pg_advisory_xact_lock(CAST(? AS bigint))', [$key]);
@@ -21,13 +59,7 @@ final class DocumentNumber
             $number = $sequence->nextValue + 1;
             DB::table('document_sequence')->where('id', $sequence->id)->update(['nextValue' => $number, 'updatedAt' => now()]);
         } else {
-            $sources = match ($prefix) {
-                'INV' => ['CustomerInvoice', 'SalesOrder'], 'SINV' => ['SupplierInvoice'], 'JV' => ['JournalEntry'],
-                'SO' => ['SalesOrder'], 'PO' => ['PurchaseOrder'],
-                'CN' => ['CreditNote'], 'DN' => ['DebitNote'],
-                'RCP' => ['CustomerPayment'], 'PAY' => ['SupplierPayment'],
-                default => throw new RuntimeException("Unsupported document prefix {$prefix}."),
-            };
+            $sources = $this->sourceTables($prefix);
             $highest = 0;
             foreach ($sources as $table) {
                 $numbers = DB::table($table)->where('accountBookId', $companyId)
@@ -44,6 +76,17 @@ final class DocumentNumber
         }
 
         return $prefix.'-'.str_pad((string) $number, $width, '0', STR_PAD_LEFT);
+    }
+
+    /** @return list<string> */
+    private function sourceTables(string $prefix): array
+    {
+        return match ($prefix) {
+            'INV' => ['CustomerInvoice', 'SalesOrder'], 'SINV' => ['SupplierInvoice'], 'JV' => ['JournalEntry'],
+            'SO' => ['SalesOrder'], 'PO' => ['PurchaseOrder'], 'CN' => ['CreditNote'], 'DN' => ['DebitNote'],
+            'RCP' => ['CustomerPayment'], 'PAY' => ['SupplierPayment'],
+            default => throw new RuntimeException("Unsupported document prefix {$prefix}."),
+        };
     }
 
     private function fnvKey(string $input): string

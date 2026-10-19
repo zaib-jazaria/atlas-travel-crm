@@ -27,6 +27,8 @@ class FinancePaymentController extends Controller
 
         return Inertia::render('Finance/PaymentForm', [
             'kind' => $kind, 'parties' => $parties, 'documents' => $documents,
+            'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']),
+            'numberSettings' => DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->where('documentType', $kind === 'customer' ? 'RCP' : 'PAY')->get(['branchId', 'editableOnEntry']),
             'today' => now('Asia/Kuala_Lumpur')->toDateString(),
         ]);
     }
@@ -39,6 +41,8 @@ class FinancePaymentController extends Controller
         $data = $request->validate([
             'partyId' => ['required', 'uuid'], 'date' => ['required', 'date_format:Y-m-d'],
             'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)],
+            'documentNumber' => ['nullable', 'string', 'max:80', 'regex:/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,79}$/'],
             'method' => ['required', Rule::in(['CASH', 'BANK', 'CHEQUE', 'CARD', 'EFT', 'OTHER'])],
             'reference' => ['nullable', 'string', 'max:120'], 'notes' => ['nullable', 'string', 'max:1000'],
             'documentId' => ['nullable', 'uuid'],
@@ -56,7 +60,7 @@ class FinancePaymentController extends Controller
                     ->lockForUpdate()->first();
                 abort_unless($document && GeneralLedgerService::toCents((string) $document->balance) >= $amountCents, 422);
             }
-            $number = $numbers->next($companyId, $definition['prefix']);
+            $number = $numbers->next($companyId, $definition['prefix'], 5, $data['branchId'] ?? null, $data['documentNumber'] ?? null);
             $paymentId = (string) Str::uuid();
             $now = now();
             DB::table($definition['paymentTable'])->insert([
@@ -89,7 +93,7 @@ class FinancePaymentController extends Controller
                 ? [['accountId' => $cashAccount->id, 'debitCents' => $amountCents, 'creditCents' => 0], ['accountId' => $counterAccount->id, 'debitCents' => 0, 'creditCents' => $amountCents]]
                 : [['accountId' => $counterAccount->id, 'debitCents' => $amountCents, 'creditCents' => 0], ['accountId' => $cashAccount->id, 'debitCents' => 0, 'creditCents' => $amountCents]];
             $journalId = $ledger->post($companyId, $data['date'], ($kind === 'customer' ? 'Customer receipt ' : 'Supplier payment ').$number, $number,
-                array_map(fn (array $line): array => [...$line, 'description' => $number], $journalLines));
+                array_map(fn (array $line): array => [...$line, 'description' => $number], $journalLines), $data['branchId'] ?? null);
             DB::table($definition['paymentTable'])->where('id', $paymentId)->update(['journalId' => $journalId, 'updatedAt' => $now]);
 
             return $paymentId;

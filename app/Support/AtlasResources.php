@@ -12,7 +12,6 @@ final class AtlasResources
             'departures' => ['label' => 'Departures', 'table' => 'TravelDeparture', 'columns' => ['departureDate', 'returnDate', 'minimumPax', 'maximumPax', 'status'], 'search' => [], 'order' => 'departureDate', 'roles' => ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER']],
             'bookings' => ['label' => 'Bookings', 'table' => 'TravelBooking', 'columns' => ['reference', 'status', 'travelers', 'total', 'financeInvoiceNumber', 'createdAt'], 'search' => ['reference', 'financeInvoiceNumber'], 'order' => 'createdAt', 'roles' => ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER']],
             'travellers' => ['label' => 'Travellers', 'table' => 'TravelCustomer', 'columns' => ['name', 'email', 'phone', 'createdAt'], 'search' => ['name', 'email', 'phone'], 'order' => 'createdAt', 'roles' => ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER']],
-            'deposits' => ['label' => 'Deposits', 'table' => 'TravelUnallocatedDeposit', 'columns' => ['paymentNumber', 'date', 'amount', 'method', 'reference'], 'search' => ['paymentNumber', 'reference'], 'order' => 'createdAt', 'roles' => ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK']],
         ],
         'finance' => [
             'invoices' => ['label' => 'Customer invoices', 'table' => 'CustomerInvoice', 'columns' => ['number', 'date', 'dueDate', 'total', 'paid', 'balance', 'status', 'einvoiceStatus'], 'search' => ['number', 'externalReference'], 'order' => 'date', 'roles' => ['OWNER', 'ADMIN', 'ACCOUNTANT']],
