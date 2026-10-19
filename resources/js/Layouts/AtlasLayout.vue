@@ -146,17 +146,22 @@ function switchCompany(event: Event) {
             <p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Workspaces</p>
             <nav class="flex gap-1 overflow-x-auto lg:max-h-[calc(100vh-13rem)] lg:flex-col lg:overflow-y-auto" aria-label="Main navigation">
                 <div v-for="item in visibleModules" :key="item.key" class="shrink-0">
-                    <button type="button" :aria-expanded="openModule === item.key" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'" @click="toggleModule(item.key)">
+                    <Link v-if="item.key === 'marketing'" href="/modules/marketing" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="currentPath.startsWith('/modules/marketing') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">
+                        <span class="grid size-6 place-items-center text-base" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]"><path d="m3 11 18-5v12L3 13v-2Z"/><path d="M11.6 15.4 13 21l-4-1-1.2-5.8M21 10a4 4 0 0 1 0 4"/></svg>
+                        </span>
+                        <span>Atlas Marketing</span>
+                    </Link>
+                    <button v-else type="button" :aria-expanded="openModule === item.key" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'" @click="toggleModule(item.key)">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
                             <svg v-if="item.key === 'travel'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m17.8 19.2-1.8-8.2 3.5-3.5a2.12 2.12 0 0 0-3-3L13 8l-8.2-1.8a.5.5 0 0 0-.5.8l3.5 3.5-3.1 3.1-2.2-.4a.5.5 0 0 0-.5.8l2 2 2 2a.5.5 0 0 0 .8-.5l-.4-2.2 3.1-3.1 3.5 3.5a.5.5 0 0 0 .8-.5Z"/></svg>
                             <svg v-else-if="item.key === 'hr'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                             <svg v-else-if="item.key === 'finance'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="M3 10h18M4 10V20M8 10V20M12 10V20M16 10V20M20 10V20M2 20h20M12 3 2 8h20L12 3Z"/></svg>
-                            <svg v-else-if="item.key === 'marketing'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m3 11 18-5v12L3 13v-2Z"/><path d="M11.6 15.4 13 21l-4-1-1.2-5.8M21 10a4 4 0 0 1 0 4"/></svg>
                             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="M10 2h4l.5 2.3a8 8 0 0 1 1.8 1l2.1-.8 2 3.5-1.7 1.5a8 8 0 0 1 0 2l1.7 1.5-2 3.5-2.1-.8a8 8 0 0 1-1.8 1L14 22h-4l-.5-2.3a8 8 0 0 1-1.8-1l-2.1.8-2-3.5 1.7-1.5a8 8 0 0 1 0-2L3.6 9l2-3.5 2.1.8a8 8 0 0 1 1.8-1L10 2Z"/><circle cx="12" cy="11" r="3"/></svg>
                         </span><span class="flex-1">{{ item.name }}</span><span aria-hidden="true">{{ openModule === item.key ? '⌃' : '⌄' }}</span>
                     </button>
                     <Transition name="nav-dropdown">
-                    <div v-if="openModule === item.key" class="ml-5 border-l border-slate-700 pl-3">
+                    <div v-if="openModule === item.key && item.key !== 'marketing'" class="ml-5 border-l border-slate-700 pl-3">
                         <Link :href="`/modules/${item.key}`" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white">Overview</Link>
                         <Link v-for="[key, label] in visibleItems(item.key, item.items)" :key="key" :href="moduleHref(item.key, key)" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isModuleItemActive(item.key, key) ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">
                             <span class="flex items-center gap-2.5">
