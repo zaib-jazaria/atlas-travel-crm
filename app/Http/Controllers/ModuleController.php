@@ -56,6 +56,10 @@ class ModuleController extends Controller
 
     public function __invoke(Request $request, string $module): InertiaResponse
     {
+        if ($module === 'marketing') {
+            return Inertia::render('Marketing/Index');
+        }
+
         abort_unless(isset(self::MODULES[$module]), 404);
 
         $company = $request->attributes->get('atlas.company');

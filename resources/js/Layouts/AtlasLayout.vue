@@ -33,6 +33,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSearchShortcut
 function moduleForPath(path: string): string | null {
     if (path === '/dashboard' || path.startsWith('/travel/') || path.startsWith('/quote/')) return 'travel';
     if (path.startsWith('/modules/')) return path.split('/')[2] ?? null;
+    if (path.startsWith('/marketing/')) return 'marketing';
     if (path.startsWith('/finance/')) return 'finance';
     if (path.startsWith('/hr/')) return 'hr';
     if (path.startsWith('/settings/') || path.startsWith('/company/')) return 'settings';
@@ -45,6 +46,7 @@ watch(currentPath, (path) => {
 });
 const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], ['itinerary', 'Itinerary'], ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['payments', 'Payments'], ['supplier-matching', 'Supplier matching'], ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
+    { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
     { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['opening-balances', 'Opening balances'], ['chart-of-accounts', 'Chart of accounts'], ['finance-settings', 'Company settings'], ['reports', 'Financial reports'], ['banks', 'Bank accounts'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'], ['team', 'Account & users']] },
@@ -149,6 +151,7 @@ function switchCompany(event: Event) {
                             <svg v-if="item.key === 'travel'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m17.8 19.2-1.8-8.2 3.5-3.5a2.12 2.12 0 0 0-3-3L13 8l-8.2-1.8a.5.5 0 0 0-.5.8l3.5 3.5-3.1 3.1-2.2-.4a.5.5 0 0 0-.5.8l2 2 2 2a.5.5 0 0 0 .8-.5l-.4-2.2 3.1-3.1 3.5 3.5a.5.5 0 0 0 .8-.5Z"/></svg>
                             <svg v-else-if="item.key === 'hr'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                             <svg v-else-if="item.key === 'finance'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="M3 10h18M4 10V20M8 10V20M12 10V20M16 10V20M20 10V20M2 20h20M12 3 2 8h20L12 3Z"/></svg>
+                            <svg v-else-if="item.key === 'marketing'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m3 11 18-5v12L3 13v-2Z"/><path d="M11.6 15.4 13 21l-4-1-1.2-5.8M21 10a4 4 0 0 1 0 4"/></svg>
                             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="M10 2h4l.5 2.3a8 8 0 0 1 1.8 1l2.1-.8 2 3.5-1.7 1.5a8 8 0 0 1 0 2l1.7 1.5-2 3.5-2.1-.8a8 8 0 0 1-1.8 1L14 22h-4l-.5-2.3a8 8 0 0 1-1.8-1l-2.1.8-2-3.5 1.7-1.5a8 8 0 0 1 0-2L3.6 9l2-3.5 2.1.8a8 8 0 0 1 1.8-1L10 2Z"/><circle cx="12" cy="11" r="3"/></svg>
                         </span><span class="flex-1">{{ item.name }}</span><span aria-hidden="true">{{ openModule === item.key ? '⌃' : '⌄' }}</span>
                     </button>
