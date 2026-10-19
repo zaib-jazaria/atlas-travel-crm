@@ -30,6 +30,12 @@ const packageData = ref<OrganizedPackage | null>(null);
 const parsedDescription = ref('');
 const parsing = ref(false);
 const errorMessage = ref('');
+const facebookCopy = ref('');
+const instagramCopy = ref('');
+const whatsappCopy = ref('');
+const generatedImageUrl = ref('');
+const remainingImageBudget = ref<number | null>(null);
+const copiedChannel = ref('');
 const wordCount = computed(() => packageDescription.value.trim().split(/\s+/).filter(Boolean).length);
 const previewTitle = computed(() => packageData.value?.package_name || 'Your next journey');
 const previewDescription = computed(() => packageData.value
@@ -42,7 +48,7 @@ async function organizeBrief(): Promise<void> {
     errorMessage.value = '';
     try {
         const csrfToken = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content;
-        const response = await fetch('/marketing/package-brief/organize', {
+        const response = await fetch('/marketing/materials/generate', {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -57,6 +63,11 @@ async function organizeBrief(): Promise<void> {
             throw new Error(result.message || Object.values(result.errors ?? {}).flat()[0] || 'We could not organize this package. Please try again.');
         }
         packageData.value = result.package as OrganizedPackage;
+        facebookCopy.value = result.facebook_ad_copy as string;
+        instagramCopy.value = result.instagram_caption as string;
+        whatsappCopy.value = result.whatsapp_blast_copy as string;
+        generatedImageUrl.value = result.image_url as string;
+        remainingImageBudget.value = Number(result.budget_remaining_myr);
         parsedDescription.value = packageDescription.value;
     } catch (error) {
         errorMessage.value = error instanceof Error ? error.message : 'We could not organize this package. Please try again.';
@@ -69,7 +80,22 @@ function clearDescription(): void {
     packageDescription.value = '';
     packageData.value = null;
     parsedDescription.value = '';
+    facebookCopy.value = '';
+    instagramCopy.value = '';
+    whatsappCopy.value = '';
+    generatedImageUrl.value = '';
+    remainingImageBudget.value = null;
     errorMessage.value = '';
+}
+
+async function copyCopy(channel: string, value: string): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(value);
+        copiedChannel.value = channel;
+        window.setTimeout(() => { copiedChannel.value = ''; }, 1800);
+    } catch {
+        errorMessage.value = 'Copying is unavailable in this browser. Select and copy the text instead.';
+    }
 }
 
 function updateList(key: 'inclusions' | 'exclusions', value: string): void {
@@ -141,6 +167,43 @@ function updateActivities(day: ItineraryDay, value: string): void {
                                     <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="size-4" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 16 .9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16Z"/></svg>
                                     {{ parsing ? 'Organizing package…' : packageData ? 'Organize again' : 'Organize package' }}
                                 </button>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section v-if="packageData" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="marketing-copy-heading">
+                        <div class="border-b border-slate-100 px-5 py-4 sm:px-6">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h2 id="marketing-copy-heading" class="text-base font-semibold text-slate-900">Social media materials</h2>
+                                    <p class="mt-1 text-sm text-slate-500">Review and edit the copy before sharing it with customers.</p>
+                                </div>
+                                <span v-if="remainingImageBudget !== null" class="rounded-full bg-atlas-50 px-3 py-1.5 text-xs font-medium text-atlas-800">RM {{ remainingImageBudget.toFixed(2) }} image allowance remaining this month</span>
+                            </div>
+                        </div>
+                        <div class="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(230px,0.8fr)]">
+                            <div class="space-y-4">
+                                <div>
+                                    <div class="mb-1.5 flex items-center justify-between gap-3"><label for="facebook-copy" class="text-sm font-semibold text-slate-800">Facebook post</label><button type="button" class="text-xs font-semibold text-atlas-700 hover:text-atlas-900 focus:outline-none focus:underline" @click="copyCopy('Facebook', facebookCopy)">{{ copiedChannel === 'Facebook' ? 'Copied' : 'Copy text' }}</button></div>
+                                    <textarea id="facebook-copy" v-model="facebookCopy" rows="5" maxlength="5000" class="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm leading-6 text-slate-800 outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-500/15"></textarea>
+                                </div>
+                                <div>
+                                    <div class="mb-1.5 flex items-center justify-between gap-3"><label for="instagram-copy" class="text-sm font-semibold text-slate-800">Instagram caption</label><button type="button" class="text-xs font-semibold text-atlas-700 hover:text-atlas-900 focus:outline-none focus:underline" @click="copyCopy('Instagram', instagramCopy)">{{ copiedChannel === 'Instagram' ? 'Copied' : 'Copy text' }}</button></div>
+                                    <textarea id="instagram-copy" v-model="instagramCopy" rows="4" maxlength="3000" class="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm leading-6 text-slate-800 outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-500/15"></textarea>
+                                </div>
+                                <div>
+                                    <div class="mb-1.5 flex items-center justify-between gap-3"><label for="whatsapp-copy" class="text-sm font-semibold text-slate-800">WhatsApp message</label><button type="button" class="text-xs font-semibold text-atlas-700 hover:text-atlas-900 focus:outline-none focus:underline" @click="copyCopy('WhatsApp', whatsappCopy)">{{ copiedChannel === 'WhatsApp' ? 'Copied' : 'Copy text' }}</button></div>
+                                    <textarea id="whatsapp-copy" v-model="whatsappCopy" rows="3" maxlength="2000" class="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm leading-6 text-slate-800 outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-500/15"></textarea>
+                                </div>
+                            </div>
+                            <div>
+                                <h3 class="mb-2 text-sm font-semibold text-slate-800">Campaign image</h3>
+                                <div class="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                                    <img v-if="generatedImageUrl" :src="generatedImageUrl" :alt="`Generated travel campaign image for ${packageData.package_name || packageData.destination || 'the package'}`" class="aspect-square w-full object-cover" loading="lazy">
+                                    <div v-else class="grid aspect-square place-items-center p-6 text-center text-sm text-slate-500">Your generated travel image will appear here.</div>
+                                </div>
+                                <a v-if="generatedImageUrl" :href="generatedImageUrl" class="mt-3 inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-atlas-500/30" download>Download campaign image</a>
+                                <p class="mt-2 text-xs leading-5 text-slate-500">AI-generated artwork may need a final brand and accuracy review before publishing.</p>
                             </div>
                         </div>
                     </section>

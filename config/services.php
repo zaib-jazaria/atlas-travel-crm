@@ -35,4 +35,13 @@ return [
         ],
     ],
 
+    'openai' => [
+        'api_key' => env('OPENAI_API_KEY'),
+        'marketing_model' => env('OPENAI_MARKETING_MODEL', 'gpt-6-luna'),
+        'image_model' => env('OPENAI_IMAGE_MODEL', 'gpt-image-2.5-flare'),
+        'timeout_seconds' => (int) env('OPENAI_MARKETING_TIMEOUT_SECONDS', 120),
+        'monthly_budget_myr' => (float) env('ATLAS_MARKETING_MONTHLY_BUDGET_MYR', 35),
+        'reservation_per_generation_myr' => (float) env('ATLAS_MARKETING_RESERVATION_MYR', 0.10),
+    ],
+
 ];

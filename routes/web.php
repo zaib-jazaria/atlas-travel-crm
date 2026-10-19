@@ -31,7 +31,7 @@ use App\Http\Controllers\FinanceReportsController;
 use App\Http\Controllers\FinanceSettingsController;
 use App\Http\Controllers\HrSettingsController;
 use App\Http\Controllers\LeaveController;
-use App\Http\Controllers\MarketingPackageController;
+use App\Http\Controllers\MarketingMaterialController;
 use App\Http\Controllers\ModuleController;
 use App\Http\Controllers\MyInvoisController;
 use App\Http\Controllers\PackageController;
@@ -87,7 +87,8 @@ Route::middleware('auth')->group(function (): void {
             Route::post('/proposals/{proposal}/reject', [AssistantProposalController::class, 'reject'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.reject');
         });
         Route::post('/company/switch', [DashboardController::class, 'switchCompany'])->name('company.switch');
-        Route::post('/marketing/package-brief/organize', [MarketingPackageController::class, 'organize'])->middleware('throttle:5,1')->name('marketing.package-brief.organize');
+        Route::post('/marketing/materials/generate', [MarketingMaterialController::class, 'generate'])->middleware('throttle:3,1')->name('marketing.materials.generate');
+        Route::get('/marketing/materials/{material}/image', [MarketingMaterialController::class, 'image'])->whereUuid('material')->name('marketing.materials.image');
         Route::get('/modules/{module}', ModuleController::class)->name('modules.show');
         Route::get('/modules/{module}/{resource}', [ResourceController::class, 'index'])->name('resources.index');
         Route::get('/travel/enquiries/create', [EnquiryController::class, 'create'])->name('enquiries.create');
