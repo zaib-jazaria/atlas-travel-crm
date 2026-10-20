@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Finance\GeneralLedgerService;
+use App\Support\DocumentNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +14,106 @@ use Inertia\Response;
 
 class FinanceBankController extends Controller
 {
+    public function transfers(Request $request): Response
+    {
+        $this->authorizeFinance($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $accounts = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name', 'bankName', 'glAccountCode', 'currency']);
+        $transfers = DB::table('AtlasFundTransfer as t')
+            ->join('BankAccount as source', 'source.id', '=', 't.sourceBankAccountId')
+            ->join('BankAccount as destination', 'destination.id', '=', 't.destinationBankAccountId')
+            ->where('t.accountBookId', $companyId)->orderByDesc('t.date')->orderByDesc('t.createdAt')->limit(100)
+            ->get(['t.id', 't.number', 't.date', 't.amount', 't.description', 't.status', 'source.name as sourceName', 'destination.name as destinationName', 'source.currency']);
+
+        return Inertia::render('Finance/FundTransfers', [
+            'accounts' => $accounts,
+            'transfers' => $transfers,
+            'today' => now('Asia/Kuala_Lumpur')->toDateString(),
+        ]);
+    }
+
+    public function storeTransfer(Request $request, DocumentNumber $numbers, GeneralLedgerService $ledger): RedirectResponse
+    {
+        $this->authorizeFinance($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $data = $request->validate([
+            'sourceBankAccountId' => ['required', 'uuid', 'different:destinationBankAccountId'],
+            'destinationBankAccountId' => ['required', 'uuid', 'different:sourceBankAccountId'],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'description' => ['required', 'string', 'max:500'],
+            'reference' => ['nullable', 'string', 'max:120'],
+        ]);
+        $amountCents = GeneralLedgerService::toCents((string) $data['amount']);
+        abort_if($amountCents < 1, 422, 'Transfer amount must be at least one cent.');
+
+        $transferId = DB::transaction(function () use ($companyId, $data, $amountCents, $numbers, $ledger, $request): string {
+            $banks = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)
+                ->whereIn('id', [$data['sourceBankAccountId'], $data['destinationBankAccountId']])->lockForUpdate()->get()->keyBy('id');
+            abort_unless($banks->count() === 2, 422, 'Choose two active bank accounts in the current company.');
+            $source = $banks->get($data['sourceBankAccountId']);
+            $destination = $banks->get($data['destinationBankAccountId']);
+            abort_unless($source->currency === $destination->currency, 422, 'Transfers between different currencies are not supported.');
+
+            $accounts = DB::table('Account')->where('accountBookId', $companyId)->where('active', true)
+                ->whereIn('code', [$source->glAccountCode, $destination->glAccountCode])->get()->keyBy('code');
+            abort_unless($accounts->has($source->glAccountCode) && $accounts->has($destination->glAccountCode), 422, 'Both bank accounts must be linked to active ledger accounts.');
+            abort_if($accounts->get($source->glAccountCode)->id === $accounts->get($destination->glAccountCode)->id, 422, 'Source and destination must use different ledger accounts.');
+
+            $number = $numbers->next($companyId, 'TF', 5);
+            $transferId = (string) Str::uuid();
+            $journalId = $ledger->post(
+                $companyId,
+                $data['date'],
+                'Fund transfer '.$number,
+                $data['reference'] ?? $number,
+                [
+                    ['accountId' => $accounts->get($destination->glAccountCode)->id, 'debitCents' => $amountCents, 'creditCents' => 0, 'description' => $number],
+                    ['accountId' => $accounts->get($source->glAccountCode)->id, 'debitCents' => 0, 'creditCents' => $amountCents, 'description' => $number],
+                ],
+            );
+            DB::table('AtlasFundTransfer')->insert([
+                'id' => $transferId,
+                'accountBookId' => $companyId,
+                'number' => $number,
+                'sourceBankAccountId' => $source->id,
+                'destinationBankAccountId' => $destination->id,
+                'journalEntryId' => $journalId,
+                'date' => $data['date'],
+                'amount' => GeneralLedgerService::fromCents($amountCents),
+                'description' => trim($data['description']),
+                'reference' => $data['reference'] ?? null,
+                'status' => 'POSTED',
+                'createdById' => $request->user()->id,
+                'createdAt' => now(),
+                'updatedAt' => now(),
+            ]);
+
+            return $transferId;
+        }, 3);
+
+        return redirect()->route('finance.transfers')->with('success', 'Fund transfer posted to the general ledger.');
+    }
+
+    public function reconciliationIndex(Request $request): Response
+    {
+        $this->authorizeFinance($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $accounts = DB::table('BankAccount as b')->where('b.accountBookId', $companyId)->where('b.active', true)->orderBy('b.name')
+            ->get(['b.id', 'b.name', 'b.bankName', 'b.accountNumber', 'b.glAccountCode', 'b.currency', 'b.openingBalance'])
+            ->map(function (object $bank) use ($companyId): object {
+                $accountId = DB::table('Account')->where('accountBookId', $companyId)->where('code', $bank->glAccountCode)->value('id');
+                $movement = $accountId ? DB::table('JournalLine as l')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')
+                    ->where('l.accountId', $accountId)->where('j.accountBookId', $companyId)->where('j.status', 'POSTED')->sum(DB::raw('l.debit - l.credit')) : 0;
+                $bank->ledgerBalance = GeneralLedgerService::fromCents(GeneralLedgerService::toSignedCents((string) $bank->openingBalance)
+                    + GeneralLedgerService::toSignedCents((string) $movement));
+
+                return $bank;
+            });
+
+        return Inertia::render('Finance/BankReconciliationIndex', ['accounts' => $accounts]);
+    }
+
     public function index(Request $request): Response
     {
         $this->authorizeFinance($request);

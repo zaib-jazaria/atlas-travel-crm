@@ -224,6 +224,9 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/finance/banks', [FinanceBankController::class, 'index'])->name('finance.banks');
         Route::post('/finance/banks', [FinanceBankController::class, 'store'])->name('finance.banks.store');
         Route::put('/finance/banks/{id}', [FinanceBankController::class, 'update'])->name('finance.banks.update');
+        Route::get('/finance/transfers', [FinanceBankController::class, 'transfers'])->name('finance.transfers');
+        Route::post('/finance/transfers', [FinanceBankController::class, 'storeTransfer'])->name('finance.transfers.store');
+        Route::get('/finance/bank-reconciliation', [FinanceBankController::class, 'reconciliationIndex'])->name('finance.reconciliations.index');
         Route::get('/finance/banks/{id}/reconcile', [FinanceBankController::class, 'reconciliation'])->name('finance.banks.reconcile');
         Route::post('/finance/banks/{id}/reconciliations', [FinanceBankController::class, 'importStatement'])->name('finance.banks.reconciliations.store');
         Route::put('/finance/bank-reconciliations/{reconciliationId}/lines/{lineId}', [FinanceBankController::class, 'matchStatementLine'])->name('finance.reconciliations.match');
