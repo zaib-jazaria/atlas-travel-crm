@@ -220,6 +220,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/finance/journals/{id}/reverse', [FinanceLedgerController::class, 'reverseJournal'])->name('finance.journals.reverse');
         Route::get('/finance/reports', [FinanceReportsController::class, 'index'])->name('finance.reports');
         Route::get('/finance/reports/export', [FinanceReportsController::class, 'export'])->name('finance.reports.export');
+        Route::get('/finance/reports/pdf', [FinanceReportsController::class, 'pdf'])->name('finance.reports.pdf');
         Route::get('/finance/banks', [FinanceBankController::class, 'index'])->name('finance.banks');
         Route::post('/finance/banks', [FinanceBankController::class, 'store'])->name('finance.banks.store');
         Route::put('/finance/banks/{id}', [FinanceBankController::class, 'update'])->name('finance.banks.update');

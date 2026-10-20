@@ -8,6 +8,7 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use App\Services\Finance\GeneralLedgerService;
+use Barryvdh\DomPDF\Facade\Pdf;
 
 class FinanceReportsController extends Controller
 {
@@ -16,12 +17,13 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'cash-flow'], true), 404);
+        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'general-ledger-summary', 'cash-flow'], true), 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
         abort_unless($this->validDate($from) && $this->validDate($to) && $this->validDate($asOf) && $from <= $to, 422, 'Choose a valid date range.');
-        [$title, $rows] = $this->buildRows($companyId, $report, $from, $to, $asOf, (string) $request->query('account', ''));
+        $filters = $this->filters($request, $from, $to, $asOf);
+        [$title, $rows] = $this->buildRows($companyId, $report, $filters);
 
         return Inertia::render('Finance/Reports', [
             'report' => $report,
@@ -31,6 +33,9 @@ class FinanceReportsController extends Controller
             'to' => $to,
             'asOf' => $asOf,
             'currency' => (string) ($request->attributes->get('atlas.company')->baseCurrency ?? 'MYR'),
+            'filters' => $filters,
+            'totals' => $this->reportTotals($report, $rows),
+            'companyName' => (string) ($request->attributes->get('atlas.company')->name ?? 'Atlas'),
         ]);
     }
 
@@ -39,12 +44,13 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'cash-flow'], true), 404);
+        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'general-ledger-summary', 'cash-flow'], true), 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
         abort_unless($this->validDate($from) && $this->validDate($to) && $this->validDate($asOf) && $from <= $to, 422, 'Choose a valid date range.');
-        [$title, $rows] = $this->buildRows($companyId, $report, $from, $to, $asOf, (string) $request->query('account', ''));
+        $filters = $this->filters($request, $from, $to, $asOf);
+        [$title, $rows] = $this->buildRows($companyId, $report, $filters);
 
         return response()->streamDownload(function () use ($rows): void {
             $stream = fopen('php://output', 'w');
@@ -61,59 +67,260 @@ class FinanceReportsController extends Controller
         }, str_replace(' ', '-', strtolower($title)).'.csv', ['Content-Type' => 'text/csv; charset=utf-8']);
     }
 
-    private function buildRows(string $companyId, string $report, string $from, string $to, string $asOf, string $account): array
+    public function pdf(Request $request)
     {
+        $this->authorizeFinance($request);
+        $company = $request->attributes->get('atlas.company');
+        $report = (string) $request->query('report', 'profit-loss');
+        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'general-ledger-summary', 'cash-flow'], true), 404);
+        $from = (string) $request->query('from', now()->startOfYear()->toDateString());
+        $to = (string) $request->query('to', now()->toDateString());
+        $asOf = (string) $request->query('asOf', $to);
+        abort_unless($this->validDate($from) && $this->validDate($to) && $this->validDate($asOf) && $from <= $to, 422, 'Choose a valid date range.');
+        $filters = $this->filters($request, $from, $to, $asOf);
+        [$title, $rows] = $this->buildRows((string) $company->id, $report, $filters);
+
+        return Pdf::loadView('finance.reports-pdf', [
+            'title' => $title,
+            'rows' => $rows,
+            'filters' => $filters,
+            'totals' => $this->reportTotals($report, $rows),
+            'currency' => (string) ($company->baseCurrency ?? 'MYR'),
+            'companyName' => (string) ($company->name ?? 'Atlas'),
+        ])->setPaper('a4', 'landscape')->download(str_replace(' ', '-', strtolower($title)).'.pdf');
+    }
+
+    private function buildRows(string $companyId, string $report, array $filters): array
+    {
+        $from = $filters['from'];
+        $to = $filters['to'];
+        $asOf = $filters['asOf'];
         if ($report === 'cash-flow') {
             return $this->buildCashFlowRows($companyId, $from, $to);
         }
-        if ($report === 'profit-loss' || $report === 'balance-sheet' || $report === 'trial-balance') {
-            $types = match ($report) {
-                'profit-loss' => ['REVENUE', 'EXPENSE'], 'balance-sheet' => ['ASSET', 'LIABILITY', 'EQUITY'], default => ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']
-            };
-            $query = DB::table('Account as a')->join('JournalLine as l', 'l.accountId', '=', 'a.id')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')->where('a.accountBookId', $companyId)->where('j.accountBookId', $companyId)->where('j.status', 'POSTED')->whereIn('a.type', $types);
-            if ($report === 'profit-loss') {
-                $query->whereBetween('j.date', [$from, $to]);
-            } else {
-                $query->where('j.date', '<=', $asOf);
-            }
-            $rows = $query->groupBy('a.id', 'a.code', 'a.name', 'a.type')->orderBy('a.code')->get(['a.code', 'a.name', 'a.type', DB::raw('SUM(l.debit) as debit'), DB::raw('SUM(l.credit) as credit')])->map(function ($row) use ($report): object {
-                $row->amount = match ([$report, $row->type]) {
-                    ['profit-loss', 'REVENUE'], ['balance-sheet', 'LIABILITY'], ['balance-sheet', 'EQUITY'] => (float) $row->credit - (float) $row->debit, default => (float) $row->debit - (float) $row->credit
-                };
-
-                return $row;
-            });
-            $title = match ($report) {
-                'profit-loss' => 'Profit and loss', 'balance-sheet' => 'Balance sheet', default => 'Trial balance'
-            };
-
-            return [$title, $rows];
+        if ($report === 'trial-balance') {
+            return $this->buildTrialBalanceRows($companyId, $filters);
+        }
+        if ($report === 'general-ledger-summary') {
+            return $this->buildGeneralLedgerSummaryRows($companyId, $filters);
+        }
+        if ($report === 'profit-loss' || $report === 'balance-sheet') {
+            return $this->buildStatementRows($companyId, $report, $filters);
         }
         if ($report === 'ar-aging' || $report === 'ap-aging') {
-            $isAr = $report === 'ar-aging';
-            $table = $isAr ? 'CustomerInvoice' : 'SupplierInvoice';
-            $partyTable = $isAr ? 'Customer' : 'Supplier';
-            $partyKey = $isAr ? 'customerId' : 'supplierId';
-            $rows = DB::table($table.' as i')->join($partyTable.' as p', 'p.id', '=', 'i.'.$partyKey)->where('i.accountBookId', $companyId)->where('p.accountBookId', $companyId)->whereNotIn('i.status', ['VOID', 'CANCELLED'])->where('i.balance', '>', 0)->orderBy('i.dueDate')->get(['i.number', 'i.date', 'i.dueDate', 'i.balance', 'p.code as partyCode', 'p.name as partyName'])->map(function ($row) use ($asOf): object {
-                $days = max(0, (int) floor((strtotime($asOf) - strtotime(substr((string) $row->dueDate, 0, 10))) / 86400));
-                $row->daysPastDue = $days;
-                $row->current = $days === 0 ? (float) $row->balance : 0;
-                $row->days1to30 = $days >= 1 && $days <= 30 ? (float) $row->balance : 0;
-                $row->days31to60 = $days >= 31 && $days <= 60 ? (float) $row->balance : 0;
-                $row->days61to90 = $days >= 61 && $days <= 90 ? (float) $row->balance : 0;
-                $row->over90 = $days > 90 ? (float) $row->balance : 0;
+            return $this->buildAgingRows($companyId, $report, $filters);
+        }
+        $query = DB::table('JournalLine as l')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')->join('Account as a', 'a.id', '=', 'l.accountId')->where('j.accountBookId', $companyId)->where('a.accountBookId', $companyId)->where('j.status', 'POSTED')->whereBetween('j.date', [$from, $to]);
+        $this->applyAccountRange($query, $filters);
+
+        return ['General ledger listing', $query->orderBy('a.code')->orderBy('j.date')->orderBy('j.number')->get(['a.code as accountCode', 'a.name as accountName', 'j.date', 'j.number as journalNumber', 'j.description as journalDescription', 'l.description as lineDescription', 'l.debit', 'l.credit'])];
+    }
+
+    private function buildStatementRows(string $companyId, string $report, array $filters): array
+    {
+        $types = $report === 'profit-loss' ? ['REVENUE', 'EXPENSE'] : ['ASSET', 'LIABILITY', 'EQUITY'];
+        $query = DB::table('Account as a')->join('JournalLine as l', 'l.accountId', '=', 'a.id')
+            ->join('JournalEntry as j', 'j.id', '=', 'l.journalId')
+            ->where('a.accountBookId', $companyId)->where('j.accountBookId', $companyId)
+            ->where('j.status', 'POSTED')->whereIn('a.type', $types);
+        if ($report === 'profit-loss') {
+            $query->whereBetween('j.date', [$filters['from'], $filters['to']]);
+        } else {
+            $query->where('j.date', '<=', $filters['asOf']);
+        }
+        $this->applyAccountRange($query, $filters);
+        $rows = $query->groupBy('a.id', 'a.code', 'a.name', 'a.type')->orderBy('a.code')
+            ->get(['a.code as accountCode', 'a.name as accountName', 'a.type', DB::raw('SUM(l.debit) as debit'), DB::raw('SUM(l.credit) as credit')])
+            ->map(function ($row) use ($report): object {
+                $signed = in_array($row->type, ['REVENUE', 'LIABILITY', 'EQUITY'], true)
+                    ? GeneralLedgerService::toCents((string) $row->credit) - GeneralLedgerService::toCents((string) $row->debit)
+                    : GeneralLedgerService::toCents((string) $row->debit) - GeneralLedgerService::toCents((string) $row->credit);
+                $row->amount = GeneralLedgerService::fromCents($signed);
 
                 return $row;
             });
-
-            return [$isAr ? 'Accounts receivable aging' : 'Accounts payable aging', $rows];
-        }
-        $query = DB::table('JournalLine as l')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')->join('Account as a', 'a.id', '=', 'l.accountId')->where('j.accountBookId', $companyId)->where('a.accountBookId', $companyId)->where('j.status', 'POSTED')->whereBetween('j.date', [$from, $to]);
-        if ($account !== '') {
-            $query->where('a.id', $account);
+        if ($filters['suppressZero']) {
+            $rows = $rows->filter(static fn (object $row): bool => (float) $row->amount !== 0.0)->values();
         }
 
-        return ['General ledger listing', $query->orderBy('a.code')->orderBy('j.date')->orderBy('j.number')->get(['a.code as accountCode', 'a.name as accountName', 'j.date', 'j.number as journalNumber', 'j.description as journalDescription', 'l.description as lineDescription', 'l.debit', 'l.credit'])];
+        return [$report === 'profit-loss' ? 'Profit & Loss' : 'Balance sheet', $rows];
+    }
+
+    private function buildTrialBalanceRows(string $companyId, array $filters): array
+    {
+        $query = DB::table('Account as a')->join('JournalLine as l', 'l.accountId', '=', 'a.id')
+            ->join('JournalEntry as j', 'j.id', '=', 'l.journalId')
+            ->where('a.accountBookId', $companyId)->where('j.accountBookId', $companyId)->where('j.status', 'POSTED');
+        if ($filters['includePrevious']) {
+            $query->where('j.date', '<=', $filters['to']);
+        } else {
+            $query->whereBetween('j.date', [$filters['from'], $filters['to']]);
+        }
+        $this->applyAccountRange($query, $filters);
+        $rows = $query->groupBy('a.id', 'a.code', 'a.name', 'a.type')->orderBy('a.code')
+            ->get(['a.code as accountCode', 'a.name as accountName', 'a.type', DB::raw('SUM(l.debit) as debit'), DB::raw('SUM(l.credit) as credit')])
+            ->map(function (object $row): object {
+                $debitCents = GeneralLedgerService::toCents((string) $row->debit);
+                $creditCents = GeneralLedgerService::toCents((string) $row->credit);
+                $balance = $debitCents - $creditCents;
+                $row->debit = GeneralLedgerService::fromCents(max(0, $balance));
+                $row->credit = GeneralLedgerService::fromCents(max(0, -$balance));
+                unset($row->type);
+
+                return $row;
+            });
+        if ($filters['suppressZero']) {
+            $rows = $rows->filter(static fn (object $row): bool => (float) $row->debit !== 0.0 || (float) $row->credit !== 0.0)->values();
+        }
+
+        return ['Trial balance', $rows];
+    }
+
+    private function buildGeneralLedgerSummaryRows(string $companyId, array $filters): array
+    {
+        $query = DB::table('Account as a')->leftJoin('JournalLine as l', 'l.accountId', '=', 'a.id')
+            ->leftJoin('JournalEntry as j', function ($join) use ($companyId, $filters): void {
+                $join->on('j.id', '=', 'l.journalId')->where('j.accountBookId', '=', $companyId)->where('j.status', '=', 'POSTED')
+                    ->where('j.date', '<=', $filters['to']);
+            })->where('a.accountBookId', $companyId);
+        if ($filters['accountFrom'] !== '') {
+            $query->where('a.code', '>=', $filters['accountFrom']);
+        }
+        if ($filters['accountTo'] !== '') {
+            $query->where('a.code', '<=', $filters['accountTo']);
+        }
+        $rows = $query->groupBy('a.id', 'a.code', 'a.name', 'a.type')->orderBy('a.code')->get([
+            'a.code as accountCode', 'a.name as accountName', 'a.type',
+            DB::raw('COALESCE(SUM(CASE WHEN j.date < '.DB::getPdo()->quote($filters['from']).' THEN l.debit ELSE 0 END), 0) as "openingDebit"'),
+            DB::raw('COALESCE(SUM(CASE WHEN j.date < '.DB::getPdo()->quote($filters['from']).' THEN l.credit ELSE 0 END), 0) as "openingCredit"'),
+            DB::raw('COALESCE(SUM(CASE WHEN j.date >= '.DB::getPdo()->quote($filters['from']).' AND j.date <= '.DB::getPdo()->quote($filters['to']).' THEN l.debit ELSE 0 END), 0) as "periodDebit"'),
+            DB::raw('COALESCE(SUM(CASE WHEN j.date >= '.DB::getPdo()->quote($filters['from']).' AND j.date <= '.DB::getPdo()->quote($filters['to']).' THEN l.credit ELSE 0 END), 0) as "periodCredit"'),
+        ])->map(function (object $row): object {
+            $openDebit = GeneralLedgerService::toCents((string) $row->openingDebit);
+            $openCredit = GeneralLedgerService::toCents((string) $row->openingCredit);
+            $periodDebit = GeneralLedgerService::toCents((string) $row->periodDebit);
+            $periodCredit = GeneralLedgerService::toCents((string) $row->periodCredit);
+            $opening = $openDebit - $openCredit;
+            $net = $periodDebit - $periodCredit;
+            $row->openingBalance = GeneralLedgerService::fromCents($opening);
+            $row->debit = GeneralLedgerService::fromCents($periodDebit);
+            $row->credit = GeneralLedgerService::fromCents($periodCredit);
+            $row->netChange = GeneralLedgerService::fromCents($net);
+            $row->closingBalance = GeneralLedgerService::fromCents($opening + $net);
+            unset($row->type, $row->openingDebit, $row->openingCredit, $row->periodDebit, $row->periodCredit);
+
+            return $row;
+        });
+        if ($filters['suppressZero']) {
+            $rows = $rows->filter(static fn (object $row): bool => (float) $row->openingBalance !== 0.0 || (float) $row->debit !== 0.0 || (float) $row->credit !== 0.0)->values();
+        }
+
+        return ['General ledger summary', $rows];
+    }
+
+    private function buildAgingRows(string $companyId, string $report, array $filters): array
+    {
+        $isReceivable = $report === 'ar-aging';
+        $invoiceTable = $isReceivable ? 'CustomerInvoice' : 'SupplierInvoice';
+        $partyTable = $isReceivable ? 'Customer' : 'Supplier';
+        $partyKey = $isReceivable ? 'customerId' : 'supplierId';
+        $applications = $isReceivable ? 'CustomerPaymentApplication' : 'SupplierPaymentApplication';
+        $payments = $isReceivable ? 'CustomerPayment' : 'SupplierPayment';
+        $notes = $isReceivable ? 'CreditNote' : 'DebitNote';
+        $paymentTotals = DB::table($applications.' as application')->join($payments.' as payment', 'payment.id', '=', 'application.paymentId')
+            ->where('payment.accountBookId', $companyId)->where('payment.status', 'POSTED')->where('payment.date', '<=', $filters['asOf'])
+            ->groupBy('application.invoiceId')->select('application.invoiceId', DB::raw('SUM(application.amount) as "appliedAmount"'));
+        $noteTotals = DB::table($notes)->where('accountBookId', $companyId)->whereNotNull('invoiceId')
+            ->whereIn('status', ['ISSUED', 'APPLIED'])->where('date', '<=', $filters['asOf'])
+            ->groupBy('invoiceId')->select('invoiceId', DB::raw('SUM(total) as "noteAmount"'));
+        $rows = DB::table($invoiceTable.' as i')->join($partyTable.' as p', 'p.id', '=', 'i.'.$partyKey)
+            ->leftJoinSub($paymentTotals, 'paid', static fn ($join) => $join->on('paid.invoiceId', '=', 'i.id'))
+            ->leftJoinSub($noteTotals, 'adjustment', static fn ($join) => $join->on('adjustment.invoiceId', '=', 'i.id'))
+            ->where('i.accountBookId', $companyId)->where('p.accountBookId', $companyId)
+            ->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])->where('i.date', '<=', $filters['asOf'])
+            ->orderBy('i.dueDate')->get([
+                'i.number', 'i.date', 'i.dueDate', 'i.total', 'p.code as partyCode', 'p.name as partyName',
+                DB::raw('COALESCE(paid."appliedAmount", 0) as "paidAmount"'), DB::raw('COALESCE(adjustment."noteAmount", 0) as "noteAmount"'),
+            ])->map(function (object $row) use ($filters): ?object {
+                $balanceCents = GeneralLedgerService::toCents((string) $row->total)
+                    - GeneralLedgerService::toCents((string) $row->paidAmount)
+                    - GeneralLedgerService::toCents((string) $row->noteAmount);
+                if ($balanceCents <= 0) {
+                    return null;
+                }
+                $dueDate = substr((string) $row->dueDate, 0, 10);
+                $days = max(0, (int) floor((strtotime($filters['asOf']) - strtotime($dueDate)) / 86400));
+                $row->daysPastDue = $days;
+                $row->balance = GeneralLedgerService::fromCents($balanceCents);
+                $row->current = GeneralLedgerService::fromCents(0);
+                for ($i = 1; $i <= $filters['timeBrackets']; $i++) {
+                    $row->{'days'.(($i - 1) * $filters['groupDays'] + 1).'to'.($i * $filters['groupDays'])} = GeneralLedgerService::fromCents(0);
+                }
+                $overKey = 'over'.($filters['timeBrackets'] * $filters['groupDays']);
+                $row->{$overKey} = GeneralLedgerService::fromCents(0);
+                if ($days === 0) {
+                    $row->current = $row->balance;
+                } else {
+                    $bucket = (int) ceil($days / $filters['groupDays']);
+                    $key = $bucket > $filters['timeBrackets'] ? $overKey : 'days'.(($bucket - 1) * $filters['groupDays'] + 1).'to'.($bucket * $filters['groupDays']);
+                    $row->{$key} = $row->balance;
+                }
+                unset($row->total, $row->paidAmount, $row->noteAmount);
+
+                return $row;
+            })->filter()->values();
+        if ($filters['suppressZero']) {
+            $rows = $rows->filter(static fn (object $row): bool => (float) $row->balance !== 0.0)->values();
+        }
+
+        return [$isReceivable ? 'Customer aging summary' : 'Supplier aging summary', $rows];
+    }
+
+    private function applyAccountRange($query, array $filters): void
+    {
+        if ($filters['accountFrom'] !== '') {
+            $query->where('a.code', '>=', $filters['accountFrom']);
+        }
+        if ($filters['accountTo'] !== '') {
+            $query->where('a.code', '<=', $filters['accountTo']);
+        }
+    }
+
+    private function filters(Request $request, string $from, string $to, string $asOf): array
+    {
+        $groupDays = (int) $request->query('groupDays', 30);
+        $timeBrackets = (int) $request->query('timeBrackets', 6);
+        abort_unless(in_array($groupDays, [30, 60, 90], true) && $timeBrackets >= 1 && $timeBrackets <= 12, 422, 'Choose a valid aging interval.');
+
+        return [
+            'from' => $from, 'to' => $to, 'asOf' => $asOf,
+            'suppressZero' => $request->boolean('suppressZero', true),
+            'includePrevious' => $request->boolean('includePrevious'),
+            'accountFrom' => trim((string) $request->query('accountFrom', '')),
+            'accountTo' => trim((string) $request->query('accountTo', '')),
+            'groupDays' => $groupDays, 'timeBrackets' => $timeBrackets,
+        ];
+    }
+
+    private function reportTotals(string $report, $rows): array
+    {
+        if ($report === 'cash-flow') {
+            return [];
+        }
+        $totals = [];
+        foreach (['amount', 'debit', 'credit', 'openingBalance', 'netChange', 'closingBalance', 'current', 'balance'] as $key) {
+            if ($rows->isNotEmpty() && isset($rows->first()->{$key})) {
+                $cents = $rows->sum(static fn (object $row): int => GeneralLedgerService::toCents((string) ($row->{$key} ?? '0')));
+                $totals[$key] = GeneralLedgerService::fromCents($cents);
+            }
+        }
+        foreach ($rows->isNotEmpty() ? array_keys((array) $rows->first()) : [] as $key) {
+            if (str_starts_with((string) $key, 'days') || str_starts_with((string) $key, 'over')) {
+                $totals[$key] = GeneralLedgerService::fromCents($rows->sum(static fn (object $row): int => GeneralLedgerService::toCents((string) ($row->{$key} ?? '0'))));
+            }
+        }
+
+        return $totals;
     }
 
     /** @return array{0: string, 1: \Illuminate\Support\Collection<int, object>} */
