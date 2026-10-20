@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Services\Finance\GeneralLedgerService;
 
 class FinanceReportsController extends Controller
 {
@@ -15,14 +16,22 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger'], true), 404);
+        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'cash-flow'], true), 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
         abort_unless($this->validDate($from) && $this->validDate($to) && $this->validDate($asOf) && $from <= $to, 422, 'Choose a valid date range.');
         [$title, $rows] = $this->buildRows($companyId, $report, $from, $to, $asOf, (string) $request->query('account', ''));
 
-        return Inertia::render('Finance/Reports', ['report' => $report, 'title' => $title, 'rows' => $rows, 'from' => $from, 'to' => $to, 'asOf' => $asOf]);
+        return Inertia::render('Finance/Reports', [
+            'report' => $report,
+            'title' => $title,
+            'rows' => $rows,
+            'from' => $from,
+            'to' => $to,
+            'asOf' => $asOf,
+            'currency' => (string) ($request->attributes->get('atlas.company')->baseCurrency ?? 'MYR'),
+        ]);
     }
 
     public function export(Request $request): StreamedResponse
@@ -30,7 +39,7 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger'], true), 404);
+        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'cash-flow'], true), 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
@@ -54,6 +63,9 @@ class FinanceReportsController extends Controller
 
     private function buildRows(string $companyId, string $report, string $from, string $to, string $asOf, string $account): array
     {
+        if ($report === 'cash-flow') {
+            return $this->buildCashFlowRows($companyId, $from, $to);
+        }
         if ($report === 'profit-loss' || $report === 'balance-sheet' || $report === 'trial-balance') {
             $types = match ($report) {
                 'profit-loss' => ['REVENUE', 'EXPENSE'], 'balance-sheet' => ['ASSET', 'LIABILITY', 'EQUITY'], default => ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']
@@ -101,7 +113,92 @@ class FinanceReportsController extends Controller
             $query->where('a.id', $account);
         }
 
-        return ['General ledger', $query->orderBy('a.code')->orderBy('j.date')->orderBy('j.number')->get(['a.code as accountCode', 'a.name as accountName', 'j.date', 'j.number as journalNumber', 'j.description as journalDescription', 'l.description as lineDescription', 'l.debit', 'l.credit'])];
+        return ['General ledger listing', $query->orderBy('a.code')->orderBy('j.date')->orderBy('j.number')->get(['a.code as accountCode', 'a.name as accountName', 'j.date', 'j.number as journalNumber', 'j.description as journalDescription', 'l.description as lineDescription', 'l.debit', 'l.credit'])];
+    }
+
+    /** @return array{0: string, 1: \Illuminate\Support\Collection<int, object>} */
+    private function buildCashFlowRows(string $companyId, string $from, string $to): array
+    {
+        $cashCodes = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)
+            ->pluck('glAccountCode')->unique()->values();
+        $cashAccounts = $cashCodes->isEmpty()
+            ? collect()
+            : DB::table('Account')->where('accountBookId', $companyId)->whereIn('code', $cashCodes)->where('active', true)->get(['id']);
+        $cashAccountIds = $cashAccounts->pluck('id')->all();
+
+        if ($cashAccountIds === []) {
+            return ['Cash flow statement', collect([(object) [
+                'section' => 'Setup required',
+                'amount' => null,
+                'note' => 'Add an active bank account linked to a chart-of-accounts entry to report cash movement.',
+            ]])];
+        }
+
+        $journalIds = DB::table('JournalLine as cashLine')
+            ->join('JournalEntry as cashJournal', 'cashJournal.id', '=', 'cashLine.journalId')
+            ->where('cashJournal.accountBookId', $companyId)->where('cashJournal.status', 'POSTED')
+            ->whereIn('cashLine.accountId', $cashAccountIds)
+            ->whereBetween('cashJournal.date', [$from, $to])
+            ->distinct()->pluck('cashJournal.id');
+
+        $flows = ['Operating activities' => 0, 'Investing activities' => 0, 'Financing activities' => 0];
+        if ($journalIds->isNotEmpty()) {
+            $counterLines = DB::table('JournalLine as line')
+                ->join('JournalEntry as journal', 'journal.id', '=', 'line.journalId')
+                ->join('Account as account', 'account.id', '=', 'line.accountId')
+                ->where('journal.accountBookId', $companyId)->where('account.accountBookId', $companyId)
+                ->where('journal.status', 'POSTED')->whereIn('journal.id', $journalIds)
+                ->whereNotIn('line.accountId', $cashAccountIds)
+                ->groupBy('journal.id', 'account.type')->get([
+                    'account.type',
+                    DB::raw('SUM(line.debit) as debit'),
+                    DB::raw('SUM(line.credit) as credit'),
+                ]);
+
+            foreach ($counterLines as $line) {
+                $debit = GeneralLedgerService::toCents((string) $line->debit);
+                $credit = GeneralLedgerService::toCents((string) $line->credit);
+                $category = match ($line->type) {
+                    'ASSET' => 'Investing activities',
+                    'EQUITY' => 'Financing activities',
+                    default => 'Operating activities',
+                };
+                $flows[$category] += $credit - $debit;
+            }
+        }
+
+        $openingDate = date('Y-m-d', strtotime($from.' -1 day'));
+        $openingCents = $this->cashBalanceCents($companyId, $cashAccountIds, '<=', $openingDate);
+        $closingCents = $this->cashBalanceCents($companyId, $cashAccountIds, '<=', $to);
+        $classifiedMovement = array_sum($flows);
+        $actualMovement = $closingCents - $openingCents;
+        $unclassifiedMovement = $actualMovement - $classifiedMovement;
+        $rows = [
+            ['section' => 'Cash and cash equivalents at beginning', 'amount' => GeneralLedgerService::fromCents($openingCents)],
+            ['section' => 'Operating activities', 'amount' => GeneralLedgerService::fromCents($flows['Operating activities'])],
+            ['section' => 'Investing activities', 'amount' => GeneralLedgerService::fromCents($flows['Investing activities'])],
+            ['section' => 'Financing activities', 'amount' => GeneralLedgerService::fromCents($flows['Financing activities'])],
+        ];
+        if ($unclassifiedMovement !== 0) {
+            $rows[] = ['section' => 'Other cash movement', 'amount' => GeneralLedgerService::fromCents($unclassifiedMovement)];
+        }
+        $rows[] = ['section' => 'Net increase / (decrease) in cash', 'amount' => GeneralLedgerService::fromCents($actualMovement)];
+        $rows[] = ['section' => 'Cash and cash equivalents at end', 'amount' => GeneralLedgerService::fromCents($closingCents)];
+
+        return ['Cash flow statement', collect($rows)->map(static fn (array $row): object => (object) $row)];
+    }
+
+    /** @param list<string> $accountIds */
+    private function cashBalanceCents(string $companyId, array $accountIds, string $operator, string $date): int
+    {
+        $totals = DB::table('JournalLine as line')
+            ->join('JournalEntry as journal', 'journal.id', '=', 'line.journalId')
+            ->where('journal.accountBookId', $companyId)->where('journal.status', 'POSTED')
+            ->whereIn('line.accountId', $accountIds)->where('journal.date', $operator, $date)
+            ->selectRaw('COALESCE(SUM(line.debit), 0) as debit, COALESCE(SUM(line.credit), 0) as credit')->first();
+
+        return GeneralLedgerService::toCents((string) $totals->debit)
+            - GeneralLedgerService::toCents((string) $totals->credit);
     }
 
     private function validDate(string $value): bool
