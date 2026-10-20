@@ -1,11 +1,10 @@
 <?php
 
 return [
-    'legacy_upload_dir' => env('ATLAS_LEGACY_UPLOAD_DIR', '/var/lib/vibe/uploads'),
-    'whatsapp' => [
-        'app_secret' => env('WHATSAPP_APP_SECRET'),
-        'verify_token' => env('WHATSAPP_WEBHOOK_VERIFY_TOKEN'),
-        'access_token' => env('WHATSAPP_ACCESS_TOKEN'),
-        'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v22.0'),
+    'seed_admin' => [
+        'email' => env('ATLAS_SEED_ADMIN_EMAIL'),
+        'password' => env('ATLAS_SEED_ADMIN_PASSWORD'),
+        'name' => env('ATLAS_SEED_ADMIN_NAME'),
+        'account_book_id' => env('ATLAS_SEED_ADMIN_ACCOUNT_BOOK_ID'),
     ],
 ];
