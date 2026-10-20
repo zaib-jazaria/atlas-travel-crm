@@ -17,6 +17,7 @@ final class FinanceSettingsController extends Controller
         'INV' => 'Customer invoice', 'SINV' => 'Supplier bill', 'JV' => 'Journal',
         'SO' => 'Sales order', 'PO' => 'Purchase order', 'CN' => 'Credit note',
         'DN' => 'Debit note', 'RCP' => 'Customer receipt', 'PAY' => 'Supplier payment',
+        'CP' => 'Cash payment', 'CR' => 'Cash receipt',
     ];
 
     public function index(Request $request): Response
@@ -29,6 +30,7 @@ final class FinanceSettingsController extends Controller
         $configuredDefaults = $configured->where('branchKey', 'DEFAULT')->keyBy('documentType');
         $rows = collect(array_map(function (string $label, string $type) use ($configuredDefaults, $companyId): array {
             $saved = $configuredDefaults->get($type);
+
             return $saved ? (array) $saved : [
                 'id' => null, 'branchId' => null, 'branchKey' => 'DEFAULT', 'documentType' => $type,
                 'prefix' => $type, 'suffix' => '', 'nextNumber' => $this->legacyNextNumber($companyId, $type),
@@ -111,7 +113,7 @@ final class FinanceSettingsController extends Controller
         $tables = match ($type) {
             'INV' => ['CustomerInvoice', 'SalesOrder'], 'SINV' => ['SupplierInvoice'], 'JV' => ['JournalEntry'],
             'SO' => ['SalesOrder'], 'PO' => ['PurchaseOrder'], 'CN' => ['CreditNote'], 'DN' => ['DebitNote'],
-            'RCP' => ['CustomerPayment'], 'PAY' => ['SupplierPayment'], default => [],
+            'RCP' => ['CustomerPayment'], 'PAY' => ['SupplierPayment'], 'CP', 'CR' => ['AtlasCashTransaction'], default => [],
         };
         $highest = 0;
         foreach ($tables as $table) {

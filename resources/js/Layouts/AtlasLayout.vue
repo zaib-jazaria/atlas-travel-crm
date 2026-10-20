@@ -40,7 +40,7 @@ function moduleForPath(path: string): string | null {
     return null;
 }
 const openModule = ref<string | null>(moduleForPath(currentPath.value));
-const bankGroupOpen = ref(currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/modules/finance/receipts') || currentPath.value.startsWith('/modules/finance/supplier-payments'));
+const bankGroupOpen = ref(currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/finance/cash-payments') || currentPath.value.startsWith('/finance/cash-receipts'));
 watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
     if (path.startsWith('/hr/settings/')) openHrSettingsGroup.value = path.split('/')[3] ?? null;
@@ -49,7 +49,7 @@ const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], ['itinerary', 'Itinerary'], ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['payments', 'Payments'], ['supplier-matching', 'Supplier matching'], ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
-    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['supplier-bills', 'Supplier bills'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
+    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Customer payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'], ['team', 'Account & users']] },
 ];
 const hrSettingsGroups = [
@@ -117,8 +117,8 @@ function toggleHrSettingsGroup(key: string) {
 
 function isBankRouteActive(key: string): boolean {
     const paths: Record<string, string[]> = {
-        'cash-payment': ['/modules/finance/supplier-payments', '/finance/payments/create/supplier'],
-        'cash-receipt': ['/modules/finance/receipts', '/finance/payments/create/customer'],
+        'cash-payment': ['/finance/cash-payments'],
+        'cash-receipt': ['/finance/cash-receipts'],
         'transfer-fund': ['/finance/transfers'],
         reconciliation: ['/finance/bank-reconciliation', '/finance/banks/'],
         'cash-bank-details': ['/finance/banks'],
@@ -195,8 +195,8 @@ function switchCompany(event: Event) {
                             </button>
                             <Transition name="nav-dropdown">
                                 <div v-if="bankGroupOpen" class="ml-2 border-l border-slate-700 pl-2">
-                                    <Link href="/modules/finance/supplier-payments" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-payment') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash Payment</Link>
-                                    <Link href="/modules/finance/receipts" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-receipt') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash Receipt</Link>
+                                    <Link href="/finance/cash-payments" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-payment') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash Payment</Link>
+                                    <Link href="/finance/cash-receipts" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-receipt') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash Receipt</Link>
                                     <Link href="/finance/transfers" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('transfer-fund') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Transfer Fund</Link>
                                     <Link href="/finance/bank-reconciliation" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath.startsWith('/finance/bank-reconciliation') || (currentPath.startsWith('/finance/banks/') && currentPath.endsWith('/reconcile')) ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Bank Reconciliation</Link>
                                     <Link href="/finance/banks" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-bank-details') && !currentPath.includes('/reconcile') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash and Bank Details</Link>

@@ -55,6 +55,7 @@ final class AtlasFinanceDefaultsSeeder extends Seeder
             foreach ([
                 'INV' => 'INV', 'SINV' => 'SINV', 'JV' => 'JV', 'SO' => 'SO', 'PO' => 'PO',
                 'CN' => 'CN', 'DN' => 'DN', 'RCP' => 'RCP', 'PAY' => 'PAY',
+                'CP' => 'CP', 'CR' => 'CR',
             ] as $type => $prefix) {
                 $existing = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $company->id)
                     ->where('branchKey', 'DEFAULT')->where('documentType', $type)->first(['id']);

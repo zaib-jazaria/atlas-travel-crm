@@ -19,6 +19,7 @@ use App\Http\Controllers\EmployeeImportController;
 use App\Http\Controllers\EnquiryController;
 use App\Http\Controllers\FinanceAdjustmentController;
 use App\Http\Controllers\FinanceBankController;
+use App\Http\Controllers\FinanceCashTransactionController;
 use App\Http\Controllers\FinanceDocumentController;
 use App\Http\Controllers\FinanceInventoryController;
 use App\Http\Controllers\FinanceInvoiceController;
@@ -224,6 +225,10 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/finance/banks', [FinanceBankController::class, 'index'])->name('finance.banks');
         Route::post('/finance/banks', [FinanceBankController::class, 'store'])->name('finance.banks.store');
         Route::put('/finance/banks/{id}', [FinanceBankController::class, 'update'])->name('finance.banks.update');
+        Route::get('/finance/cash-payments', [FinanceCashTransactionController::class, 'paymentIndex'])->name('finance.cash-payments');
+        Route::post('/finance/cash-payments', [FinanceCashTransactionController::class, 'storePayment'])->name('finance.cash-payments.store');
+        Route::get('/finance/cash-receipts', [FinanceCashTransactionController::class, 'receiptIndex'])->name('finance.cash-receipts');
+        Route::post('/finance/cash-receipts', [FinanceCashTransactionController::class, 'storeReceipt'])->name('finance.cash-receipts.store');
         Route::get('/finance/transfers', [FinanceBankController::class, 'transfers'])->name('finance.transfers');
         Route::post('/finance/transfers', [FinanceBankController::class, 'storeTransfer'])->name('finance.transfers.store');
         Route::get('/finance/bank-reconciliation', [FinanceBankController::class, 'reconciliationIndex'])->name('finance.reconciliations.index');
