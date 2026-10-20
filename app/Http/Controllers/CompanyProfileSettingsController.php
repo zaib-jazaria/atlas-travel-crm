@@ -33,6 +33,8 @@ final class CompanyProfileSettingsController extends Controller
             'branchIds' => $decodeList($settings?->branchIds),
             'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderByDesc('isHeadOffice')->orderBy('name')->get(['id', 'code', 'name', 'isHeadOffice']),
             'canManage' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true),
+            'settingsUrl' => $request->routeIs('finance.settings.company') ? '/finance/settings/company' : '/settings/company-profile',
+            'isFinanceSettings' => $request->routeIs('finance.settings.company'),
         ]);
     }
 
@@ -102,7 +104,9 @@ final class CompanyProfileSettingsController extends Controller
             $service->save($companyId, $data['baseCurrency'], $data['enabledCurrencies'], $data['branchIds'], $taxRegistry, $request->user()->id);
         });
 
-        return redirect()->route('settings.company-profile')->with('success', 'Company profile and settings saved.');
+        $destination = $request->routeIs('finance.settings.company.update') ? 'finance.settings.company' : 'settings.company-profile';
+
+        return redirect()->route($destination)->with('success', 'Company profile and settings saved.');
     }
 
     public function show(Request $request): JsonResponse

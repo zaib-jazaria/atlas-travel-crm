@@ -208,7 +208,10 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/finance/journals', [FinanceLedgerController::class, 'index'])->name('finance.journals');
         Route::get('/finance/settings', [FinanceSettingsController::class, 'index'])->name('finance.settings');
         Route::put('/finance/settings/document-numbers', [FinanceSettingsController::class, 'save'])->name('finance.settings.document-numbers');
+        Route::get('/finance/settings/company', [CompanyProfileSettingsController::class, 'edit'])->name('finance.settings.company');
+        Route::put('/finance/settings/company', [CompanyProfileSettingsController::class, 'updateProfile'])->name('finance.settings.company.update');
         Route::get('/finance/settings/chart-of-accounts', [FinanceLedgerController::class, 'chartOfAccounts'])->name('finance.settings.accounts');
+        Route::get('/finance/settings/opening-balances', [FinanceLedgerController::class, 'openingBalances'])->name('finance.settings.opening-balances');
         Route::get('/finance/opening-balances', [FinanceLedgerController::class, 'openingBalances'])->name('finance.opening-balances');
         Route::post('/finance/opening-balances', [FinanceLedgerController::class, 'storeOpeningBalances'])->name('finance.opening-balances.store');
         Route::post('/finance/accounts', [FinanceLedgerController::class, 'storeAccount'])->name('finance.accounts.store');
