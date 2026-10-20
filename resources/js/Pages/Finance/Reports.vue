@@ -112,7 +112,7 @@ async function downloadExcel() {
                         <label v-if="selected === 'trial-balance'" class="inline-flex items-center gap-2"><input v-model="filters.includePrevious" type="checkbox" class="rounded border-slate-300 text-atlas-600 focus:ring-atlas-500">Include previous periods</label>
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <button class="rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700">Retrieve report</button>
+                        <button type="button" class="rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700" @click="loadReport">Retrieve report</button>
                         <button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="downloadExcel">Print to Excel</button>
                         <a :href="pdfHref" class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Print to PDF</a>
                         <a :href="csvHref" class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">CSV</a>
