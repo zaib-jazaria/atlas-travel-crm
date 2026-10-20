@@ -8,6 +8,16 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // Atlas companies and user accounts are managed by the existing application.
+        if (! app()->environment('local', 'testing')) {
+            throw new \RuntimeException('The default Atlas seeder is for local and test databases only.');
+        }
+
+        $this->call([
+            AtlasLocalCompanySeeder::class,
+            AtlasAdminUserSeeder::class,
+            AtlasFinanceDefaultsSeeder::class,
+            AtlasCompanySettingsSeeder::class,
+            AtlasHrDefaultsSeeder::class,
+        ]);
     }
 }
