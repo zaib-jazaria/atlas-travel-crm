@@ -36,11 +36,17 @@ class FinanceLedgerController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $accounts = DB::table('Account')->where('accountBookId', $companyId)->where('active', true)->orderBy('code')->get(['id', 'code', 'name', 'type']);
+        $banks = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name', 'bankName', 'glAccountCode', 'currency', 'openingBalance']);
         $fiscalYears = DB::table('FiscalYear')->where('accountBookId', $companyId)->where('closed', false)->orderByDesc('year')->get(['year', 'startDate', 'endDate']);
 
         $branches = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']);
-        $numberSettings = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->where('documentType', 'JV')->get(['branchId', 'editableOnEntry']);
-        return Inertia::render('Finance/OpeningBalances', ['accounts' => $accounts, 'fiscalYears' => $fiscalYears, 'branches' => $branches]);
+        return Inertia::render('Finance/OpeningBalances', [
+            'accounts' => $accounts,
+            'banks' => $banks,
+            'fiscalYears' => $fiscalYears,
+            'branches' => $branches,
+            'baseCurrency' => (string) ($request->attributes->get('atlas.company')->baseCurrency ?? 'MYR'),
+        ]);
     }
 
     public function storeOpeningBalances(Request $request, GeneralLedgerService $ledger): RedirectResponse
@@ -48,35 +54,56 @@ class FinanceLedgerController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $data = $request->validate([
-            'date' => ['required', 'date_format:Y-m-d'], 'equityAccountId' => ['required', 'uuid'],
+            'date' => ['required', 'date_format:Y-m-d'], 'description' => ['required', 'string', 'max:500'],
+            'reference' => ['nullable', 'string', 'max:120'],
             'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)],
-            'lines' => ['required', 'array', 'min:1', 'max:100'], 'lines.*.accountId' => ['required', 'uuid'],
-            'lines.*.side' => ['required', Rule::in(['debit', 'credit'])],
-            'lines.*.amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'accounts' => ['present', 'array', 'max:500'],
+            'accounts.*.accountId' => ['required', 'uuid'],
+            'accounts.*.debit' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'accounts.*.credit' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'banks' => ['present', 'array', 'max:100'],
+            'banks.*.bankId' => ['required', 'uuid'],
+            'banks.*.debit' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'banks.*.credit' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'banks.*.rate' => ['required', 'numeric', 'gt:0', 'decimal:0,8'],
         ]);
-        $equity = DB::table('Account')->where('accountBookId', $companyId)->where('id', $data['equityAccountId'])
-            ->where('active', true)->where('type', 'EQUITY')->first();
-        abort_unless($equity, 422, 'Select an active equity account for the balancing opening entry.');
         $lines = [];
-        $debitCents = 0;
-        $creditCents = 0;
-        foreach ($data['lines'] as $index => $line) {
-            abort_if($line['accountId'] === $equity->id, 422, 'Use the balancing equity account only in the dedicated field.');
+        $bankBalances = [];
+        foreach ($data['accounts'] as $index => $line) {
+            $debitText = trim((string) ($line['debit'] ?? '')) ?: '0';
+            $creditText = trim((string) ($line['credit'] ?? '')) ?: '0';
+            $debit = GeneralLedgerService::toCents($debitText);
+            $credit = GeneralLedgerService::toCents($creditText);
+            abort_if($debit > 0 && $credit > 0, 422, 'Each account row can contain a debit or a credit, not both.');
+            if ($debit === 0 && $credit === 0) continue;
             $account = DB::table('Account')->where('accountBookId', $companyId)->where('id', $line['accountId'])->where('active', true)->first();
-            abort_unless($account, 422, "Opening balance line ".($index + 1)." must use an active account in this company.");
-            $amount = GeneralLedgerService::toCents((string) $line['amount']);
-            $debit = $line['side'] === 'debit' ? $amount : 0;
-            $credit = $line['side'] === 'credit' ? $amount : 0;
-            $debitCents += $debit;
-            $creditCents += $credit;
+            abort_unless($account, 422, 'Opening balance account row '.($index + 1).' must use an active account in this company.');
             $lines[] = ['accountId' => $account->id, 'debitCents' => $debit, 'creditCents' => $credit, 'description' => 'Opening balance · '.$account->code];
         }
-        if ($debitCents > $creditCents) {
-            $lines[] = ['accountId' => $equity->id, 'debitCents' => 0, 'creditCents' => $debitCents - $creditCents, 'description' => 'Opening balance offset'];
-        } elseif ($creditCents > $debitCents) {
-            $lines[] = ['accountId' => $equity->id, 'debitCents' => $creditCents - $debitCents, 'creditCents' => 0, 'description' => 'Opening balance offset'];
+
+        foreach ($data['banks'] as $index => $line) {
+            $debit = GeneralLedgerService::toCents(trim((string) ($line['debit'] ?? '')) ?: '0');
+            $credit = GeneralLedgerService::toCents(trim((string) ($line['credit'] ?? '')) ?: '0');
+            abort_if($debit > 0 && $credit > 0, 422, 'Each bank row can contain a debit or a credit, not both.');
+            if ($debit === 0 && $credit === 0) continue;
+            $bank = DB::table('BankAccount')->where('accountBookId', $companyId)->where('id', $line['bankId'])->where('active', true)->first();
+            abort_unless($bank, 422, 'Opening balance bank row '.($index + 1).' must use an active bank account in this company.');
+            $account = DB::table('Account')->where('accountBookId', $companyId)->where('code', $bank->glAccountCode)->where('active', true)->first();
+            abort_unless($account, 422, 'The bank row is linked to a missing or inactive ledger account.');
+            $rate = (string) $line['rate'];
+            $baseDebit = GeneralLedgerService::rateOfCents($debit, $rate);
+            $baseCredit = GeneralLedgerService::rateOfCents($credit, $rate);
+            $lines[] = ['accountId' => $account->id, 'debitCents' => $baseDebit, 'creditCents' => $baseCredit, 'description' => 'Opening bank balance · '.$bank->name];
+            $bankBalances[] = $bank->id;
         }
-        $ledger->post($companyId, $data['date'], 'Opening balances', 'OPENING-BALANCE', $lines, $data['branchId'] ?? null);
+
+        abort_if(count($lines) < 2, 422, 'Enter opening balances for at least two ledger lines.');
+        DB::transaction(function () use ($ledger, $companyId, $data, $lines, $bankBalances): void {
+            $ledger->post($companyId, $data['date'], $data['description'], $data['reference'] ?: 'Opening Balance', $lines, $data['branchId'] ?? null);
+            if ($bankBalances !== []) {
+                DB::table('BankAccount')->where('accountBookId', $companyId)->whereIn('id', $bankBalances)->update(['openingBalance' => 0, 'updatedAt' => now()]);
+            }
+        });
 
         return back()->with('success', 'Opening balances posted as a balanced, auditable journal.');
     }
