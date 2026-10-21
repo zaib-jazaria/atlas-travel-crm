@@ -28,8 +28,7 @@ const props = defineProps<{
     tourLoad: { departures: number; belowBreakEven: number; costingRequired: number; seatsToReview: number };
     attention: { label: string; detail: string; count: number; tone: string; href: string }[];
     cashflow: CashflowMonth[] | null;
-    people: { activeEmployees: number; leaveToReview: number; claimsToReview: number; clockedIn: number } | null;
-    payrollRun: { year: number; month: number; status: string } | null;
+    people: { activeEmployees: number; peopleOnLeave: number; leaveToReview: number; claimsToReview: number; clockedIn: number } | null;
     asOf: string;
 }>();
 
@@ -67,7 +66,7 @@ const kpis = computed<DashboardMetric[]>(() => {
         { label: 'Confirmed sales this month', value: money(props.metrics.confirmedSalesThisMonth), note: `${props.metrics.confirmedSalesCount} confirmed bookings`, href: '/modules/travel/bookings', tone: 'mint', icon: '↗' },
         { label: 'Outstanding payments', value: money(props.metrics.receivables), note: `${props.metrics.invoiceCount} invoices awaiting payment`, href: '/modules/finance/invoices', tone: 'rose', icon: '▤' },
         { label: 'Travellers this month', value: props.metrics.travellersThisMonth, note: `${props.metrics.departuresThisMonth} scheduled departures`, href: '/modules/travel/departures', tone: 'cyan', icon: '♙' },
-        { label: 'Latest payroll period', value: props.payrollRun ? `${props.payrollRun.year}-${String(props.payrollRun.month).padStart(2, '0')}` : 'None', note: props.payrollRun?.status ?? 'Create a period in Atlas HR', href: '/hr/payroll', tone: 'violet', icon: '▱' },
+        { label: 'People on leave', value: props.people?.peopleOnLeave ?? 0, note: 'Approved leave today', href: '/modules/hr/leave', tone: 'violet', icon: '◷' },
     ];
     if (role.value === 'ADMIN') return [
         { label: 'Departures this month', value: props.metrics.departuresThisMonth, note: `${props.metrics.travellersThisMonth} confirmed travellers`, href: '/modules/travel/departures', tone: 'cyan', icon: '✈' },
@@ -79,7 +78,7 @@ const kpis = computed<DashboardMetric[]>(() => {
         { label: 'Outstanding payments', value: money(props.metrics.receivables), note: `${props.metrics.invoiceCount} open invoices`, href: '/modules/finance/invoices', tone: 'rose', icon: '▤' },
         { label: 'Overdue invoices', value: money(props.metrics.overdueAmount), note: `${props.metrics.overdueInvoices} need collection`, href: '/modules/finance/invoices', tone: 'amber', icon: '!' },
         { label: 'Collections this month', value: money(props.cashflow?.at(-1)?.collections ?? 0), note: 'Posted Finance receipts', href: '/modules/finance/receipts', tone: 'cyan', icon: '↗' },
-        { label: 'Latest payroll period', value: props.payrollRun ? `${props.payrollRun.year}-${String(props.payrollRun.month).padStart(2, '0')}` : 'None', note: props.payrollRun?.status ?? 'Create a period in Atlas HR', href: '/hr/payroll', tone: 'violet', icon: '▱' },
+        { label: 'People on leave', value: props.people?.peopleOnLeave ?? 0, note: 'Approved leave today', href: '/modules/hr/leave', tone: 'violet', icon: '◷' },
     ];
     if (role.value === 'CLERK') return [
         { label: 'My confirmed sales', value: money(props.metrics.confirmedSalesThisMonth), note: `${props.metrics.confirmedSalesCount} bookings this month`, href: '/modules/travel/bookings', tone: 'mint', icon: '↗' },

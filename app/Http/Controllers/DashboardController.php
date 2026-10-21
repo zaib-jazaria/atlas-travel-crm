@@ -114,7 +114,6 @@ class DashboardController extends Controller
                 }
             }
         }
-        $payrollRun = $canSeeHrManagement ? DB::table('AtlasPayrollRun')->where('accountBookId', $accountBookId)->orderByDesc('year')->orderByDesc('month')->first(['year', 'month', 'status']) : null;
         $clockedIn = DB::table('AtlasHrAttendance')->where('accountBookId', $accountBookId)->whereDate('clockIn', $today->toDateString())->whereNull('clockOut')->count();
         $leaveReviewQuery = DB::table('AtlasHrLeaveRequest')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
             ->when(! $canSeeHrManagement, fn ($query) => $query->whereIn('employeeId', $employeeIds));
@@ -154,11 +153,19 @@ class DashboardController extends Controller
             'cashflow' => $canSeeFinance ? array_values($cashflow) : null,
             'people' => $canSeeHrManagement ? [
                 'activeEmployees' => DB::table('AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->count(),
+                'peopleOnLeave' => DB::table('AtlasHrLeaveRequest as leave')
+                    ->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+                    ->where('leave.accountBookId', $accountBookId)
+                    ->where('employee.accountBookId', $accountBookId)
+                    ->where('employee.employmentStatus', 'ACTIVE')
+                    ->where('leave.status', 'APPROVED')
+                    ->whereDate('leave.startDate', '<=', $today->toDateString())
+                    ->whereDate('leave.endDate', '>=', $today->toDateString())
+                    ->distinct()->count('leave.employeeId'),
                 'leaveToReview' => $leaveToReview,
                 'claimsToReview' => $claimsToReview,
                 'clockedIn' => $clockedIn,
             ] : null,
-            'payrollRun' => $payrollRun,
             'metrics' => [
                 'confirmedSalesThisMonth' => $role === 'VIEWER' ? 0.0 : (float) $bookingSummary->sales_total,
                 'confirmedSalesCount' => $role === 'VIEWER' ? 0 : (int) $bookingSummary->confirmed_bookings,
