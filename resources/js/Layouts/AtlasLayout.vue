@@ -201,21 +201,21 @@ function switchCompany(event: Event) {
 
 <template>
     <div class="min-h-screen lg:flex">
-        <aside class="flex w-full flex-col bg-[#050b0d] px-3 py-5 text-slate-100 lg:fixed lg:inset-y-0 lg:w-[230px]">
+        <aside class="flex w-full flex-col bg-white px-3 py-5 text-slate-900 lg:fixed lg:inset-y-0 lg:w-[230px]">
             <Link href="/dashboard" class="mb-7 flex flex-col items-start gap-1.5 px-2" aria-label="MyAtlas home">
-                <BrandLogo class="w-[172px] brightness-0 invert" />
-                <span class="text-xs text-slate-400">Powered by Jazaria AI</span>
+                <BrandLogo class="w-[172px]" />
+                <span class="text-xs text-slate-500">Powered by Jazaria AI</span>
             </Link>
 
-            <div class="mb-4 flex min-h-[76px] items-center gap-3 rounded-lg border border-slate-700 bg-slate-900/70 p-2.5">
+            <div class="mb-4 flex min-h-[76px] items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                 <img v-if="page.props.atlas.branding?.logoData" :src="page.props.atlas.branding.logoData" :alt="`${company?.name ?? 'Company'} logo`" class="size-12 shrink-0 rounded-lg bg-white object-contain p-1">
-                <span v-else class="grid size-12 shrink-0 place-items-center rounded-lg bg-atlas-600 text-lg font-bold text-white">{{ company?.name?.slice(0, 1) }}</span>
-                <span class="min-w-0"><span class="block text-[11px] font-semibold uppercase leading-tight text-white">{{ company?.name }}</span><span class="mt-1 block text-[10px] text-slate-400">{{ company?.code }} · {{ company?.baseCurrency }}</span></span>
+                <span v-else class="grid size-12 shrink-0 place-items-center rounded-lg bg-atlas-600 text-lg font-bold text-slate-900">{{ company?.name?.slice(0, 1) }}</span>
+                <span class="min-w-0"><span class="block text-[11px] font-semibold uppercase leading-tight text-slate-900">{{ company?.name }}</span><span class="mt-1 block text-[10px] text-slate-500">{{ company?.code }} · {{ company?.baseCurrency }}</span></span>
             </div>
 
-            <label v-if="page.props.atlas.companies.length > 1" class="mb-4 px-2 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+            <label v-if="page.props.atlas.companies.length > 1" class="mb-4 px-2 text-[10px] font-medium uppercase tracking-wider text-slate-500">
                 Switch company
-                <select class="mt-1.5 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs normal-case tracking-normal text-white" :value="company?.id" @change="switchCompany">
+                <select class="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs normal-case tracking-normal text-slate-900" :value="company?.id" @change="switchCompany">
                     <option v-for="item in page.props.atlas.companies" :key="item.id" :value="item.id">{{ item.name }}</option>
                 </select>
             </label>
@@ -223,13 +223,13 @@ function switchCompany(event: Event) {
             <p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Workspaces</p>
             <nav ref="mainNavigation" class="flex gap-1 overflow-x-auto lg:max-h-[calc(100vh-13rem)] lg:flex-col lg:overflow-y-auto" aria-label="Main navigation" @scroll.passive="scheduleNavigationStateSave">
                 <div v-for="item in visibleModules" :key="item.key" class="shrink-0">
-                    <Link v-if="item.key === 'marketing'" href="/modules/marketing" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="currentPath.startsWith('/modules/marketing') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">
+                    <Link v-if="item.key === 'marketing'" href="/modules/marketing" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="currentPath.startsWith('/modules/marketing') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]"><path d="m3 11 18-5v12L3 13v-2Z"/><path d="M11.6 15.4 13 21l-4-1-1.2-5.8M21 10a4 4 0 0 1 0 4"/></svg>
                         </span>
                         <span>Atlas Marketing</span>
                     </Link>
-                    <button v-else type="button" :aria-expanded="openModule === item.key" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'" @click="toggleModule(item.key)">
+                    <button v-else type="button" :aria-expanded="openModule === item.key" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" @click="toggleModule(item.key)">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
                             <svg v-if="item.key === 'travel'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m17.8 19.2-1.8-8.2 3.5-3.5a2.12 2.12 0 0 0-3-3L13 8l-8.2-1.8a.5.5 0 0 0-.5.8l3.5 3.5-3.1 3.1-2.2-.4a.5.5 0 0 0-.5.8l2 2 2 2a.5.5 0 0 0 .8-.5l-.4-2.2 3.1-3.1 3.5 3.5a.5.5 0 0 0 .8-.5Z"/></svg>
                             <svg v-else-if="item.key === 'hr'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -238,9 +238,9 @@ function switchCompany(event: Event) {
                         </span><span class="flex-1">{{ item.name }}</span><span aria-hidden="true">{{ openModule === item.key ? '⌃' : '⌄' }}</span>
                     </button>
                     <Transition name="nav-dropdown">
-                    <div v-if="openModule === item.key && item.key !== 'marketing'" class="ml-5 border-l border-slate-700 pl-3">
-                        <Link :href="`/modules/${item.key}`" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white">Overview</Link>
-                        <Link v-for="[key, label] in visibleItems(item.key, item.items)" :key="key" :href="moduleHref(item.key, key)" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isModuleItemActive(item.key, key) ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">
+                    <div v-if="openModule === item.key && item.key !== 'marketing'" class="ml-5 border-l border-slate-200 pl-3">
+                        <Link :href="`/modules/${item.key}`" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 hover:text-slate-900">Overview</Link>
+                        <Link v-for="[key, label] in visibleItems(item.key, item.items)" :key="key" :href="moduleHref(item.key, key)" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isModuleItemActive(item.key, key) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
                             <span class="flex items-center gap-2.5">
                                 <svg v-if="item.key === 'hr' && key === 'employees'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                                 <svg v-else-if="item.key === 'hr' && key === 'leave'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
@@ -251,32 +251,32 @@ function switchCompany(event: Event) {
                             </span>
                         </Link>
                         <template v-if="item.key === 'finance'">
-                            <button type="button" class="mt-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition" :class="bankGroupOpen ? 'bg-slate-800 text-atlas-400' : 'text-slate-300 hover:bg-slate-800 hover:text-white'" :aria-expanded="bankGroupOpen" @click="toggleBankGroup">
+                            <button type="button" class="mt-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition" :class="bankGroupOpen ? 'bg-slate-100 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" :aria-expanded="bankGroupOpen" @click="toggleBankGroup">
                                 <span>Bank</span><span aria-hidden="true">{{ bankGroupOpen ? '⌃' : '⌄' }}</span>
                             </button>
                             <Transition name="nav-dropdown">
-                                <div v-if="bankGroupOpen" class="ml-2 border-l border-slate-700 pl-2">
-                                    <Link href="/finance/cash-payments" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-payment') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash Payment</Link>
-                                    <Link href="/finance/cash-receipts" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-receipt') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash Receipt</Link>
-                                    <Link href="/finance/transfers" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('transfer-fund') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Transfer Fund</Link>
-                                    <Link href="/finance/bank-reconciliation" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath.startsWith('/finance/bank-reconciliation') || (currentPath.startsWith('/finance/banks/') && currentPath.endsWith('/reconcile')) ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Bank Reconciliation</Link>
-                                    <Link href="/finance/banks" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-bank-details') && !currentPath.includes('/reconcile') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">Cash and Bank Details</Link>
+                                <div v-if="bankGroupOpen" class="ml-2 border-l border-slate-200 pl-2">
+                                    <Link href="/finance/cash-payments" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-payment') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Cash Payment</Link>
+                                    <Link href="/finance/cash-receipts" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-receipt') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Cash Receipt</Link>
+                                    <Link href="/finance/transfers" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('transfer-fund') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Transfer Fund</Link>
+                                    <Link href="/finance/bank-reconciliation" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath.startsWith('/finance/bank-reconciliation') || (currentPath.startsWith('/finance/banks/') && currentPath.endsWith('/reconcile')) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Bank Reconciliation</Link>
+                                    <Link href="/finance/banks" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-bank-details') && !currentPath.includes('/reconcile') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Cash and Bank Details</Link>
                                 </div>
                             </Transition>
                         </template>
                         <template v-if="item.key === 'hr' && ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(page.props.atlas.role ?? '')">
-                            <p class="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-atlas-500">HR Settings</p>
+                            <p class="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-atlas-700">HR Settings</p>
                             <div v-for="group in hrSettingsGroups" :key="group.key" class="mb-1">
-                                <button type="button" class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-slate-800" :aria-expanded="openHrSettingsGroup === group.key" @click="toggleHrSettingsGroup(group.key)">
-                                    <span class="grid w-4 place-items-center text-atlas-500" aria-hidden="true">
+                                <button type="button" class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100" :aria-expanded="openHrSettingsGroup === group.key" @click="toggleHrSettingsGroup(group.key)">
+                                    <span class="grid w-4 place-items-center text-atlas-700" aria-hidden="true">
                                         <svg v-if="group.icon === 'calendar'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
                                         <svg v-else-if="group.icon === 'payroll'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" d="M3 10h18m-13 5h4"/></svg>
                                         <svg v-else-if="group.icon === 'claims'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M8 3h8l4 4v14H4V3h4Zm4 6v5m0 3h.01"/></svg>
                                         <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v5l3 2"/></svg>
-                                    </span><span class="flex-1">{{ group.label }}</span><span class="text-slate-400" aria-hidden="true">{{ openHrSettingsGroup === group.key ? '⌃' : '⌄' }}</span>
+                                    </span><span class="flex-1">{{ group.label }}</span><span class="text-slate-500" aria-hidden="true">{{ openHrSettingsGroup === group.key ? '⌃' : '⌄' }}</span>
                                 </button>
-                                <div v-if="openHrSettingsGroup === group.key" class="ml-4 border-l border-slate-700 pl-2">
-                                    <Link v-for="[tab, label] in group.tabs" :key="tab" :href="`/hr/settings/${group.key}/${tab}`" prefetch="hover" cache-for="30s" class="block rounded-md px-3 py-1.5 text-xs" :class="currentPath === `/hr/settings/${group.key}/${tab}` ? 'bg-atlas-500/15 font-medium text-atlas-500' : 'text-slate-400 hover:bg-slate-800 hover:text-white'">{{ label }}</Link>
+                                <div v-if="openHrSettingsGroup === group.key" class="ml-4 border-l border-slate-200 pl-2">
+                                    <Link v-for="[tab, label] in group.tabs" :key="tab" :href="`/hr/settings/${group.key}/${tab}`" prefetch="hover" cache-for="30s" class="block rounded-md px-3 py-1.5 text-xs" :class="currentPath === `/hr/settings/${group.key}/${tab}` ? 'bg-atlas-500/15 font-medium text-atlas-700' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'">{{ label }}</Link>
                                 </div>
                             </div>
                         </template>
@@ -285,16 +285,16 @@ function switchCompany(event: Event) {
                 </div>
             </nav>
 
-            <div class="mt-5 flex items-center justify-between border-t border-slate-800 pt-4 lg:mt-auto">
+            <div class="mt-5 flex items-center justify-between border-t border-slate-200 pt-4 lg:mt-auto">
                 <div class="flex min-w-0 items-center gap-3">
                     <img v-if="page.props.auth.user?.photoData" :src="page.props.auth.user.photoData" alt="" class="size-9 rounded-full object-cover">
-                    <span v-else class="grid size-9 place-items-center rounded-full bg-slate-800 text-sm font-semibold">{{ page.props.auth.user?.name?.slice(0, 1) }}</span>
+                    <span v-else class="grid size-9 place-items-center rounded-full bg-slate-100 text-sm font-semibold">{{ page.props.auth.user?.name?.slice(0, 1) }}</span>
                     <span class="min-w-0">
                         <span class="block truncate text-sm font-medium">{{ page.props.auth.user?.name }}</span>
-                        <span class="block truncate text-xs text-slate-400">{{ page.props.atlas.role }}</span>
+                        <span class="block truncate text-xs text-slate-500">{{ page.props.atlas.role }}</span>
                     </span>
                 </div>
-                <Link href="/logout" method="post" as="button" class="rounded-lg px-2 py-2 text-xs text-slate-400 hover:bg-slate-800 hover:text-white">Sign out</Link>
+                <Link href="/logout" method="post" as="button" class="rounded-lg px-2 py-2 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900">Sign out</Link>
             </div>
         </aside>
 
