@@ -10,6 +10,8 @@ const currentPath = computed(() => page.url.split('?')[0]);
 const searchText = ref('');
 const searchOpen = ref(false);
 const searchInput = ref<HTMLInputElement | null>(null);
+const mainNavigation = ref<HTMLElement | null>(null);
+let navigationSaveFrame: number | null = null;
 const quickLinks = [
     { label: 'Enquiries', href: '/modules/travel/enquiries' }, { label: 'Packages', href: '/modules/travel/packages' },
     { label: 'Departures and tour load', href: '/modules/travel/departures' }, { label: 'Bookings and trips', href: '/modules/travel/bookings' },
@@ -28,8 +30,6 @@ function handleSearchShortcut(event: KeyboardEvent) {
         nextTick(() => searchInput.value?.focus());
     }
 }
-onMounted(() => window.addEventListener('keydown', handleSearchShortcut));
-onBeforeUnmount(() => window.removeEventListener('keydown', handleSearchShortcut));
 function moduleForPath(path: string): string | null {
     if (path.startsWith('/travel/') || path.startsWith('/quote/')) return 'travel';
     if (path.startsWith('/modules/')) return path.split('/')[2] ?? null;
@@ -41,6 +41,65 @@ function moduleForPath(path: string): string | null {
 }
 const openModule = ref<string | null>(moduleForPath(currentPath.value));
 const bankGroupOpen = ref(currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/finance/cash-payments') || currentPath.value.startsWith('/finance/cash-receipts'));
+const navigationStorageKey = computed(() => `atlas.sidebar.${page.props.auth.user?.id ?? 'user'}.${company.value?.id ?? 'company'}`);
+
+function saveNavigationState() {
+    const navigation = mainNavigation.value;
+    if (!navigation) return;
+
+    try {
+        sessionStorage.setItem(navigationStorageKey.value, JSON.stringify({
+            scrollTop: navigation.scrollTop,
+            scrollLeft: navigation.scrollLeft,
+            bankGroupOpen: bankGroupOpen.value,
+            openHrSettingsGroup: openHrSettingsGroup.value,
+        }));
+    } catch {
+        // Keep navigation working when browser storage is unavailable.
+    }
+}
+
+function scheduleNavigationStateSave() {
+    if (navigationSaveFrame !== null) return;
+    navigationSaveFrame = window.requestAnimationFrame(() => {
+        navigationSaveFrame = null;
+        saveNavigationState();
+    });
+}
+
+function restoreNavigationState() {
+    try {
+        const saved = sessionStorage.getItem(navigationStorageKey.value);
+        if (!saved) return;
+
+        const state = JSON.parse(saved) as { scrollTop?: number; scrollLeft?: number; bankGroupOpen?: boolean; openHrSettingsGroup?: string | null };
+        if (typeof state.bankGroupOpen === 'boolean') bankGroupOpen.value = state.bankGroupOpen;
+        if (typeof state.openHrSettingsGroup === 'string' || state.openHrSettingsGroup === null) openHrSettingsGroup.value = state.openHrSettingsGroup;
+
+        // The route is authoritative when it is inside one of these nested groups.
+        if (currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/finance/cash-payments') || currentPath.value.startsWith('/finance/cash-receipts')) bankGroupOpen.value = true;
+        if (currentPath.value.startsWith('/hr/settings/')) openHrSettingsGroup.value = currentPath.value.split('/')[3] ?? null;
+
+        nextTick(() => {
+            const navigation = mainNavigation.value;
+            if (!navigation) return;
+            if (typeof state.scrollTop === 'number') navigation.scrollTop = state.scrollTop;
+            if (typeof state.scrollLeft === 'number') navigation.scrollLeft = state.scrollLeft;
+        });
+    } catch {
+        // Ignore invalid or unavailable session data.
+    }
+}
+
+onMounted(() => {
+    window.addEventListener('keydown', handleSearchShortcut);
+    restoreNavigationState();
+});
+onBeforeUnmount(() => {
+    if (navigationSaveFrame !== null) window.cancelAnimationFrame(navigationSaveFrame);
+    saveNavigationState();
+    window.removeEventListener('keydown', handleSearchShortcut);
+});
 watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
     if (path.startsWith('/hr/settings/')) openHrSettingsGroup.value = path.split('/')[3] ?? null;
@@ -109,10 +168,12 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
 
 function toggleModule(key: string) {
     openModule.value = openModule.value === key ? null : key;
+    nextTick(saveNavigationState);
 }
 
 function toggleHrSettingsGroup(key: string) {
     openHrSettingsGroup.value = openHrSettingsGroup.value === key ? null : key;
+    nextTick(saveNavigationState);
 }
 
 function isBankRouteActive(key: string): boolean {
@@ -128,6 +189,7 @@ function isBankRouteActive(key: string): boolean {
 
 function toggleBankGroup() {
     bankGroupOpen.value = !bankGroupOpen.value;
+    nextTick(saveNavigationState);
 }
 
 function switchCompany(event: Event) {
@@ -160,7 +222,7 @@ function switchCompany(event: Event) {
             </label>
 
             <p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Workspaces</p>
-            <nav class="flex gap-1 overflow-x-auto lg:max-h-[calc(100vh-13rem)] lg:flex-col lg:overflow-y-auto" aria-label="Main navigation">
+            <nav ref="mainNavigation" class="flex gap-1 overflow-x-auto lg:max-h-[calc(100vh-13rem)] lg:flex-col lg:overflow-y-auto" aria-label="Main navigation" @scroll.passive="scheduleNavigationStateSave">
                 <div v-for="item in visibleModules" :key="item.key" class="shrink-0">
                     <Link v-if="item.key === 'marketing'" href="/modules/marketing" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="currentPath.startsWith('/modules/marketing') ? 'bg-atlas-500/15 text-atlas-500' : 'text-slate-300 hover:bg-slate-800 hover:text-white'">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
