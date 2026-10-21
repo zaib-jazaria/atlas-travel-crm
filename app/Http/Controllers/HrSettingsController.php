@@ -17,15 +17,59 @@ final class HrSettingsController extends Controller
         'payroll' => ['general' => ['General Payroll', 'payroll-general'], 'statutory' => ['Statutory details', 'payroll-statutory'], 'epf' => ['EPF', 'payroll-epf'], 'overtime' => ['Overtime', 'payroll-overtime'], 'payslip' => ['Payslip', 'payroll-payslip'], 'import' => ['Batch Import', null]],
         'claims' => ['general' => ['General Claims', 'claims-general'], 'fields' => ['Custom Fields', 'claims-custom-fields'], 'approval' => ['Approval Workflows', 'claims-approval']],
         'attendance' => ['general' => ['General Attendance', 'attendance-general'], 'rules' => ['Clock-in Rules', 'attendance-visits']],
+        'forms' => ['forms' => ['Forms', null]],
     ];
 
-    private const TITLES = ['leave' => 'Leave Settings', 'payroll' => 'Payroll Settings', 'claims' => 'Claims Settings', 'attendance' => 'Attendance Settings'];
+    private const TITLES = ['leave' => 'Leave Settings', 'payroll' => 'Payroll Settings', 'claims' => 'Claims Settings', 'attendance' => 'Attendance Settings', 'forms' => 'Forms'];
 
     public function show(Request $request, string $section, string $tab): InertiaResponse
     {
         $this->authorizeSettings($request);
         [$tabLabel, $key] = $this->tabDefinition($section, $tab);
         $companyId = $request->attributes->get('atlas.company')->id;
+
+        if ($section === 'forms' && $tab === 'forms') {
+            $year = (int) $request->query('year', now()->year);
+            abort_unless($year >= 2000 && $year <= now()->year + 1, 422);
+            $form = (string) $request->query('form', 'ea');
+            $formTypes = [
+                'ea' => 'EA Forms', 'form-e' => 'Form E', 'pcb2' => 'PCB2(II)', 'cp21' => 'CP21',
+                'cp22' => 'CP22', 'cp22a' => 'CP22A', 'cp22b' => 'CP22B',
+            ];
+            abort_unless(isset($formTypes[$form]), 404);
+            $runs = DB::table('AtlasPayrollRun')->where('accountBookId', $companyId)->where('year', $year)->get(['id', 'month', 'status']);
+            $totals = DB::table('AtlasPayrollLine as line')
+                ->join('AtlasPayrollRun as run', 'run.id', '=', 'line.payrollRunId')
+                ->where('run.accountBookId', $companyId)->where('run.year', $year)->where('run.status', 'APPROVED')
+                ->selectRaw('line."employeeId", SUM(line."grossWages") as "grossWages", SUM(line."epfEmployee") as "employeeEpf", SUM(line."socsoEmployee") as "employeeSocso", SUM(line."eisEmployee") as "employeeEis", SUM(line."pcb") as "pcb", SUM(line."cp38") as "cp38", COUNT(DISTINCT run."month") as "paidMonths"')
+                ->groupBy('line.employeeId')->get()->keyBy('employeeId');
+            $annualReports = DB::table('AtlasStatutoryAnnualReport')->where('accountBookId', $companyId)->where('year', $year)->get(['employeeId', 'reviewedAt'])->keyBy('employeeId');
+            $employees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->orderBy('fullName')
+                ->get(['id', 'employeeNo', 'fullName', 'taxNumber', 'identityNumber', 'employmentStatus', 'startDate', 'endDate'])
+                ->map(function (object $employee) use ($totals, $annualReports): array {
+                    $total = $totals->get($employee->id);
+                    return [
+                        'id' => $employee->id, 'employeeNo' => $employee->employeeNo, 'fullName' => $employee->fullName,
+                        'taxNumber' => $employee->taxNumber, 'identityNumber' => $employee->identityNumber,
+                        'employmentStatus' => $employee->employmentStatus, 'startDate' => $employee->startDate, 'endDate' => $employee->endDate,
+                        'grossWages' => (float) ($total->grossWages ?? 0), 'employeeEpf' => (float) ($total->employeeEpf ?? 0),
+                        'employeeSocso' => (float) ($total->employeeSocso ?? 0), 'employeeEis' => (float) ($total->employeeEis ?? 0),
+                        'pcb' => (float) ($total->pcb ?? 0), 'cp38' => (float) ($total->cp38 ?? 0), 'paidMonths' => (int) ($total->paidMonths ?? 0),
+                        'annualParticularsReviewed' => (bool) ($annualReports->get($employee->id)?->reviewedAt),
+                    ];
+                })->values();
+            $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first(['name', 'tin', 'registrationNumber', 'lhdnEmployerNumber', 'legalAddress1', 'legalAddress2', 'legalCity', 'legalState', 'legalPostCode', 'mailingAddress1', 'mailingCity', 'mailingState', 'mailingPostCode']);
+            $filings = DB::table('AtlasStatutoryFiling')->where('accountBookId', $companyId)->where('year', $year)->get(['formType', 'status', 'filedAt', 'receiptReference'])->keyBy('formType');
+
+            return Inertia::render('Hr/PayrollForms', [
+                'section' => $section, 'tab' => $tab, 'title' => self::TITLES[$section], 'tabLabel' => $tabLabel,
+                'tabs' => collect(self::TABS[$section])->map(fn (array $definition, string $slug): array => ['key' => $slug, 'label' => $definition[0]])->values(),
+                'formTypes' => collect($formTypes)->map(fn (string $label, string $slug): array => ['key' => $slug, 'label' => $label])->values(),
+                'form' => $form, 'year' => $year, 'currentYear' => now()->year, 'runs' => $runs,
+                'employees' => $employees, 'employer' => $profile, 'filings' => $filings,
+                'canManage' => true,
+            ]);
+        }
 
         if ($section === 'payroll' && $tab === 'import') {
             $runs = DB::table('AtlasPayrollRun')->where('accountBookId', $companyId)->where('status', 'DRAFT')
@@ -70,7 +114,7 @@ final class HrSettingsController extends Controller
     public function update(Request $request, string $section, string $tab): RedirectResponse
     {
         $this->authorizeSettings($request);
-        abort_unless(! ($section === 'payroll' && $tab === 'import'), 404);
+        abort_unless(! ($section === 'payroll' && $tab === 'import') && ! ($section === 'forms' && $tab === 'forms'), 404);
         [, $key] = $this->tabDefinition($section, $tab);
         $validated = $request->validate($this->rules($section, $tab));
         $companyId = $request->attributes->get('atlas.company')->id;

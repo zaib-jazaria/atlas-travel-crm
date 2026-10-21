@@ -113,6 +113,7 @@ const hrSettingsGroups = [
     { key: 'payroll', label: 'Payroll Settings', icon: 'payroll', tabs: [['general', 'General'], ['statutory', 'Statutory details'], ['epf', 'EPF Settings'], ['overtime', 'Overtime Settings'], ['payslip', 'Payslip Settings'], ['import', 'Batch Import']] },
     { key: 'claims', label: 'Claims Settings', icon: 'claims', tabs: [['general', 'General'], ['fields', 'Custom Fields'], ['approval', 'Approval Workflows']] },
     { key: 'attendance', label: 'Attendance Settings', icon: 'clock', tabs: [['general', 'General'], ['rules', 'Clock-in Rules']] },
+    { key: 'forms', label: 'Forms', icon: 'document', tabs: [['forms', 'Forms']] },
 ];
 const visibleModules = computed(() => modules.filter((item) => {
     const role = page.props.atlas.role;
@@ -168,6 +169,7 @@ function toggleModule(key: string) {
 }
 
 function hrSettingsHref(section: string): string {
+    if (section === 'forms') return '/hr/settings/forms/forms';
     return `/hr/settings/${section}/${hrSettingsGroups.find((group) => group.key === section)?.tabs[0]?.[0] ?? 'general'}`;
 }
 
