@@ -23,7 +23,7 @@ class FinanceBankController extends Controller
             ->join('BankAccount as source', 'source.id', '=', 't.sourceBankAccountId')
             ->join('BankAccount as destination', 'destination.id', '=', 't.destinationBankAccountId')
             ->where('t.accountBookId', $companyId)->orderByDesc('t.date')->orderByDesc('t.createdAt')->limit(100)
-            ->get(['t.id', 't.number', 't.date', 't.amount', 't.description', 't.status', 'source.name as sourceName', 'destination.name as destinationName', 'source.currency']);
+            ->get(['t.id', 't.number', 't.reference', 't.date', 't.amount', 't.description', 't.status', 'source.name as sourceName', 'destination.name as destinationName', 'source.currency']);
 
         return Inertia::render('Finance/FundTransfers', [
             'accounts' => $accounts,
@@ -111,7 +111,13 @@ class FinanceBankController extends Controller
                 return $bank;
             });
 
-        return Inertia::render('Finance/BankReconciliationIndex', ['accounts' => $accounts]);
+        $reconciliations = DB::table('BankReconciliation as r')
+            ->join('BankAccount as b', 'b.id', '=', 'r.bankAccountId')
+            ->where('r.accountBookId', $companyId)
+            ->orderByDesc('r.statementDate')->orderByDesc('r.createdAt')->limit(500)
+            ->get(['r.id', 'r.bankAccountId', 'r.statementDate', 'r.statementBalance', 'r.status', 'b.glAccountCode', 'b.name as bankAccountName', 'b.currency']);
+
+        return Inertia::render('Finance/BankReconciliationIndex', ['accounts' => $accounts, 'reconciliations' => $reconciliations]);
     }
 
     public function index(Request $request): Response
@@ -121,7 +127,59 @@ class FinanceBankController extends Controller
         $accounts = DB::table('BankAccount')->where('accountBookId', $companyId)->orderBy('name')->get();
         $ledgerCodes = DB::table('Account')->where('accountBookId', $companyId)->orderBy('code')->get(['code', 'name', 'currency', 'active']);
 
-        return Inertia::render('Finance/Banks', ['accounts' => $accounts, 'ledgerCodes' => $ledgerCodes]);
+        $selectedId = (string) $request->query('account', $accounts->firstWhere('active', true)?->id ?? '');
+        $selected = $accounts->firstWhere('id', $selectedId);
+        $from = $request->query('from');
+        $to = $request->query('to');
+        $from = is_string($from) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) ? $from : now('Asia/Kuala_Lumpur')->startOfMonth()->toDateString();
+        $to = is_string($to) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) ? $to : now('Asia/Kuala_Lumpur')->toDateString();
+        $activity = collect();
+        $openingBalance = '0.00';
+        $totalDebit = '0.00';
+        $totalCredit = '0.00';
+        $closingBalance = '0.00';
+
+        if ($selected) {
+            $ledgerAccountId = DB::table('Account')->where('accountBookId', $companyId)->where('code', $selected->glAccountCode)->value('id');
+            if ($ledgerAccountId) {
+                $priorMovement = DB::table('JournalLine as l')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')
+                    ->where('l.accountId', $ledgerAccountId)->where('j.accountBookId', $companyId)->where('j.status', 'POSTED')->where('j.date', '<', $from)
+                    ->sum(DB::raw('l.debit - l.credit'));
+                $openingCents = GeneralLedgerService::toSignedCents((string) $selected->openingBalance) + GeneralLedgerService::toSignedCents((string) $priorMovement);
+                $openingBalance = GeneralLedgerService::fromCents($openingCents);
+                $runningCents = $openingCents;
+                $activity = DB::table('JournalLine as l')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')
+                    ->where('l.accountId', $ledgerAccountId)->where('j.accountBookId', $companyId)->where('j.status', 'POSTED')
+                    ->whereBetween('j.date', [$from, $to])->orderBy('j.date')->orderBy('j.number')
+                    ->get(['l.id', 'j.date', 'j.number', 'j.description as journalDescription', 'l.description as lineDescription', 'l.debit', 'l.credit'])
+                    ->map(function ($line) use (&$runningCents): array {
+                        $debitCents = GeneralLedgerService::toSignedCents((string) $line->debit);
+                        $creditCents = GeneralLedgerService::toSignedCents((string) $line->credit);
+                        $runningCents += $debitCents - $creditCents;
+
+                        return [...(array) $line,
+                            'description' => $line->lineDescription ?: $line->journalDescription,
+                            'amount' => GeneralLedgerService::fromCents($debitCents ?: $creditCents),
+                            'balance' => GeneralLedgerService::fromCents($runningCents),
+                        ];
+                    });
+                $totals = $activity->reduce(function (array $totals, $line): array {
+                    $totals['debit'] += GeneralLedgerService::toSignedCents((string) $line['debit']);
+                    $totals['credit'] += GeneralLedgerService::toSignedCents((string) $line['credit']);
+
+                    return $totals;
+                }, ['debit' => 0, 'credit' => 0]);
+                $totalDebit = GeneralLedgerService::fromCents($totals['debit']);
+                $totalCredit = GeneralLedgerService::fromCents($totals['credit']);
+                $closingBalance = GeneralLedgerService::fromCents($openingCents + GeneralLedgerService::toSignedCents($totalDebit) - GeneralLedgerService::toSignedCents($totalCredit));
+            }
+        }
+
+        return Inertia::render('Finance/Banks', [
+            'accounts' => $accounts, 'ledgerCodes' => $ledgerCodes, 'activity' => $activity,
+            'selectedAccountId' => $selectedId, 'dateFrom' => $from, 'dateTo' => $to,
+            'openingBalance' => $openingBalance, 'totalDebit' => $totalDebit, 'totalCredit' => $totalCredit, 'closingBalance' => $closingBalance,
+        ]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -185,6 +243,7 @@ class FinanceBankController extends Controller
             'openingBalance' => (string) $bank->openingBalance,
             'glBalance' => GeneralLedgerService::fromCents(GeneralLedgerService::toSignedCents((string) $bank->openingBalance)
                 + GeneralLedgerService::toSignedCents($movement)),
+            'today' => now('Asia/Kuala_Lumpur')->toDateString(),
             'lines' => $lines->map(fn ($line) => [...(array) $line, 'description' => $line->lineDescription ?: $line->journalDescription]),
             'reconciliations' => $reconciliations, 'selectedReconciliation' => $selected,
             'statementLines' => $statementLines, 'matchCandidates' => $matchCandidates,

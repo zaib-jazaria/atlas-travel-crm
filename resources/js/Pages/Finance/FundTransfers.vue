@@ -1,50 +1,52 @@
 <script setup lang="ts">
 import AtlasLayout from '@/Layouts/AtlasLayout.vue';
+import { computed, ref, watch } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 
 type BankAccount = { id: string; name: string; bankName: string | null; glAccountCode: string; currency: string };
-type FundTransfer = { id: string; number: string; date: string; amount: number; description: string; status: string; sourceName: string; destinationName: string; currency: string };
+type FundTransfer = { id: string; number: string; reference: string | null; date: string; amount: number; description: string; status: string; sourceName: string; destinationName: string; currency: string };
 const props = defineProps<{ accounts: BankAccount[]; transfers: FundTransfer[]; today: string }>();
+const showForm = ref(false);
+const dateFrom = ref(`${props.today.slice(0, 7)}-01`);
+const dateTo = ref(props.today);
+const accountFilter = ref('ALL');
+const numberFilter = ref('');
+const descending = ref(true);
+const pageNumber = ref(1);
 const form = useForm({ sourceBankAccountId: '', destinationBankAccountId: '', date: props.today, amount: '', description: '', reference: '' });
 const money = (value: number, currency: string) => new Intl.NumberFormat('en-MY', { style: 'currency', currency }).format(Number(value || 0));
-function submit() {
-    form.post('/finance/transfers');
-}
+const dateLabel = (date: string) => new Intl.DateTimeFormat('en-GB').format(new Date(`${date.slice(0, 10)}T12:00:00`));
+const filtered = computed(() => props.transfers.filter((transfer) => transfer.date.slice(0, 10) >= dateFrom.value && transfer.date.slice(0, 10) <= dateTo.value
+    && (accountFilter.value === 'ALL' || props.accounts.find((account) => account.id === accountFilter.value)?.name === transfer.sourceName || props.accounts.find((account) => account.id === accountFilter.value)?.name === transfer.destinationName)
+    && (!numberFilter.value || transfer.number.toLowerCase().includes(numberFilter.value.toLowerCase())))
+    .sort((a, b) => (descending.value ? -1 : 1) * (a.date.localeCompare(b.date) || a.number.localeCompare(b.number))));
+const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / 14)));
+const visible = computed(() => filtered.value.slice((pageNumber.value - 1) * 14, pageNumber.value * 14));
+const destinationAccounts = computed(() => props.accounts.filter((account) => account.id !== form.sourceBankAccountId && (!form.sourceBankAccountId || account.currency === props.accounts.find((source) => source.id === form.sourceBankAccountId)?.currency)));
+watch([dateFrom, dateTo, accountFilter, numberFilter, descending], () => { pageNumber.value = 1; });
+watch(() => form.sourceBankAccountId, () => { if (!destinationAccounts.value.some((account) => account.id === form.destinationBankAccountId)) form.destinationBankAccountId = ''; });
+function submit() { form.post('/finance/transfers', { onSuccess: () => { showForm.value = false; form.reset('amount', 'description', 'reference', 'sourceBankAccountId', 'destinationBankAccountId'); } }); }
+function printListing() { window.print(); }
 </script>
 
 <template>
     <AtlasLayout>
         <main class="mx-auto max-w-7xl">
-            <header class="mb-6">
-                <Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link>
-                <h1 class="mt-2 text-3xl font-semibold text-slate-950">Transfer fund</h1>
-                <p class="mt-1 text-sm text-slate-600">Move funds between this company’s cash and bank accounts. Each transfer posts balanced ledger entries.</p>
-            </header>
-
-            <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                <div class="mb-5"><h2 class="text-lg font-semibold text-slate-900">New transfer</h2><p class="mt-1 text-sm text-slate-500">Transfers are limited to accounts in the same currency.</p></div>
-                <form class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" @submit.prevent="submit">
-                    <label class="text-sm font-medium text-slate-700">From account *
-                        <select v-model="form.sourceBankAccountId" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:ring-atlas-500"><option value="">Choose source account</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select>
-                    </label>
-                    <label class="text-sm font-medium text-slate-700">To account *
-                        <select v-model="form.destinationBankAccountId" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:ring-atlas-500"><option value="">Choose destination account</option><option v-for="account in accounts.filter((account) => account.id !== form.sourceBankAccountId && (!form.sourceBankAccountId || account.currency === accounts.find((source) => source.id === form.sourceBankAccountId)?.currency))" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select>
-                    </label>
-                    <label class="text-sm font-medium text-slate-700">Transfer date *<input v-model="form.date" type="date" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:ring-atlas-500"></label>
-                    <label class="text-sm font-medium text-slate-700">Amount *<input v-model="form.amount" type="number" min="0.01" step="0.01" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:ring-atlas-500"></label>
-                    <label class="text-sm font-medium text-slate-700 lg:col-span-2">Description *<input v-model="form.description" maxlength="500" required placeholder="For example, move cash to operating account" class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:ring-atlas-500"></label>
-                    <label class="text-sm font-medium text-slate-700 sm:col-span-2 lg:col-span-3">Reference<input v-model="form.reference" maxlength="120" class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:ring-atlas-500"></label>
-                    <div class="sm:col-span-2 lg:col-span-3">
-                        <p v-if="accounts.length < 2" class="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">Add at least two active Cash and Bank Details accounts before recording a transfer.</p>
-                        <p v-for="(error, field) in form.errors" :key="field" class="mt-1 text-sm text-rose-700">{{ error }}</p>
-                        <button :disabled="form.processing || accounts.length < 2" class="mt-2 rounded-lg bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-atlas-700 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">{{ form.processing ? 'Posting transfer…' : 'Record transfer' }}</button>
-                    </div>
-                </form>
-            </section>
-
-            <section class="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div class="border-b border-slate-200 px-5 py-4"><h2 class="font-semibold text-slate-900">Recent fund transfers</h2><p class="mt-1 text-sm text-slate-500">Latest 100 transfers recorded by this company.</p></div>
-                <div class="overflow-x-auto"><table class="min-w-full text-left text-sm"><thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th class="px-4 py-3">Date / transfer no.</th><th class="px-4 py-3">From</th><th class="px-4 py-3">To</th><th class="px-4 py-3">Description</th><th class="px-4 py-3 text-right">Amount</th><th class="px-4 py-3">Status</th></tr></thead><tbody><tr v-for="transfer in transfers" :key="transfer.id" class="border-t border-slate-100"><td class="px-4 py-3"><span class="block">{{ transfer.date.slice(0, 10) }}</span><span class="font-mono text-xs text-slate-500">{{ transfer.number }}</span></td><td class="px-4 py-3">{{ transfer.sourceName }}</td><td class="px-4 py-3">{{ transfer.destinationName }}</td><td class="px-4 py-3">{{ transfer.description }}<span v-if="transfer.reference" class="mt-0.5 block text-xs text-slate-500">Ref: {{ transfer.reference }}</span></td><td class="px-4 py-3 text-right font-medium tabular-nums">{{ money(Number(transfer.amount), transfer.currency) }}</td><td class="px-4 py-3"><span class="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">{{ transfer.status }}</span></td></tr><tr v-if="!transfers.length"><td colspan="6" class="px-4 py-10 text-center text-slate-500">No fund transfers have been recorded.</td></tr></tbody></table></div>
+            <header class="mb-5 flex flex-wrap items-end justify-between gap-3 print:hidden"><div><Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link><h1 class="mt-1 text-3xl font-semibold text-slate-950">List of Transfer Funds</h1><p class="mt-1 text-sm text-slate-600">Move funds between your cash and bank accounts.</p></div><button class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-atlas-800" @click="showForm = !showForm">{{ showForm ? 'Close entry' : 'New Fund Transfer' }}</button></header>
+            <section class="mb-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm print:hidden"><div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+                <label class="text-xs font-medium text-slate-600">Bank account<select v-model="accountFilter" class="mt-1 block h-10 w-full rounded-lg border-slate-300 bg-white text-sm"><option value="ALL">All accounts</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option></select></label>
+                <label class="text-xs font-medium text-slate-600">Document date · From<input v-model="dateFrom" type="date" class="mt-1 block h-10 w-full rounded-lg border-slate-300 text-sm"></label><label class="text-xs font-medium text-slate-600">To<input v-model="dateTo" type="date" class="mt-1 block h-10 w-full rounded-lg border-slate-300 text-sm"></label>
+                <label class="text-xs font-medium text-slate-600">Document No.<input v-model="numberFilter" type="search" placeholder="Search transfer no." class="mt-1 block h-10 w-full rounded-lg border-slate-300 text-sm"></label>
+                <label class="flex items-end gap-2 pb-2 text-xs text-slate-600"><input v-model="descending" type="checkbox" class="rounded border-slate-300 text-atlas-700 focus:ring-atlas-600">Descending order</label><button class="h-10 rounded-lg bg-atlas-700 px-4 text-sm font-semibold text-white hover:bg-atlas-800" @click="pageNumber = 1">Retrieve</button>
+            </div></section>
+            <section v-if="showForm" class="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm print:hidden"><div class="border-b px-5 py-4"><h2 class="font-semibold text-slate-900">Transfer Funds</h2><p class="mt-1 text-sm text-slate-500">Transfer between accounts in the same currency; the ledger posts both sides together.</p></div><form class="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3" @submit.prevent="submit">
+                <label class="text-sm font-medium text-slate-700">Transfer date *<input v-model="form.date" type="date" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"></label><label class="text-sm font-medium text-slate-700">Reference No.<input disabled value="Auto-generated" class="mt-1 block w-full rounded-lg border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-500"></label><label class="text-sm font-medium text-slate-700">Transfer method<select class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5" disabled><option>Bank transfer</option></select></label>
+                <label class="text-sm font-medium text-slate-700">Transfer from *<select v-model="form.sourceBankAccountId" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"><option value="">Select account</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label><label class="text-sm font-medium text-slate-700">Transfer to *<select v-model="form.destinationBankAccountId" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"><option value="">Select account</option><option v-for="account in destinationAccounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}</option></select></label><label class="text-sm font-medium text-slate-700">Amount *<input v-model="form.amount" type="number" min="0.01" step="0.01" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"></label>
+                <label class="text-sm font-medium text-slate-700 sm:col-span-2 xl:col-span-3">Description *<textarea v-model="form.description" rows="3" maxlength="500" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"></textarea></label><label class="text-sm font-medium text-slate-700 sm:col-span-2 xl:col-span-3">Cheque / transfer reference<input v-model="form.reference" maxlength="120" class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"></label>
+                <div class="sm:col-span-2 xl:col-span-3"><p v-if="accounts.length < 2" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Add at least two active cash and bank accounts before recording a transfer.</p><p v-for="(error, field) in form.errors" :key="field" class="mt-1 text-sm text-rose-700">{{ error }}</p><div class="mt-2 flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm" @click="showForm = false">Cancel</button><button :disabled="form.processing || accounts.length < 2" class="rounded-lg bg-atlas-700 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save transfer' }}</button></div></div>
+            </form></section>
+            <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div class="overflow-x-auto"><table class="min-w-[850px] w-full text-left text-sm"><thead class="bg-slate-100 text-xs font-semibold text-slate-700"><tr><th class="px-3 py-3">Date</th><th class="px-3 py-3">Ref. No.</th><th class="px-3 py-3">Transfer No.</th><th class="px-3 py-3">Transfer from</th><th class="px-3 py-3">Currency</th><th class="px-3 py-3 text-right">Amount</th><th class="px-3 py-3">Transfer to</th><th class="px-3 py-3">Currency</th><th class="px-3 py-3 text-right">Amount</th></tr></thead><tbody><tr v-for="transfer in visible" :key="transfer.id" class="border-t border-slate-100 hover:bg-slate-50"><td class="whitespace-nowrap px-3 py-2.5">{{ dateLabel(transfer.date) }}</td><td class="px-3 py-2.5">{{ transfer.reference || transfer.number }}</td><td class="px-3 py-2.5 font-medium text-atlas-700">{{ transfer.number }}</td><td class="px-3 py-2.5">{{ transfer.sourceName }}</td><td class="px-3 py-2.5">{{ transfer.currency }}</td><td class="px-3 py-2.5 text-right tabular-nums">{{ Number(transfer.amount).toFixed(2) }}</td><td class="px-3 py-2.5">{{ transfer.destinationName }}</td><td class="px-3 py-2.5">{{ transfer.currency }}</td><td class="px-3 py-2.5 text-right tabular-nums">{{ Number(transfer.amount).toFixed(2) }}</td></tr><tr v-if="!visible.length"><td colspan="9" class="px-4 py-12 text-center text-sm text-slate-500">No fund transfers match this search.</td></tr></tbody></table></div>
+                <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600"><span>Displaying {{ filtered.length ? (pageNumber - 1) * 14 + 1 : 0 }}–{{ Math.min(pageNumber * 14, filtered.length) }} of {{ filtered.length }}</span><div class="flex items-center gap-2"><button :disabled="pageNumber <= 1" class="rounded border border-slate-300 bg-white px-2.5 py-1.5 disabled:opacity-40" @click="pageNumber--">Previous</button><span>Page {{ pageNumber }} of {{ pages }}</span><button :disabled="pageNumber >= pages" class="rounded border border-slate-300 bg-white px-2.5 py-1.5 disabled:opacity-40" @click="pageNumber++">Next</button></div></div><div class="flex justify-end border-t border-slate-200 bg-slate-100 p-3 print:hidden"><button class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700" @click="printListing">Print listing</button><button class="ml-2 rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white" @click="showForm = true">New Fund Transfer</button></div>
             </section>
         </main>
     </AtlasLayout>
