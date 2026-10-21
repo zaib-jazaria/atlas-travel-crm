@@ -53,7 +53,6 @@ function saveNavigationState() {
             scrollTop: navigation.scrollTop,
             scrollLeft: navigation.scrollLeft,
             bankGroupOpen: bankGroupOpen.value,
-            openHrSettingsGroup: openHrSettingsGroup.value,
         }));
     } catch {
         // Keep navigation working when browser storage is unavailable.
@@ -73,13 +72,11 @@ function restoreNavigationState() {
         const saved = sessionStorage.getItem(navigationStorageKey.value);
         if (!saved) return;
 
-        const state = JSON.parse(saved) as { scrollTop?: number; scrollLeft?: number; bankGroupOpen?: boolean; openHrSettingsGroup?: string | null };
+        const state = JSON.parse(saved) as { scrollTop?: number; scrollLeft?: number; bankGroupOpen?: boolean };
         if (typeof state.bankGroupOpen === 'boolean') bankGroupOpen.value = state.bankGroupOpen;
-        if (typeof state.openHrSettingsGroup === 'string' || state.openHrSettingsGroup === null) openHrSettingsGroup.value = state.openHrSettingsGroup;
 
         // The route is authoritative when it is inside one of these nested groups.
         if (currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/finance/cash-payments') || currentPath.value.startsWith('/finance/cash-receipts')) bankGroupOpen.value = true;
-        if (currentPath.value.startsWith('/hr/settings/')) openHrSettingsGroup.value = currentPath.value.split('/')[3] ?? null;
 
         nextTick(() => {
             const navigation = mainNavigation.value;
@@ -103,7 +100,6 @@ onBeforeUnmount(() => {
 });
 watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
-    if (path.startsWith('/hr/settings/')) openHrSettingsGroup.value = path.split('/')[3] ?? null;
 });
 const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], ['itinerary', 'Itinerary'], ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['payments', 'Payments'], ['supplier-matching', 'Supplier matching'], ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
@@ -118,7 +114,6 @@ const hrSettingsGroups = [
     { key: 'claims', label: 'Claims Settings', icon: 'claims', tabs: [['general', 'General'], ['fields', 'Custom Fields'], ['approval', 'Approval Workflows']] },
     { key: 'attendance', label: 'Attendance Settings', icon: 'clock', tabs: [['general', 'General'], ['rules', 'Clock-in Rules']] },
 ];
-const openHrSettingsGroup = ref<string | null>(currentPath.value.startsWith('/hr/settings/') ? currentPath.value.split('/')[3] ?? null : null);
 const visibleModules = computed(() => modules.filter((item) => {
     const role = page.props.atlas.role;
     if (item.key === 'finance') return ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '');
@@ -172,9 +167,8 @@ function toggleModule(key: string) {
     nextTick(saveNavigationState);
 }
 
-function toggleHrSettingsGroup(key: string) {
-    openHrSettingsGroup.value = openHrSettingsGroup.value === key ? null : key;
-    nextTick(saveNavigationState);
+function hrSettingsHref(section: string): string {
+    return `/hr/settings/${section}/${hrSettingsGroups.find((group) => group.key === section)?.tabs[0]?.[0] ?? 'general'}`;
 }
 
 function isBankRouteActive(key: string): boolean {
@@ -267,17 +261,14 @@ function switchCompany(event: Event) {
                         <template v-if="item.key === 'hr' && ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(page.props.atlas.role ?? '')">
                             <p class="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-atlas-700">HR Settings</p>
                             <div v-for="group in hrSettingsGroups" :key="group.key" class="mb-1">
-                                <button type="button" class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100" :aria-expanded="openHrSettingsGroup === group.key" @click="toggleHrSettingsGroup(group.key)">
+                                <Link :href="hrSettingsHref(group.key)" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition" :class="currentPath.startsWith(`/hr/settings/${group.key}/`) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
                                     <span class="grid w-4 place-items-center text-atlas-700" aria-hidden="true">
                                         <svg v-if="group.icon === 'calendar'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><rect x="3" y="5" width="18" height="16" rx="2"/><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"/></svg>
                                         <svg v-else-if="group.icon === 'payroll'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" d="M3 10h18m-13 5h4"/></svg>
                                         <svg v-else-if="group.icon === 'claims'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M8 3h8l4 4v14H4V3h4Zm4 6v5m0 3h.01"/></svg>
                                         <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-4"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v5l3 2"/></svg>
-                                    </span><span class="flex-1">{{ group.label }}</span><span class="text-slate-500" aria-hidden="true">{{ openHrSettingsGroup === group.key ? '⌃' : '⌄' }}</span>
-                                </button>
-                                <div v-if="openHrSettingsGroup === group.key" class="ml-4 border-l border-slate-200 pl-2">
-                                    <Link v-for="[tab, label] in group.tabs" :key="tab" :href="`/hr/settings/${group.key}/${tab}`" prefetch="hover" cache-for="30s" class="block rounded-md px-3 py-1.5 text-xs" :class="currentPath === `/hr/settings/${group.key}/${tab}` ? 'bg-atlas-500/15 font-medium text-atlas-700' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'">{{ label }}</Link>
-                                </div>
+                                    </span><span class="flex-1">{{ group.label }}</span>
+                                </Link>
                             </div>
                         </template>
                     </div>
