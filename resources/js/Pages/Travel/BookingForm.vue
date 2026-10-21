@@ -24,6 +24,8 @@ const steps = ['Customer', 'Departure', 'Pax & pricing', 'Review'];
 const activeStep = ref(0);
 const packageSearch = ref(props.initialPackageSearch);
 const customDepartureDateInput = ref<HTMLInputElement | null>(null);
+const confirmationDialog = ref<HTMLDialogElement | null>(null);
+const confirmationForm = useForm({});
 const isReadOnly = computed(() => Boolean(props.booking && props.booking.status !== 'QUOTED'));
 const form = useForm({
     customerName: props.customer?.name ?? '',
@@ -201,9 +203,18 @@ function remove(): void {
 }
 
 function confirmBooking(): void {
-    if (props.booking && window.confirm('Confirm this booking and issue its Finance invoice?')) {
-        router.post(`/travel/bookings/${props.booking.id}/confirm`);
+    if (props.booking?.status === 'QUOTED' && !confirmationForm.processing) {
+        confirmationForm.clearErrors();
+        confirmationDialog.value?.showModal();
     }
+}
+
+function submitConfirmation(): void {
+    if (props.booking?.status !== 'QUOTED' || confirmationForm.processing) return;
+
+    confirmationForm.post(`/travel/bookings/${props.booking.id}/confirm`, {
+        onSuccess: () => confirmationDialog.value?.close(),
+    });
 }
 </script>
 
@@ -216,7 +227,13 @@ function confirmBooking(): void {
                         <h1 id="journey-title" class="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">{{ booking ? `Update quotation ${booking.reference}` : 'Create a new journey' }}</h1>
                         <p id="journey-description" class="mt-1 text-sm leading-5 text-slate-500">Prepare a connected package quote, then convert it to a booking when the customer confirms.</p>
                     </div>
-                    <button type="button" aria-label="Close booking creation" class="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="closeWizard">×</button>
+                    <div class="flex shrink-0 flex-col-reverse items-end gap-2 sm:flex-row sm:items-center">
+                        <button v-if="booking?.status === 'QUOTED'" type="button" :disabled="form.processing || confirmationForm.processing" class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 disabled:opacity-50 sm:px-5" @click="confirmBooking">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-5 shrink-0"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6"/></svg>
+                            <span>Confirm booking<br class="sm:hidden"> and issue invoice</span>
+                        </button>
+                        <button type="button" aria-label="Close booking creation" class="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="closeWizard">×</button>
+                    </div>
                 </header>
 
                 <nav class="shrink-0 border-y border-slate-100 px-5 py-3 sm:px-7" aria-label="Booking creation steps">
@@ -367,7 +384,6 @@ function confirmBooking(): void {
                                 <p class="mt-1 text-xs leading-5 text-slate-600">Generate a seven-day acceptance link to this quotation snapshot. Saving changes supersedes earlier links.</p>
                                 <button type="button" class="mt-3 rounded-lg bg-atlas-600 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="router.post(`/travel/bookings/${booking.id}/quote-link`)">Generate new link</button>
                                 <a v-if="quoteUrl" :href="quoteUrl" target="_blank" rel="noopener noreferrer" class="mt-3 block break-all text-xs font-medium text-atlas-700 underline">{{ quoteUrl }}</a>
-                                <button type="button" class="mt-3 block text-xs font-semibold text-atlas-700 hover:underline" @click="confirmBooking">Confirm booking and issue invoice</button>
                             </div>
                             <div v-if="booking?.status === 'CONFIRMED'" class="mt-4 rounded-xl border border-slate-200 p-4"><p class="text-sm font-semibold text-slate-800">{{ booking.financeInvoiceNumber ? `Finance invoice ${booking.financeInvoiceNumber}` : 'Finance invoice pending' }}</p><p v-if="booking.financeSyncError" class="mt-1 text-xs text-rose-700">{{ booking.financeSyncError }}</p><button v-if="canRetryInvoice && !booking.financeInvoiceId" type="button" class="mt-2 text-xs font-semibold text-atlas-700 hover:underline" @click="router.post(`/travel/bookings/${booking.id}/retry-invoice`)">Retry invoice sync</button><Link :href="`/travel/bookings/${booking.id}/passengers`" class="mt-3 inline-flex text-xs font-semibold text-atlas-700 hover:underline">Manage passengers and rooming →</Link></div>
                         </section>
@@ -412,6 +428,26 @@ function confirmBooking(): void {
                 </form>
             </section>
         </div>
+        <dialog ref="confirmationDialog" aria-labelledby="confirm-booking-title" aria-describedby="confirm-booking-description" class="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border-0 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/55 backdrop:backdrop-blur-sm" @cancel="confirmationForm.processing && $event.preventDefault()">
+            <div class="p-6 sm:p-7">
+                <div class="mb-5 flex size-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-6"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4M9 3h6l1 2h3v16H5V5h3l1-2Z"/></svg>
+                </div>
+                <h2 id="confirm-booking-title" class="text-xl font-semibold tracking-tight">Confirm this booking?</h2>
+                <p id="confirm-booking-description" class="mt-2 text-sm leading-6 text-slate-600">This will confirm the saved quotation and issue its Finance invoice. The quotation will no longer be editable.</p>
+                <div class="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Quotation</p>
+                    <p class="mt-1 font-semibold">{{ booking?.reference }}</p>
+                    <p class="mt-1 text-sm text-slate-600">{{ customer?.name }}</p>
+                </div>
+                <p v-if="form.isDirty" class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">You have unsaved changes. Cancel and save them first if you want them included in this booking.</p>
+                <div v-if="Object.keys(confirmationForm.errors).length" role="alert" class="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><p v-for="(message, field) in confirmationForm.errors" :key="field">{{ message }}</p></div>
+                <div class="mt-6 flex flex-wrap justify-end gap-3">
+                    <button type="button" autofocus :disabled="confirmationForm.processing" class="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:opacity-50" @click="confirmationDialog?.close()">Cancel</button>
+                    <button type="button" :disabled="confirmationForm.processing" class="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50" @click="submitConfirmation">{{ confirmationForm.processing ? 'Confirming…' : 'Confirm & issue invoice' }}</button>
+                </div>
+            </div>
+        </dialog>
     </AtlasLayout>
 </template>
 
