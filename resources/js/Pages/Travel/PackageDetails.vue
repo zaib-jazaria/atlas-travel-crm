@@ -15,7 +15,7 @@ const props = defineProps<{
 
 const base = `/travel/packages/${props.package.id}`;
 const editingDay = ref<number | null>(null);
-const dayForm = useForm({ dayNumber: nextDayNumber(), title: '', description: '', meals: '' });
+const dayForm = useForm({ dayId: null as string | null, dayNumber: nextDayNumber(), title: '', description: '', meals: '' });
 const splitForm = useForm({ components: props.components.map((row) => ({ type: row.type, description: row.description, unitListPrice: String(row.unitListPrice) })) });
 const types = ['FLIGHT', 'LAND', 'VISA', 'INSURANCE', 'OTHER'];
 const splitTotal = () => splitForm.components.reduce((sum, item) => sum + Number(item.unitListPrice || 0), 0);
@@ -32,7 +32,7 @@ function resetDayForm() {
 function editDay(day: Day) {
     dayForm.clearErrors();
     editingDay.value = day.dayNumber;
-    Object.assign(dayForm, { dayNumber: day.dayNumber, title: day.title, description: day.description, meals: day.meals ?? '' });
+    Object.assign(dayForm, { dayId: day.id, dayNumber: day.dayNumber, title: day.title, description: day.description, meals: day.meals ?? '' });
 }
 function componentError(index: number, field: string): string | undefined {
     return (splitForm.errors as Record<string, string>)[`components.${index}.${field}`];
@@ -67,7 +67,7 @@ function removeDay(id: string) {
             <p v-if="!days.length" class="mt-4 text-sm text-slate-500">No itinerary days yet.</p>
             <form novalidate v-if="canEditItinerary" class="mt-6 grid gap-3 border-t border-slate-200 pt-5 sm:grid-cols-2" @submit.prevent="saveDay">
                 <p v-if="dayForm.hasErrors" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 sm:col-span-2">Please check the highlighted fields below and try again.</p>
-                <label class="text-sm">Day number<input v-model.number="dayForm.dayNumber" required type="number" min="1" :max="package.durationDays" :aria-invalid="!!dayForm.errors.dayNumber" :aria-describedby="dayForm.errors.dayNumber ? 'itinerary-dayNumber-error' : undefined" :class="validationClasses(dayForm.errors.dayNumber)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"><span v-if="dayForm.errors.dayNumber" id="itinerary-dayNumber-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.dayNumber }}</span></label>
+                <label class="text-sm">Day number<input v-model.number="dayForm.dayNumber" readonly aria-readonly="true" required type="number" min="1" :max="package.durationDays" :aria-invalid="!!dayForm.errors.dayNumber" :aria-describedby="dayForm.errors.dayNumber ? 'itinerary-dayNumber-error' : undefined" :class="validationClasses(dayForm.errors.dayNumber)" class="mt-1 w-full cursor-default rounded-xl border bg-slate-50 text-slate-600 outline-none focus:ring-2 px-3 py-2"><span v-if="dayForm.errors.dayNumber" id="itinerary-dayNumber-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.dayNumber }}</span></label>
                 <label class="text-sm">Title<input v-model="dayForm.title" required maxlength="160" :aria-invalid="!!dayForm.errors.title" :aria-describedby="dayForm.errors.title ? 'itinerary-title-error' : undefined" :class="validationClasses(dayForm.errors.title)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"><span v-if="dayForm.errors.title" id="itinerary-title-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.title }}</span></label>
                 <label class="text-sm sm:col-span-2">Description<textarea v-model="dayForm.description" required rows="3" :aria-invalid="!!dayForm.errors.description" :aria-describedby="dayForm.errors.description ? 'itinerary-description-error' : undefined" :class="validationClasses(dayForm.errors.description)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"></textarea><span v-if="dayForm.errors.description" id="itinerary-description-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.description }}</span></label>
                 <label class="text-sm sm:col-span-2">Meals<input v-model="dayForm.meals" :aria-invalid="!!dayForm.errors.meals" :aria-describedby="dayForm.errors.meals ? 'itinerary-meals-error' : undefined" :class="validationClasses(dayForm.errors.meals)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"><span v-if="dayForm.errors.meals" id="itinerary-meals-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.meals }}</span></label>

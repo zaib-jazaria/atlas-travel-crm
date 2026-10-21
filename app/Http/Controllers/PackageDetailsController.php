@@ -32,6 +32,7 @@ class PackageDetailsController extends Controller
         $this->authorizeItinerary($request);
         $package = $this->package($request, $id);
         $data = $request->validate([
+            'dayId' => ['nullable', 'string'],
             'dayNumber' => ['required', 'integer', 'min:1', 'max:60'],
             'title' => ['required', 'string', 'max:160'], 'description' => ['required', 'string', 'max:10000'],
             'meals' => ['nullable', 'string', 'max:160'],
@@ -39,11 +40,33 @@ class PackageDetailsController extends Controller
         if ($data['dayNumber'] > $package->durationDays) {
             throw ValidationException::withMessages(['dayNumber' => 'Day number must fit the package duration.']);
         }
-        $now = now();
-        DB::table('TravelItineraryDay')->upsert([['id' => (string) Str::uuid(), 'packageId' => $id,
-            'dayNumber' => $data['dayNumber'], 'title' => trim($data['title']), 'description' => trim($data['description']),
-            'meals' => trim($data['meals'] ?? '') ?: null, 'createdAt' => $now, 'updatedAt' => $now]],
-            ['packageId', 'dayNumber'], ['title', 'description', 'meals', 'updatedAt']);
+        DB::transaction(function () use ($id, $data): void {
+            DB::table('TravelPackage')->where('id', $id)->lockForUpdate()->firstOrFail();
+            $days = DB::table('TravelItineraryDay')->where('packageId', $id);
+            $day = ! empty($data['dayId']) ? (clone $days)->where('id', $data['dayId'])->firstOrFail() : null;
+            $expectedNumber = $day ? (int) $day->dayNumber : (int) (clone $days)->max('dayNumber') + 1;
+
+            if ((int) $data['dayNumber'] !== $expectedNumber) {
+                throw ValidationException::withMessages([
+                    'dayNumber' => $day
+                        ? 'The day number cannot be changed when editing an itinerary day.'
+                        : 'Day numbers are assigned automatically. The next available day is '.$expectedNumber.'. Refresh the page and try again.',
+                ]);
+            }
+
+            $values = [
+                'title' => trim($data['title']), 'description' => trim($data['description']),
+                'meals' => trim($data['meals'] ?? '') ?: null, 'updatedAt' => now(),
+            ];
+            if ($day) {
+                (clone $days)->where('id', $day->id)->update($values);
+            } else {
+                DB::table('TravelItineraryDay')->insert([
+                    'id' => (string) Str::uuid(), 'packageId' => $id,
+                    'dayNumber' => $expectedNumber, ...$values, 'createdAt' => now(),
+                ]);
+            }
+        });
 
         return back()->with('success', 'Itinerary day saved.');
     }

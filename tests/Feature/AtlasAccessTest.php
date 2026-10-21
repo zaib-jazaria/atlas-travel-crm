@@ -137,6 +137,53 @@ class AtlasAccessTest extends TestCase
         $this->assertDatabaseCount('TravelPackage', 0);
     }
 
+    public function test_new_itinerary_days_must_use_the_next_number_without_overwriting_existing_days(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+        $id = DB::table('TravelPackage')->value('id');
+        $url = '/travel/packages/'.$id.'/itinerary';
+        $data = ['dayNumber' => 1, 'title' => 'Arrival', 'description' => 'Arrive in Dubai.'];
+
+        $this->post($url, $data)->assertSessionHasNoErrors();
+        $this->post($url, [...$data, 'title' => 'Duplicate'])->assertSessionHasErrors('dayNumber');
+        $this->assertDatabaseHas('TravelItineraryDay', ['dayNumber' => 1, 'title' => 'Arrival']);
+        $this->post($url, [...$data, 'dayNumber' => 3])->assertSessionHasErrors('dayNumber');
+        $this->post($url, [...$data, 'dayNumber' => 2])->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('TravelItineraryDay', 2);
+    }
+
+    public function test_itinerary_edit_preserves_the_original_day_number(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+        $id = DB::table('TravelPackage')->value('id');
+        $url = '/travel/packages/'.$id.'/itinerary';
+        $data = ['dayNumber' => 1, 'title' => 'Arrival', 'description' => 'Arrive in Dubai.'];
+        $this->post($url, $data)->assertSessionHasNoErrors();
+        $dayId = DB::table('TravelItineraryDay')->value('id');
+
+        $this->post($url, [...$data, 'dayId' => $dayId, 'title' => 'Updated arrival'])->assertSessionHasNoErrors();
+        $this->post($url, [...$data, 'dayId' => $dayId, 'dayNumber' => 2])->assertSessionHasErrors('dayNumber');
+        $this->assertDatabaseHas('TravelItineraryDay', ['id' => $dayId, 'dayNumber' => 1, 'title' => 'Updated arrival']);
+        $this->assertDatabaseCount('TravelItineraryDay', 1);
+    }
+
+    public function test_itinerary_edit_cannot_target_a_day_from_another_package(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+        $id = DB::table('TravelPackage')->value('id');
+        $data = ['dayNumber' => 1, 'title' => 'Arrival', 'description' => 'Arrive in Dubai.'];
+        $this->post('/travel/packages/'.$id.'/itinerary', $data)->assertSessionHasNoErrors();
+        $dayId = DB::table('TravelItineraryDay')->value('id');
+        $this->post('/travel/packages', $this->packageData(['code' => 'PKG-002']))->assertSessionHasNoErrors();
+        $otherId = DB::table('TravelPackage')->where('code', 'PKG-002')->value('id');
+
+        $this->post('/travel/packages/'.$otherId.'/itinerary', [...$data, 'dayId' => $dayId])->assertNotFound();
+        $this->assertDatabaseCount('TravelItineraryDay', 1);
+    }
+
     /** @return array<string, mixed> */
     private function packageData(array $overrides = []): array
     {
@@ -171,6 +218,18 @@ class AtlasAccessTest extends TestCase
             $table->timestamp('createdAt');
             $table->timestamp('updatedAt');
             $table->unique(['accountBookId', 'code']);
+        });
+
+        Schema::create('TravelItineraryDay', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('packageId');
+            $table->integer('dayNumber');
+            $table->string('title');
+            $table->text('description');
+            $table->string('meals')->nullable();
+            $table->timestamp('createdAt');
+            $table->timestamp('updatedAt');
+            $table->unique(['packageId', 'dayNumber']);
         });
 
         return $user;
