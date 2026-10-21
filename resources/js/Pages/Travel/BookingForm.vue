@@ -247,6 +247,10 @@ function submitConfirmation(): void {
                             <p class="font-semibold">This booking is {{ booking?.status.toLowerCase() }} and can no longer be edited here.</p>
                             <p v-if="booking?.financeInvoiceNumber" class="mt-1">Finance invoice {{ booking.financeInvoiceNumber }}</p>
                             <p v-if="booking?.financeSyncError" class="mt-1 text-red-700">{{ booking.financeSyncError }}</p>
+                            <div v-if="booking?.financeInvoiceId" class="mt-3 flex flex-wrap gap-4">
+                                <Link :href="`/travel/invoices/${booking.financeInvoiceId}`" class="font-semibold underline">View invoice {{ booking.financeInvoiceNumber }}</Link>
+                                <a :href="`/travel/invoices/${booking.financeInvoiceId}/pdf`" class="font-semibold underline">Download PDF</a>
+                            </div>
                         </div>
 
                         <section v-if="activeStep === 0" aria-labelledby="step-customer-title">

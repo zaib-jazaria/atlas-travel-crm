@@ -8,6 +8,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class BookingWorkflowTest extends TestCase
@@ -70,7 +71,7 @@ class BookingWorkflowTest extends TestCase
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
         $this->actingAs(User::query()->findOrFail('owner'))
-            ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect("/travel/bookings/{$bookingId}/edit");
+            ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect();
         $booking = DB::table('TravelBooking')->where('id', $bookingId)->first();
         $this->assertSame('CONFIRMED', $booking->status);
         $this->assertNotNull($booking->departureId);
@@ -80,7 +81,7 @@ class BookingWorkflowTest extends TestCase
         $this->assertSame(1, DB::table('CustomerInvoice')->count());
         $this->assertSame(1, DB::table('JournalEntry')->count());
         $this->actingAs(User::query()->findOrFail('owner'))
-            ->post("/travel/bookings/{$bookingId}/confirm")->assertSessionHasErrors('booking');
+            ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect('/travel/invoices/'.$booking->financeInvoiceId);
         $this->assertSame(1, DB::table('CustomerInvoice')->count());
     }
 
@@ -155,6 +156,62 @@ class BookingWorkflowTest extends TestCase
         ])->assertSessionHasErrors('bookingId');
     }
 
+    public function test_confirmation_opens_invoice_with_booking_details_and_pdf_download(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $response = $this->post('/travel/bookings/'.$bookingId.'/confirm');
+        $invoiceId = DB::table('TravelBooking')->value('financeInvoiceId');
+        $response->assertRedirect('/travel/invoices/'.$invoiceId);
+
+        $this->get('/travel/invoices/'.$invoiceId)->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Travel/Invoice')->where('invoice.number', 'INV-00001')
+                ->where('bookingInfo.packageCode', 'PKG')->where('bookingInfo.travelers', 2)
+                ->where('customer.name', 'Amina')->has('lines', 1));
+        $this->get('/travel/invoices')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Travel/Invoices')->where('invoices.total', 1)->where('invoices.data.0.id', $invoiceId));
+        $this->get('/travel/invoices?search=NO-MATCH')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('invoices.total', 0));
+        $pdf = $this->get('/travel/invoices/'.$invoiceId.'/pdf')->assertOk()->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+        $this->assertStringContainsString('attachment;', $pdf->headers->get('content-disposition'));
+        $this->assertDatabaseCount('CustomerInvoice', 1);
+    }
+
+    public function test_travel_invoice_access_respects_company_and_sales_assignment(): void
+    {
+        $this->seedData();
+        $owner = User::query()->findOrFail('owner');
+        $this->actingAs($owner)->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->post('/travel/bookings/'.$bookingId.'/confirm')->assertRedirect();
+        $invoiceId = DB::table('TravelBooking')->value('financeInvoiceId');
+
+        DB::table('TravelBooking')->where('id', $bookingId)->update(['accountBookId' => 'other']);
+        $this->get('/travel/invoices/'.$invoiceId)->assertNotFound();
+        $this->get('/travel/invoices/'.$invoiceId.'/pdf')->assertNotFound();
+        DB::table('TravelBooking')->where('id', $bookingId)->update(['accountBookId' => 'company', 'salesUserId' => 'another-user']);
+        DB::table('User')->where('id', 'owner')->update(['role' => 'CLERK']);
+        $owner->refresh();
+        $this->actingAs($owner)->get('/travel/invoices/'.$invoiceId)->assertNotFound();
+        $this->get('/travel/invoices/'.$invoiceId.'/pdf')->assertNotFound();
+        $this->get('/travel/invoices')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('invoices.total', 0));
+        DB::table('TravelBooking')->where('id', $bookingId)->update(['salesUserId' => 'owner']);
+        $this->get('/travel/invoices/'.$invoiceId)->assertOk();
+        DB::table('User')->where('id', 'owner')->update(['role' => 'VIEWER']);
+        $this->actingAs($owner->refresh())->get('/travel/invoices')->assertForbidden();
+    }
+
     private function seedData(): void
     {
         Schema::create('AccountBook', function (Blueprint $table): void {
@@ -179,6 +236,19 @@ class BookingWorkflowTest extends TestCase
             $table->string('userId');
             $table->string('role');
             $table->boolean('active');
+        });
+        Schema::create('AtlasFinanceDocumentNumber', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('documentType');
+            $table->string('branchKey');
+        });
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('name')->nullable();
+            $table->text('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
         });
         Schema::create('TravelPackage', function (Blueprint $table): void {
             $table->string('id')->primary();
@@ -409,6 +479,7 @@ class BookingWorkflowTest extends TestCase
             $table->string('id');
             $table->string('accountBookId');
             $table->string('code');
+            $table->boolean('active')->default(true);
         });
         Schema::create('document_sequence', function (Blueprint $table): void {
             $table->string('id');

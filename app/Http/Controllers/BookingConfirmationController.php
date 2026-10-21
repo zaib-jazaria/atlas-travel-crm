@@ -17,6 +17,11 @@ class BookingConfirmationController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $result = $this->confirmation->confirm($companyId, $request->user()->id, $request->attributes->get('atlas.role'), $id);
         $invoiceError = $result['invoice_error'];
+        $invoiceId = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeInvoiceId');
+        if (! $invoiceError && $invoiceId) {
+            return redirect()->route('travel.invoices.show', ['id' => $invoiceId])
+                ->with('success', 'Booking confirmed and invoice issued.');
+        }
 
         return redirect()->route('bookings.edit', ['id' => $id])->with('success', $invoiceError
             ? 'Booking confirmed. Finance invoice needs attention: '.$invoiceError
@@ -31,6 +36,10 @@ class BookingConfirmationController extends Controller
         abort_unless($booking->status === 'CONFIRMED', 422);
         $this->invoiceSync->sync($companyId, $id);
         $invoiceError = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeSyncError');
+        $invoiceId = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeInvoiceId');
+        if (! $invoiceError && $invoiceId) {
+            return redirect()->route('travel.invoices.show', ['id' => $invoiceId])->with('success', 'Invoice issued.');
+        }
 
         return back()->with('success', $invoiceError ? 'Invoice sync needs attention: '.$invoiceError : 'Finance invoice posted.');
     }
