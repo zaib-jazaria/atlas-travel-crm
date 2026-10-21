@@ -30,7 +30,7 @@ class FinanceOperationsTest extends TestCase
 
     public function test_air_ticket_einvoice_components_are_split_one_document_per_passenger_ticket(): void
     {
-        $service = new TravelEInvoiceComplianceService();
+        $service = new TravelEInvoiceComplianceService;
         $documents = $service->documentsForBooking([
             'buyer' => ['name' => 'Travel buyer'],
             'passengers' => [
@@ -277,7 +277,7 @@ class FinanceOperationsTest extends TestCase
         $this->actingAs($owner)->post('/finance/recurring-invoices/'.$templateId.'/run')->assertRedirect()->assertSessionHasNoErrors();
 
         $invoice = DB::table('CustomerInvoice')->first();
-        $this->assertSame('INV-00001', $invoice->number);
+        $this->assertSame('INV-'.now('Asia/Kuala_Lumpur')->format('Ymd').'-01', $invoice->number);
         $this->assertSame('2026-10-01', $invoice->date);
         $this->assertSame('2026-11-01', DB::table('RecurringInvoice')->where('id', $templateId)->value('nextRunDate'));
         $this->assertSame($invoice->number, DB::table('JournalEntry')->where('reference', $invoice->number)->value('reference'));
@@ -286,6 +286,27 @@ class FinanceOperationsTest extends TestCase
 
     private function seedFinance(): User
     {
+        Schema::create('AtlasBranch', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('code');
+            $table->string('name');
+            $table->boolean('active')->default(true);
+        });
+        Schema::create('AtlasFinanceDocumentNumber', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('branchId')->nullable();
+            $table->string('documentType');
+            $table->string('branchKey');
+            $table->boolean('editableOnEntry')->default(false);
+        });
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->text('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
+        });
         Schema::create('AccountBook', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('name');

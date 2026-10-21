@@ -76,7 +76,7 @@ class BookingWorkflowTest extends TestCase
         $this->assertSame('CONFIRMED', $booking->status);
         $this->assertNotNull($booking->departureId);
         $this->assertSame('2026-12-15', DB::table('TravelDeparture')->value('departureDate'));
-        $this->assertSame('INV-00001', $booking->financeInvoiceNumber);
+        $this->assertSame('INV-'.now('Asia/Kuala_Lumpur')->format('Ymd').'-01', $booking->financeInvoiceNumber);
         $this->assertEquals(1800, DB::table('CustomerInvoice')->value('total'));
         $this->assertSame(1, DB::table('CustomerInvoice')->count());
         $this->assertSame(1, DB::table('JournalEntry')->count());
@@ -170,7 +170,7 @@ class BookingWorkflowTest extends TestCase
 
         $this->get('/travel/invoices/'.$invoiceId)->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->component('Travel/Invoice')->where('invoice.number', 'INV-00001')
+                ->component('Travel/Invoice')->where('invoice.number', 'INV-'.now('Asia/Kuala_Lumpur')->format('Ymd').'-01')
                 ->where('bookingInfo.packageCode', 'PKG')->where('bookingInfo.travelers', 2)
                 ->where('customer.name', 'Amina')->has('lines', 1));
         $this->get('/travel/invoices')->assertOk()

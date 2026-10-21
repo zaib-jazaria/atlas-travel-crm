@@ -14,7 +14,7 @@ use Inertia\Response;
 final class FinanceSettingsController extends Controller
 {
     private const DOCUMENT_TYPES = [
-        'INV' => 'Customer invoice', 'SINV' => 'Supplier bill', 'JV' => 'Journal',
+        'SINV' => 'Supplier bill', 'JV' => 'Journal',
         'SO' => 'Sales order', 'PO' => 'Purchase order', 'CN' => 'Credit note',
         'DN' => 'Debit note', 'RCP' => 'Customer receipt', 'PAY' => 'Supplier payment',
         'CP' => 'Cash payment', 'CR' => 'Cash receipt',
@@ -25,7 +25,7 @@ final class FinanceSettingsController extends Controller
         $companyId = $this->authorizeFinance($request);
         $configured = DB::table('AtlasFinanceDocumentNumber as n')
             ->leftJoin('AtlasBranch as b', 'b.id', '=', 'n.branchId')
-            ->where('n.accountBookId', $companyId)->orderBy('n.documentType')->orderBy('b.name')
+            ->where('n.accountBookId', $companyId)->whereIn('n.documentType', array_keys(self::DOCUMENT_TYPES))->orderBy('n.documentType')->orderBy('b.name')
             ->get(['n.id', 'n.branchId', 'n.branchKey', 'n.documentType', 'n.prefix', 'n.suffix', 'n.nextNumber', 'n.numberWidth', 'n.includeYear', 'n.editableOnEntry', 'b.name as branchName']);
         $configuredDefaults = $configured->where('branchKey', 'DEFAULT')->keyBy('documentType');
         $rows = collect(array_map(function (string $label, string $type) use ($configuredDefaults, $companyId): array {
