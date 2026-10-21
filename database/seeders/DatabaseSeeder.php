@@ -18,6 +18,7 @@ class DatabaseSeeder extends Seeder
             AtlasFinanceDefaultsSeeder::class,
             AtlasCompanySettingsSeeder::class,
             AtlasHrDefaultsSeeder::class,
+            AtlasHrDemoDataSeeder::class,
         ]);
     }
 }
