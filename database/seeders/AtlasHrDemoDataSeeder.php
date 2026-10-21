@@ -60,7 +60,9 @@ final class AtlasHrDemoDataSeeder extends Seeder
         $employees = [];
         foreach (self::PEOPLE as $index => $person) {
             $existing = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employeeNo', $person['employeeNo'])->first(['id']);
-            $id = $existing?->id ?? $this->demoUuid('employee:'.$person['employeeNo']);
+            // Scope deterministic ids by company so a second local tenant can seed the
+            // same sample employee numbers without colliding on the global primary key.
+            $id = $existing?->id ?? $this->demoUuid($companyId.':employee:'.$person['employeeNo']);
             $values = [
                 'accountBookId' => $companyId, 'branchId' => $branchId, 'userId' => null,
                 'employeeNo' => $person['employeeNo'], 'fullName' => '[DEMO] '.$person['name'],
@@ -103,7 +105,7 @@ final class AtlasHrDemoDataSeeder extends Seeder
                     $overtimeLeft -= $dailyOvertimeHours;
                     $clockIn = $date->setTime(9, 0)->addMinutes(($day + $index) % 9);
                     $clockOut = $date->setTime(18, 0)->addHours($dailyOvertimeHours)->addMinutes(($day + 2 * $index) % 16);
-                    $id = $this->demoUuid('attendance:'.$employee['employeeNo'].':'.$date->toDateString());
+                    $id = $this->demoUuid($companyId.':attendance:'.$employee['employeeNo'].':'.$date->toDateString());
                     $rows[] = [
                         'id' => $id, 'accountBookId' => $companyId, 'employeeId' => $employee['id'],
                         'clockIn' => $clockIn, 'clockOut' => $clockOut, 'clockOutNote' => null, 'workedMinutes' => 480 + ($dailyOvertimeHours * 60),
@@ -137,7 +139,7 @@ final class AtlasHrDemoDataSeeder extends Seeder
                     $status = 'APPROVED';
                 }
                 [$step, $trail, $reviewedBy, $reviewedAt] = $this->reviewState($status, $createdAt, $ownerId);
-                $id = $this->demoUuid('leave:'.$employee['employeeNo'].':'.$month.':'.$slot);
+                $id = $this->demoUuid($companyId.':leave:'.$employee['employeeNo'].':'.$month.':'.$slot);
                 DB::table('AtlasHrLeaveRequest')->upsert([[
                     'id' => $id, 'accountBookId' => $companyId, 'employeeId' => $employee['id'], 'leaveType' => $type,
                     'startDate' => $start->toDateString(), 'endDate' => $end->toDateString(),
@@ -157,7 +159,7 @@ final class AtlasHrDemoDataSeeder extends Seeder
                     $reference = 'DEMO-CLAIM-2026-'.str_pad((string) $serial, 4, '0', STR_PAD_LEFT);
                     $amount = 28 + (($serial * 17) % 175) + (($serial % 4) / 4);
                     $amount = round($amount, 2);
-                    $id = $this->demoUuid('claim:'.$employee['employeeNo'].':'.$month.':'.$claimNo);
+                    $id = $this->demoUuid($companyId.':claim:'.$employee['employeeNo'].':'.$month.':'.$claimNo);
                     DB::table('AtlasHrClaim')->upsert([[
                         'id' => $id, 'accountBookId' => $companyId, 'employeeId' => $employee['id'],
                         'claimDate' => $claimDate->toDateString(), 'category' => 'Travel',
@@ -227,7 +229,7 @@ final class AtlasHrDemoDataSeeder extends Seeder
                 if ($existingLine) {
                     DB::table('AtlasPayrollLine')->where('id', $existingLine->id)->update($line);
                 } else {
-                    DB::table('AtlasPayrollLine')->insert(['id' => $this->demoUuid('payroll-line:'.$employee['employeeNo'].':'.self::YEAR.':'.$month), 'payrollRunId' => $runId, 'employeeId' => $employee['id'], ...$line, 'createdAt' => $now]);
+                    DB::table('AtlasPayrollLine')->insert(['id' => $this->demoUuid($companyId.':payroll-line:'.$employee['employeeNo'].':'.self::YEAR.':'.$month), 'payrollRunId' => $runId, 'employeeId' => $employee['id'], ...$line, 'createdAt' => $now]);
                 }
 
                 $remuneration = [
@@ -241,7 +243,7 @@ final class AtlasHrDemoDataSeeder extends Seeder
                     'reviewedById' => $ownerId, 'reviewedAt' => $now, 'updatedAt' => $now,
                 ];
                 DB::table('AtlasPayrollRemuneration')->upsert([[
-                    'id' => $this->demoUuid('payroll-remuneration:'.$employee['employeeNo'].':'.self::YEAR.':'.$month),
+                    'id' => $this->demoUuid($companyId.':payroll-remuneration:'.$employee['employeeNo'].':'.self::YEAR.':'.$month),
                     ...$remuneration, 'createdAt' => $now,
                 ]], ['payrollRunId', 'employeeId'], array_values(array_diff(array_keys($remuneration), ['payrollRunId', 'employeeId'])));
 
