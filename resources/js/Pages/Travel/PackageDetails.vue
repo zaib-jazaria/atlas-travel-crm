@@ -15,11 +15,20 @@ const props = defineProps<{
 
 const base = `/travel/packages/${props.package.id}`;
 const editingDay = ref<number | null>(null);
-const dayForm = useForm({ dayNumber: 1, title: '', description: '', meals: '' });
+const dayForm = useForm({ dayNumber: nextDayNumber(), title: '', description: '', meals: '' });
 const splitForm = useForm({ components: props.components.map((row) => ({ type: row.type, description: row.description, unitListPrice: String(row.unitListPrice) })) });
 const types = ['FLIGHT', 'LAND', 'VISA', 'INSURANCE', 'OTHER'];
 const splitTotal = () => splitForm.components.reduce((sum, item) => sum + Number(item.unitListPrice || 0), 0);
 
+function nextDayNumber(): number {
+    return props.days.reduce((latest, day) => Math.max(latest, day.dayNumber), 0) + 1;
+}
+function resetDayForm() {
+    editingDay.value = null;
+    dayForm.reset();
+    dayForm.dayNumber = nextDayNumber();
+    dayForm.clearErrors();
+}
 function editDay(day: Day) {
     dayForm.clearErrors();
     editingDay.value = day.dayNumber;
@@ -38,7 +47,7 @@ function validationClasses(error: string | undefined): string {
         : 'border-slate-300 focus:border-atlas-500 focus:ring-atlas-100';
 }
 function saveDay() {
-    dayForm.post(`${base}/itinerary`, { onSuccess: () => { editingDay.value = null; dayForm.reset(); } });
+    dayForm.post(`${base}/itinerary`, { onSuccess: resetDayForm });
 }
 function removeDay(id: string) {
     if (window.confirm('Remove this itinerary day?')) router.delete(`${base}/itinerary/${id}`);
@@ -62,7 +71,7 @@ function removeDay(id: string) {
                 <label class="text-sm">Title<input v-model="dayForm.title" required maxlength="160" :aria-invalid="!!dayForm.errors.title" :aria-describedby="dayForm.errors.title ? 'itinerary-title-error' : undefined" :class="validationClasses(dayForm.errors.title)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"><span v-if="dayForm.errors.title" id="itinerary-title-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.title }}</span></label>
                 <label class="text-sm sm:col-span-2">Description<textarea v-model="dayForm.description" required rows="3" :aria-invalid="!!dayForm.errors.description" :aria-describedby="dayForm.errors.description ? 'itinerary-description-error' : undefined" :class="validationClasses(dayForm.errors.description)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"></textarea><span v-if="dayForm.errors.description" id="itinerary-description-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.description }}</span></label>
                 <label class="text-sm sm:col-span-2">Meals<input v-model="dayForm.meals" :aria-invalid="!!dayForm.errors.meals" :aria-describedby="dayForm.errors.meals ? 'itinerary-meals-error' : undefined" :class="validationClasses(dayForm.errors.meals)" class="mt-1 w-full rounded-xl border outline-none focus:ring-2 px-3 py-2"><span v-if="dayForm.errors.meals" id="itinerary-meals-error" class="mt-1.5 block text-xs font-normal text-red-600">{{ dayForm.errors.meals }}</span></label>
-                <div class="flex gap-3 sm:col-span-2"><button :disabled="dayForm.processing" class="rounded-xl bg-atlas-500 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ dayForm.processing ? 'Saving…' : editingDay ? 'Update day' : 'Add day' }}</button><button v-if="editingDay" type="button" class="text-sm text-slate-600" @click="editingDay = null; dayForm.reset(); dayForm.clearErrors()">Cancel</button></div>
+                <div class="flex gap-3 sm:col-span-2"><button :disabled="dayForm.processing" class="rounded-xl bg-atlas-500 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ dayForm.processing ? 'Saving…' : editingDay ? 'Update day' : 'Add day' }}</button><button v-if="editingDay" type="button" class="text-sm text-slate-600" @click="resetDayForm">Cancel</button></div>
             </form>
         </section>
         <section class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
