@@ -45,6 +45,7 @@ use App\Http\Controllers\ResourceController;
 use App\Http\Controllers\RoomingController;
 use App\Http\Controllers\SupplierMatchController;
 use App\Http\Controllers\TourOperationsController;
+use App\Http\Controllers\TourLoadController;
 use App\Http\Controllers\TravelerController;
 use App\Http\Controllers\TravelPaymentController;
 use App\Http\Controllers\TravelReminderController;
@@ -96,6 +97,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/travel/reminders', [TravelReminderController::class, 'index'])->name('travel.reminders');
         Route::get('/travel/commissions', [CommissionController::class, 'index'])->name('travel.commissions');
         Route::get('/travel/payments', [TravelPaymentController::class, 'index'])->name('travel.payments');
+        Route::get('/travel/tour-load', [TourLoadController::class, 'index'])->name('travel.tour-load');
         Route::get('/travel/whatsapp', [WhatsAppConversationController::class, 'index'])->name('travel.whatsapp');
         Route::get('/travel/whatsapp-analytics', WhatsAppAnalyticsController::class)->name('travel.whatsapp.analytics');
         Route::get('/travel/whatsapp/{id}', [WhatsAppConversationController::class, 'index'])->name('travel.whatsapp.show');

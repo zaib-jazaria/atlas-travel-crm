@@ -15,7 +15,7 @@ const mainNavigation = ref<HTMLElement | null>(null);
 let navigationSaveFrame: number | null = null;
 const quickLinks = [
     { label: 'Enquiries', href: '/modules/travel/enquiries' }, { label: 'Packages', href: '/modules/travel/packages' },
-    { label: 'Departures and tour load', href: '/modules/travel/departures' }, { label: 'Bookings and trips', href: '/modules/travel/bookings' },
+    { label: 'Departures', href: '/modules/travel/departures' }, { label: 'Bookings and trips', href: '/modules/travel/bookings' },
     { label: 'Travellers', href: '/modules/travel/travellers' }, { label: 'Payments', href: '/travel/payments' },
     { label: 'Supplier matching', href: '/modules/travel/departures' }, { label: 'Reminders', href: '/travel/reminders' },
     { label: 'Commissions', href: '/travel/commissions' }, { label: 'WhatsApp', href: '/travel/whatsapp' },
@@ -134,7 +134,7 @@ function moduleHref(moduleKey: string, key: string): string {
     if (moduleKey === 'settings' && key === 'company') return '/settings/company-profile';
     const travelPaths: Record<string, string> = {
         payments: '/travel/payments', reminders: '/travel/reminders', commissions: '/travel/commissions', whatsapp: '/travel/whatsapp',
-        'tour-load': '/modules/travel/departures', itinerary: '/modules/travel/packages', trips: '/modules/travel/bookings',
+        'tour-load': '/travel/tour-load', itinerary: '/modules/travel/packages', trips: '/modules/travel/bookings',
         passengers: '/modules/travel/bookings', 'supplier-matching': '/modules/travel/departures',
     };
     if (moduleKey === 'travel' && travelPaths[key]) return travelPaths[key];
