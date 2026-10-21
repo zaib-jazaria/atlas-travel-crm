@@ -78,7 +78,11 @@ class PackageController extends Controller
     private function validatedData(Request $request, ?string $id = null): array
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $request->merge(['code' => strtoupper(trim((string) $request->input('code')))]);
+        $request->merge([
+            'code' => strtoupper(trim((string) $request->input('code'))),
+            'name' => trim((string) $request->input('name')),
+            'destination' => trim((string) $request->input('destination')),
+        ]);
         $data = $request->validate([
             'code' => ['required', 'string', 'max:32', Rule::unique('TravelPackage', 'code')->where('accountBookId', $companyId)->ignore($id)],
             'name' => ['required', 'string', 'min:2', 'max:120'],
@@ -93,10 +97,26 @@ class PackageController extends Controller
             'commissionType' => ['required', Rule::in(['PERCENT', 'FIXED'])],
             'commissionValue' => ['required', 'numeric', 'min:0', 'max:999999'],
             'commissionUnit' => ['required', Rule::in(['PER_TRAVELER', 'PER_BOOKING'])],
+        ], [
+            'code.required' => 'Enter a package code.',
+            'code.unique' => 'This package code already exists in your company. Please choose a different code.',
+            'name.required' => 'Enter a package name.',
+            'destination.required' => 'Enter a destination.',
+            'listPrice.required' => 'Enter the regular price.',
+            'promoPrice.lte' => 'Promotion price cannot be higher than the regular price.',
+        ], [
+            'code' => 'package code',
+            'name' => 'package name',
+            'durationDays' => 'number of days',
+            'durationNights' => 'number of nights',
+            'listPrice' => 'regular price',
+            'promoPrice' => 'promotion price',
+            'defaultMinPax' => 'minimum passengers',
+            'defaultMaxPax' => 'maximum passengers',
+            'commissionType' => 'commission type',
+            'commissionValue' => 'commission value',
+            'commissionUnit' => 'commission applies',
         ]);
-        if (trim($data['name']) === '' || trim($data['destination']) === '') {
-            throw ValidationException::withMessages(['name' => 'Enter a package name and destination.']);
-        }
         if (isset($data['defaultMinPax'], $data['defaultMaxPax']) && $data['defaultMaxPax'] < $data['defaultMinPax']) {
             throw ValidationException::withMessages(['defaultMaxPax' => 'Maximum passengers cannot be lower than the minimum.']);
         }

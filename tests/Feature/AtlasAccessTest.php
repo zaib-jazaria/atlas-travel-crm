@@ -70,6 +70,112 @@ class AtlasAccessTest extends TestCase
             ->get('/modules/finance/invoices')->assertForbidden();
     }
 
+    public function test_package_required_errors_are_reported_for_each_field(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->from('/travel/packages/create')->post('/travel/packages', [])
+            ->assertRedirect('/travel/packages/create')
+            ->assertSessionHasErrors([
+                'code' => 'Enter a package code.',
+                'name' => 'Enter a package name.',
+                'destination' => 'Enter a destination.',
+                'listPrice' => 'Enter the regular price.',
+                'durationDays', 'durationNights', 'commissionType', 'commissionValue', 'commissionUnit',
+            ]);
+        $this->assertDatabaseCount('TravelPackage', 0);
+    }
+
+    public function test_package_duplicate_code_shows_a_friendly_field_error(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+
+        $this->from('/travel/packages/create')->post('/travel/packages', $this->packageData(['code' => ' pkg-001 ']))
+            ->assertRedirect('/travel/packages/create')
+            ->assertSessionHasErrors(['code' => 'This package code already exists in your company. Please choose a different code.']);
+        $this->assertDatabaseCount('TravelPackage', 1);
+    }
+
+    public function test_package_code_can_be_reused_in_another_company(): void
+    {
+        $user = $this->seedPackageAdmin();
+        DB::table('TravelPackage')->insert([
+            'id' => 'other-package', 'accountBookId' => 'company-other', ...$this->packageData(),
+            'currency' => 'MYR', 'active' => true, 'createdAt' => now(), 'updatedAt' => now(),
+        ]);
+
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())
+            ->assertRedirect('/modules/travel/packages')->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('TravelPackage', 2);
+    }
+
+    public function test_package_edit_keeps_its_own_code_but_rejects_another_package_code(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+        $id = DB::table('TravelPackage')->value('id');
+
+        $this->put('/travel/packages/'.$id, $this->packageData(['name' => 'Updated package']))
+            ->assertSessionHasNoErrors()->assertRedirect('/modules/travel/packages');
+        $this->post('/travel/packages', $this->packageData(['code' => 'PKG-002']))->assertSessionHasNoErrors();
+        $this->put('/travel/packages/'.$id, $this->packageData(['code' => 'PKG-002']))
+            ->assertSessionHasErrors('code');
+        $this->assertDatabaseHas('TravelPackage', ['id' => $id, 'code' => 'PKG-001', 'name' => 'Updated package']);
+    }
+
+    public function test_package_numeric_errors_are_returned_on_the_correct_fields(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->post('/travel/packages', $this->packageData([
+            'durationDays' => 0, 'durationNights' => -1, 'listPrice' => -1,
+            'promoPrice' => -1, 'defaultMinPax' => 0, 'defaultMaxPax' => 10001, 'commissionValue' => -1,
+        ]))->assertSessionHasErrors([
+            'durationDays', 'durationNights', 'listPrice', 'promoPrice', 'defaultMinPax', 'defaultMaxPax', 'commissionValue',
+        ]);
+        $this->assertDatabaseCount('TravelPackage', 0);
+    }
+
+    /** @return array<string, mixed> */
+    private function packageData(array $overrides = []): array
+    {
+        return array_replace([
+            'code' => 'PKG-001', 'name' => 'Dubai holiday', 'destination' => 'Dubai',
+            'durationDays' => 8, 'durationNights' => 7, 'listPrice' => 3500,
+            'commissionType' => 'PERCENT', 'commissionValue' => 0, 'commissionUnit' => 'PER_TRAVELER',
+        ], $overrides);
+    }
+
+    private function seedPackageAdmin(): User
+    {
+        $user = $this->seedCompanies();
+        DB::table('User')->where('id', $user->id)->update(['role' => 'ADMIN']);
+        $user->refresh();
+
+        Schema::create('TravelPackage', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            foreach (['code', 'name', 'destination', 'currency', 'commissionType', 'commissionUnit'] as $column) {
+                $table->string($column);
+            }
+            $table->string('region')->nullable();
+            $table->integer('durationDays');
+            $table->integer('durationNights');
+            $table->decimal('listPrice', 14, 2);
+            $table->decimal('promoPrice', 14, 2)->nullable();
+            $table->integer('defaultMinPax')->nullable();
+            $table->integer('defaultMaxPax')->nullable();
+            $table->decimal('commissionValue', 14, 4);
+            $table->boolean('active');
+            $table->timestamp('createdAt');
+            $table->timestamp('updatedAt');
+            $table->unique(['accountBookId', 'code']);
+        });
+
+        return $user;
+    }
+
     private function seedCompanies(): User
     {
         Schema::create('AccountBook', function (Blueprint $table): void {
@@ -94,6 +200,12 @@ class AtlasAccessTest extends TestCase
             $table->string('accountBookId');
             $table->string('role');
             $table->boolean('active');
+        });
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->text('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
         });
         Schema::create('TravelEnquiry', function (Blueprint $table): void {
             $table->string('id')->primary();
