@@ -31,7 +31,7 @@ function handleSearchShortcut(event: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', handleSearchShortcut));
 onBeforeUnmount(() => window.removeEventListener('keydown', handleSearchShortcut));
 function moduleForPath(path: string): string | null {
-    if (path === '/dashboard' || path.startsWith('/travel/') || path.startsWith('/quote/')) return 'travel';
+    if (path.startsWith('/travel/') || path.startsWith('/quote/')) return 'travel';
     if (path.startsWith('/modules/')) return path.split('/')[2] ?? null;
     if (path.startsWith('/marketing/')) return 'marketing';
     if (path.startsWith('/finance/')) return 'finance';
