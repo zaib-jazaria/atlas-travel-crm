@@ -227,13 +227,7 @@ function submitConfirmation(): void {
                         <h1 id="journey-title" class="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">{{ booking ? `Update quotation ${booking.reference}` : 'Create a new journey' }}</h1>
                         <p id="journey-description" class="mt-1 text-sm leading-5 text-slate-500">Prepare a connected package quote, then convert it to a booking when the customer confirms.</p>
                     </div>
-                    <div class="flex shrink-0 flex-col-reverse items-end gap-2 sm:flex-row sm:items-center">
-                        <button v-if="booking?.status === 'QUOTED'" type="button" :disabled="form.processing || confirmationForm.processing" class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 disabled:opacity-50 sm:px-5" @click="confirmBooking">
-                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-5 shrink-0"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6"/></svg>
-                            <span>Confirm booking<br class="sm:hidden"> and issue invoice</span>
-                        </button>
-                        <button type="button" aria-label="Close booking creation" class="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="closeWizard">×</button>
-                    </div>
+                    <button type="button" aria-label="Close booking creation" class="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="closeWizard">×</button>
                 </header>
 
                 <nav class="shrink-0 border-y border-slate-100 px-5 py-3 sm:px-7" aria-label="Booking creation steps">
@@ -418,11 +412,15 @@ function submitConfirmation(): void {
                             <button v-else type="button" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="previousStep">Back</button>
                             <span class="hidden text-xs text-slate-400 sm:inline">Step {{ activeStep + 1 }} of {{ steps.length }}</span>
                         </div>
-                        <div class="flex items-center gap-3">
+                        <div class="flex flex-wrap items-center justify-end gap-3">
                             <button v-if="booking?.status === 'QUOTED' && activeStep === steps.length - 1" type="button" class="hidden text-xs font-medium text-rose-700 hover:underline sm:inline" @click="remove" aria-label="Delete draft" title="Delete draft"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button>
                             <button v-if="activeStep < steps.length - 1" type="button" :disabled="isReadOnly" class="inline-flex items-center gap-2 rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" @click="continueStep">Continue <span aria-hidden="true">→</span></button>
                             <button v-else-if="!isReadOnly" type="submit" :disabled="form.processing || !form.packageId" class="inline-flex items-center gap-2 rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50">{{ form.processing ? 'Saving…' : booking ? 'Save changes' : 'Save quotation' }}</button>
                             <button v-else type="button" class="rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white" @click="closeWizard">Done</button>
+                        <button v-if="booking?.status === 'QUOTED' && activeStep === steps.length - 1" type="button" :disabled="form.processing || confirmationForm.processing" class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 disabled:opacity-50 sm:px-5" @click="confirmBooking">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-5 shrink-0"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6"/></svg>
+                            <span>Confirm and issue invoice</span>
+                        </button>
                         </div>
                     </footer>
                 </form>
@@ -444,7 +442,7 @@ function submitConfirmation(): void {
                 <div v-if="Object.keys(confirmationForm.errors).length" role="alert" class="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><p v-for="(message, field) in confirmationForm.errors" :key="field">{{ message }}</p></div>
                 <div class="mt-6 flex flex-wrap justify-end gap-3">
                     <button type="button" autofocus :disabled="confirmationForm.processing" class="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:opacity-50" @click="confirmationDialog?.close()">Cancel</button>
-                    <button type="button" :disabled="confirmationForm.processing" class="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50" @click="submitConfirmation">{{ confirmationForm.processing ? 'Confirming…' : 'Confirm & issue invoice' }}</button>
+                    <button type="button" :disabled="confirmationForm.processing" class="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-50" @click="submitConfirmation">{{ confirmationForm.processing ? 'Confirming…' : 'Confirm and issue invoice' }}</button>
                 </div>
             </div>
         </dialog>
