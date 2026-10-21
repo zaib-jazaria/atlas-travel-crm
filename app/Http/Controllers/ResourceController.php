@@ -53,7 +53,18 @@ class ResourceController extends Controller
         if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
             $rowColumns = [...$rowColumns, 'employeeId', 'approvalStep'];
         }
-        $rows = $query->select(array_unique($rowColumns))
+        $columns = $definition['columns'];
+        $query->select(array_unique($rowColumns));
+        if ($module === 'travel' && $resource === 'departures') {
+            $columns = ['package', ...$columns];
+            $query->selectSub(
+                DB::table('TravelPackage')->select('code')
+                    ->whereColumn('TravelPackage.id', 'TravelDeparture.packageId')
+                    ->where('TravelPackage.accountBookId', $companyId),
+                'package',
+            );
+        }
+        $rows = $query
             ->orderBy($definition['order'], in_array($definition['order'], ['fullName', 'name'], true) ? 'asc' : 'desc')
             ->paginate(25)
             ->withQueryString();
@@ -111,7 +122,7 @@ class ResourceController extends Controller
             'module' => $module,
             'resource' => $resource,
             'title' => $definition['label'],
-            'columns' => $definition['columns'],
+            'columns' => $columns,
             'rows' => $rows,
             'search' => $search,
             'canCreateEnquiry' => $resource === 'enquiries' && $role !== 'VIEWER',

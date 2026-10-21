@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class AtlasAccessTest extends TestCase
@@ -182,6 +183,44 @@ class AtlasAccessTest extends TestCase
 
         $this->post('/travel/packages/'.$otherId.'/itinerary', [...$data, 'dayId' => $dayId])->assertNotFound();
         $this->assertDatabaseCount('TravelItineraryDay', 1);
+    }
+
+    public function test_departure_list_shows_linked_package_code_without_exposing_other_companies(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+        $packageId = DB::table('TravelPackage')->value('id');
+        DB::table('TravelPackage')->insert([
+            'id' => 'foreign-package', 'accountBookId' => 'company-other', ...$this->packageData(['code' => 'PRIVATE']),
+            'currency' => 'MYR', 'active' => true, 'createdAt' => now(), 'updatedAt' => now(),
+        ]);
+        Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('packageId');
+            $table->date('departureDate');
+            $table->date('returnDate');
+            $table->integer('minimumPax');
+            $table->integer('maximumPax')->nullable();
+            $table->string('status');
+        });
+        foreach ([['own', 'company-own', $packageId], ['mismatched', 'company-own', 'foreign-package'], ['foreign', 'company-other', 'foreign-package']] as [$id, $companyId, $linkedPackageId]) {
+            DB::table('TravelDeparture')->insert([
+                'id' => $id, 'accountBookId' => $companyId, 'packageId' => $linkedPackageId,
+                'departureDate' => '2026-12-01', 'returnDate' => '2026-12-08', 'minimumPax' => 1, 'status' => 'OPEN',
+            ]);
+        }
+
+        $this->get('/modules/travel/departures')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Modules/Resource')->where('columns.0', 'package')->where('rows.total', 2)
+                ->where('rows.data', function ($data): bool {
+                    $rows = collect($data)->keyBy('id');
+
+                    return $rows['own']['package'] === 'PKG-001'
+                        && $rows['mismatched']['package'] === null
+                        && ! $rows->has('foreign');
+                }));
     }
 
     /** @return array<string, mixed> */
