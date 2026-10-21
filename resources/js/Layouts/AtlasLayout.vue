@@ -148,6 +148,11 @@ function moduleHref(moduleKey: string, key: string): string {
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
     if (moduleKey === 'travel') {
+        if (key === 'packages') {
+            return currentPath.value === href || currentPath.value === '/travel/packages/create'
+                || /^\/travel\/packages\/[^/]+\/edit$/.test(currentPath.value);
+        }
+        if (key === 'itinerary') return /^\/travel\/packages\/[^/]+\/details$/.test(currentPath.value);
         if (key === 'bookings') {
             return currentPath.value === href || currentPath.value === '/travel/bookings/create'
                 || /^\/travel\/bookings\/[^/]+\/edit$/.test(currentPath.value);
