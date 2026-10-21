@@ -202,9 +202,9 @@ function switchCompany(event: Event) {
 <template>
     <div class="min-h-screen lg:flex">
         <aside class="flex w-full flex-col bg-white px-3 py-5 text-slate-900 lg:fixed lg:inset-y-0 lg:w-[230px]">
-            <Link href="/dashboard" class="mb-7 flex flex-col items-start gap-1.5 px-2" aria-label="MyAtlas home">
+            <Link href="/dashboard" class="mb-7 flex flex-col items-center gap-0 px-2" aria-label="MyAtlas home">
                 <BrandLogo class="w-[172px]" />
-                <span class="text-xs text-slate-500">Powered by Jazaria AI</span>
+                <span class="flex items-center gap-1 text-[11px] font-medium text-slate-600"><span class="text-[#008d96]" aria-hidden="true">///</span>Powered by Jazaria AI</span>
             </Link>
 
             <div class="mb-4 flex min-h-[108px] items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
