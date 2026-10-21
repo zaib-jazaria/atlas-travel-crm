@@ -16,7 +16,7 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
         <div class="mx-auto grid min-h-dvh w-full max-w-[1480px] grid-cols-1 overflow-hidden bg-[#fffefa] shadow-2xl shadow-[#10263c]/10 sm:min-h-[calc(100dvh-2rem)] sm:rounded-[1.75rem] md:grid-cols-[minmax(0,0.95fr)_minmax(340px,1.05fr)] lg:min-h-[calc(100dvh-3rem)] lg:grid-cols-[minmax(0,1.38fr)_minmax(440px,1fr)]">
             <section class="order-2 flex min-w-0 flex-col justify-center gap-4 overflow-hidden bg-[#fffefa] md:order-1 md:gap-4 md:p-5 lg:gap-5 lg:p-8" aria-label="MyAtlas travel operations">
                 <Link href="/login" class="hidden w-fit flex-col items-start gap-1 md:flex" aria-label="MyAtlas sign in">
-                    <BrandLogo class="w-[150px] mix-blend-multiply" />
+                    <BrandLogo class="w-[150px]" />
                     <span class="text-[11px] font-medium text-slate-600"><span class="mr-1 text-[#008d96]">///</span>Powered by Jazaria AI</span>
                 </Link>
 
@@ -42,7 +42,7 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
             <section class="order-1 flex min-w-0 items-center justify-center bg-[#fffefa] px-6 py-9 sm:px-10 md:order-2 md:px-7 md:py-10 lg:px-10 xl:px-16">
                 <div class="w-full max-w-[430px]">
                     <div class="mb-8 flex flex-col items-start gap-1 md:hidden">
-                        <BrandLogo class="w-[145px] mix-blend-multiply" />
+                        <BrandLogo class="w-[145px]" />
                         <span class="text-xs text-slate-600">Powered by Jazaria AI</span>
                     </div>
                     <div class="mb-8">

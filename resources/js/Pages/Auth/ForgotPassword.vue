@@ -13,7 +13,7 @@ const form = useForm({ email: '' });
             <section class="relative isolate flex min-h-[210px] flex-col justify-between overflow-hidden bg-slate-900 p-7 text-white sm:min-h-[260px] sm:p-10 lg:min-h-full lg:p-12">
                 <div class="absolute inset-0 -z-20 bg-cover bg-center" style="background-image: url('/images/cappadocia-featured-departure.jpg')"></div>
                 <div class="absolute inset-0 -z-10 bg-[linear-gradient(180deg,rgba(3,11,25,.46),rgba(3,12,29,.88))]"></div>
-                <Link href="/login" class="flex w-fit flex-col items-start gap-2" aria-label="MyAtlas sign in"><span class="rounded-md bg-white p-1.5"><BrandLogo class="w-[160px]" /></span><span class="text-xs font-normal text-white/70">Powered by Jazaria AI</span></Link>
+                <Link href="/login" class="flex w-fit flex-col items-start gap-2" aria-label="MyAtlas sign in"><BrandLogo class="w-[160px] brightness-0 invert" /><span class="text-xs font-normal text-white/70">Powered by Jazaria AI</span></Link>
                 <div class="max-w-md py-6"><span class="text-xs font-semibold uppercase tracking-[0.18em] text-atlas-100">Account access</span><h1 class="mt-3 text-3xl font-semibold leading-tight sm:text-4xl">Let’s get you back on your journey.</h1><p class="mt-3 text-sm leading-6 text-white/75">Your workspace is waiting. Reset access securely using your work email.</p></div>
                 <p class="hidden text-xs text-white/55 lg:block">Travel operations in one workspace</p>
             </section>
