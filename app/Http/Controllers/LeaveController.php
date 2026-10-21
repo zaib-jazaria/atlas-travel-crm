@@ -53,8 +53,9 @@ class LeaveController extends Controller
     public function destroy(Request $request, string $id): RedirectResponse
     {
         $row = $this->requestRow($request, $id);
-        if ($row->status !== 'PENDING' || $row->approvalStep > 0) {
-            throw ValidationException::withMessages(['leave' => 'Only an unreviewed pending request can be removed.']);
+        abort_unless($row->userId === $request->user()->id, 403, 'Only the employee who submitted this request can remove it.');
+        if (! in_array($row->status, ['PENDING', 'RETURNED'], true) || $row->approvalStep > 0) {
+            throw ValidationException::withMessages(['leave' => 'Only an unreviewed or returned request can be removed.']);
         }
         DB::table('AtlasHrLeaveRequest')->where('accountBookId', $row->accountBookId)->where('id', $id)->delete();
 
@@ -63,7 +64,7 @@ class LeaveController extends Controller
 
     public function decide(Request $request, string $id): RedirectResponse
     {
-        $data = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED']]);
+        $data = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED,RETURNED']]);
         $this->leaveWorkflow->decide($request->attributes->get('atlas.company')->id, $request->user()->id,
             $request->attributes->get('atlas.role'), $id, $data['decision']);
 
@@ -104,6 +105,7 @@ class LeaveController extends Controller
             'policies' => collect($policies['policies'] ?? [])->filter(fn ($policy) => ($policy['enabled'] ?? true) !== false)->pluck('name')->values(),
             'canDecide' => (bool) $canDecide,
             'canEdit' => ! $row || ($this->manager($request) || $employee?->userId === $request->user()->id),
+            'canDelete' => $row && $employee?->userId === $request->user()->id,
         ]);
     }
 
@@ -120,8 +122,8 @@ class LeaveController extends Controller
             abort_unless($employee, 404);
             abort_unless($employee->employmentStatus === 'ACTIVE', 422, 'Choose an active employee.');
             abort_if(! $this->manager($request) && $employee->userId !== $request->user()->id, 403);
-            if ($existing && ($existing->status !== 'PENDING' || $existing->approvalStep > 0)) {
-                throw ValidationException::withMessages(['leave' => 'Only an unreviewed pending request can be edited.']);
+            if ($existing && (! in_array($existing->status, ['PENDING', 'RETURNED'], true) || $existing->approvalStep > 0)) {
+                throw ValidationException::withMessages(['leave' => 'Only an unreviewed or returned request can be edited.']);
             }
             $start = CarbonImmutable::parse($data['startDate'], 'UTC');
             $end = CarbonImmutable::parse($data['endDate'], 'UTC');
@@ -157,6 +159,9 @@ class LeaveController extends Controller
                 $values['attachmentData'] = file_get_contents($file->getRealPath());
             }
             if ($existing) {
+                if ($existing->status === 'RETURNED') {
+                    $values += ['status' => 'PENDING', 'approvalStep' => 0, 'reviewedById' => null, 'reviewedAt' => null];
+                }
                 DB::table('AtlasHrLeaveRequest')->where('accountBookId', $companyId)->where('id', $existing->id)->update($values);
             } else {
                 DB::table('AtlasHrLeaveRequest')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
@@ -225,7 +230,7 @@ class LeaveController extends Controller
             });
         }
 
-        return $query->first(['leave.*']) ?? abort(404);
+        return $query->first(['leave.*', 'employee.userId']) ?? abort(404);
     }
 
     private function manager(Request $request): bool

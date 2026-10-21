@@ -41,8 +41,9 @@ class ClaimController extends Controller
     public function destroy(Request $request, string $id): RedirectResponse
     {
         $row = $this->row($request, $id);
-        if ($row->status !== 'PENDING' || $row->approvalStep > 0) {
-            throw ValidationException::withMessages(['claim' => 'Only an unreviewed pending claim can be removed.']);
+        abort_unless($row->userId === $request->user()->id, 403, 'Only the employee who submitted this claim can remove it.');
+        if (! in_array($row->status, ['PENDING', 'RETURNED'], true) || $row->approvalStep > 0) {
+            throw ValidationException::withMessages(['claim' => 'Only an unreviewed or returned claim can be removed.']);
         }
         DB::table('AtlasHrClaim')->where('accountBookId', $row->accountBookId)->where('id', $id)->delete();
 
@@ -51,7 +52,7 @@ class ClaimController extends Controller
 
     public function decide(Request $request, string $id): RedirectResponse
     {
-        $decision = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED']])['decision'];
+        $decision = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED,RETURNED']])['decision'];
         $companyId = $request->attributes->get('atlas.company')->id;
         DB::transaction(function () use ($request, $id, $decision, $companyId): void {
             $claim = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', 'employee.id', '=', 'claim.employeeId')
@@ -65,13 +66,13 @@ class ClaimController extends Controller
             $roles = $this->approvalRoles($this->setting($companyId, 'claims-approval'));
             abort_unless($this->canDecide($request, $roles[$claim->approvalStep] ?? 'ADMIN', $claim->managerUserId), 403);
             $nextStep = $claim->approvalStep + 1;
-            $status = $decision === 'REJECTED' ? 'REJECTED' : ($nextStep >= count($roles) ? 'APPROVED' : 'PENDING');
+            $status = $decision === 'RETURNED' ? 'RETURNED' : ($decision === 'REJECTED' ? 'REJECTED' : ($nextStep >= count($roles) ? 'APPROVED' : 'PENDING'));
             $trail = json_decode($claim->reviewTrail ?: '[]', true);
             $trail[] = ['by' => $request->user()->id, 'status' => $decision, 'at' => now()->toIso8601String(), 'step' => $nextStep];
             DB::table('AtlasHrClaim')->where('accountBookId', $companyId)->where('id', $id)->where('status', 'PENDING')->update([
-                'status' => $status, 'approvalStep' => $nextStep, 'reviewTrail' => json_encode($trail),
-                'reviewedById' => $status === 'PENDING' ? null : $request->user()->id,
-                'reviewedAt' => $status === 'PENDING' ? null : now(), 'updatedAt' => now(),
+                'status' => $status, 'approvalStep' => $decision === 'RETURNED' ? 0 : $nextStep, 'reviewTrail' => json_encode($trail),
+                'reviewedById' => in_array($status, ['PENDING', 'RETURNED'], true) ? null : $request->user()->id,
+                'reviewedAt' => in_array($status, ['PENDING', 'RETURNED'], true) ? null : now(), 'updatedAt' => now(),
             ]);
         });
 
@@ -112,6 +113,7 @@ class ClaimController extends Controller
             'customFields' => collect($customSettings['fields'] ?? [])->filter(fn ($item) => ($item['enabled'] ?? true) !== false)
                 ->map(fn ($item) => ['name' => (string) ($item['name'] ?? ''), 'type' => (string) ($item['type'] ?? 'text'), 'required' => (bool) ($item['required'] ?? false)])->values(),
             'canEdit' => ! $row || ($this->manager($request) || $employee?->userId === $request->user()->id),
+            'canDelete' => $row && $employee?->userId === $request->user()->id,
             'canDecide' => (bool) ($row && $row->status === 'PENDING' && $employee && $employee->userId !== $request->user()->id
                 && $this->canDecide($request, $roles[$row->approvalStep] ?? 'ADMIN', $employee->managerUserId)),
         ]);
@@ -132,8 +134,8 @@ class ClaimController extends Controller
             abort_unless($employee, 404);
             abort_unless($employee->employmentStatus === 'ACTIVE', 422, 'Choose an active employee.');
             abort_if(! $this->manager($request) && $employee->userId !== $request->user()->id, 403);
-            if ($existing && ($existing->status !== 'PENDING' || $existing->approvalStep > 0)) {
-                throw ValidationException::withMessages(['claim' => 'Only an unreviewed pending claim can be edited.']);
+            if ($existing && (! in_array($existing->status, ['PENDING', 'RETURNED'], true) || $existing->approvalStep > 0)) {
+                throw ValidationException::withMessages(['claim' => 'Only an unreviewed or returned claim can be edited.']);
             }
             $general = $this->setting($companyId, 'claims-general');
             $approval = $this->setting($companyId, 'claims-approval');
@@ -186,6 +188,9 @@ class ClaimController extends Controller
                 $values['attachmentData'] = file_get_contents($file->getRealPath());
             }
             if ($existing) {
+                if ($existing->status === 'RETURNED') {
+                    $values += ['status' => 'PENDING', 'approvalStep' => 0, 'reviewedById' => null, 'reviewedAt' => null];
+                }
                 DB::table('AtlasHrClaim')->where('accountBookId', $companyId)->where('id', $existing->id)->update($values);
             } else {
                 DB::table('AtlasHrClaim')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId, ...$values,
@@ -243,7 +248,7 @@ class ClaimController extends Controller
             });
         }
 
-        return $query->first(['claim.*']) ?? abort(404);
+        return $query->first(['claim.*', 'employee.userId']) ?? abort(404);
     }
 
     private function canDecide(Request $request, string $requiredRole, ?string $managerUserId): bool

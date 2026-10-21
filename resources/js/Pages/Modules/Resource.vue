@@ -19,6 +19,8 @@ const props = defineProps<{
     canEditTraveler: boolean;
     canCreateBooking: boolean;
     canManageWhatsAppLines: boolean;
+    canDecideIds: string[];
+    canDeleteIds: string[];
     attendance: { employeeName: string; open: { id: string; clockIn: string } | null } | null;
 }>();
 
@@ -55,6 +57,22 @@ function display(value: unknown): string {
     if (typeof value === 'boolean') return value ? 'Yes' : 'No';
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleDateString('en-MY');
     return String(value);
+}
+
+function statusClass(value: unknown): string {
+    const status = String(value ?? '').toUpperCase();
+    if (['REJECTED', 'DECLINED', 'VOID'].includes(status)) return 'bg-rose-50 text-rose-700 ring-rose-200';
+    if (['APPROVED', 'PAID', 'CONFIRMED'].includes(status)) return 'bg-emerald-50 text-emerald-700 ring-emerald-200';
+    if (['RETURNED', 'CHANGES_REQUESTED'].includes(status)) return 'bg-violet-50 text-violet-700 ring-violet-200';
+    if (['PENDING', 'DRAFT', 'PROCESSING'].includes(status)) return 'bg-amber-50 text-amber-800 ring-amber-200';
+    return 'bg-slate-100 text-slate-700 ring-slate-200';
+}
+
+function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
+    const action = decision === 'APPROVED' ? 'approve' : decision === 'REJECTED' ? 'reject' : 'return';
+    if (window.confirm(`${action[0].toUpperCase()}${action.slice(1)} this ${resource === 'leave' ? 'leave request' : 'claim'}?`)) {
+        router.post(`/hr/${resource}/${String(row.id)}/decision`, { decision });
+    }
 }
 </script>
 
@@ -135,7 +153,7 @@ function display(value: unknown): string {
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <tr v-for="row in rows.data" :key="String(row.id)" class="hover:bg-slate-50">
-                            <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column])">{{ display(row[column]) }}</td>
+                            <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column])"><span v-if="column === 'status'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="statusClass(row[column])">{{ display(row[column]) }}</span><template v-else>{{ display(row[column]) }}</template></td>
                             <td v-if="resource === 'enquiries'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/enquiries/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Open</Link></td>
                             <td v-if="canManageBranches" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/branches/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Edit</Link></td>
                             <td v-if="resource === 'packages'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/packages/${row.id}/details`" class="font-medium text-atlas-600 hover:underline">Details</Link><Link v-if="canManagePackages" :href="`/travel/packages/${row.id}/edit`" class="ml-3 font-medium text-atlas-600 hover:underline">Edit</Link></td>
@@ -145,8 +163,7 @@ function display(value: unknown): string {
                             <td v-if="canManageWhatsAppLines" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/whatsapp-lines/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Edit</Link></td>
                             <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Edit</Link></td>
                             <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="font-medium text-atlas-600 hover:underline">Details</Link><template v-if="resource === 'invoices'"><Link v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" :href="`/finance/invoices/${row.id}/edit`" class="ml-3 font-medium text-atlas-600 hover:underline">Edit</Link><a :href="`/finance/invoices/${row.id}/pdf`" class="ml-3 font-medium text-atlas-600 hover:underline">Print PDF</a><button v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" type="button" class="ml-3 font-medium text-rose-700 hover:underline" @click="voidInvoice(row)">Void</button></template></td>
-                            <td v-if="module === 'hr' && resource === 'leave'" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/leave/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Open</Link></td>
-                            <td v-if="module === 'hr' && resource === 'claims'" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/claims/${row.id}/edit`" class="font-medium text-atlas-600 hover:underline">Open</Link></td>
+                            <td v-if="module === 'hr' && ['leave', 'claims'].includes(resource)" class="whitespace-nowrap px-5 py-4"><div class="flex items-center gap-1.5"><Link :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`Open ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Open" class="grid size-8 place-items-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-atlas-700"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M11.5 3.5H5.75A1.75 1.75 0 0 0 4 5.25v9.5c0 .97.78 1.75 1.75 1.75h8.5A1.75 1.75 0 0 0 16 14.75V9m-6-1h6m0 0V2m0 6-7 7"/></svg></Link><template v-if="canDecideIds.includes(String(row.id))"><button type="button" :aria-label="`Approve ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Approve" class="grid size-8 place-items-center rounded-lg text-emerald-700 transition hover:bg-emerald-50" @click="decide(row, 'APPROVED')"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="m4 10 4 4 8-8"/></svg></button><button type="button" :aria-label="`Reject ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Reject" class="grid size-8 place-items-center rounded-lg text-rose-700 transition hover:bg-rose-50" @click="decide(row, 'REJECTED')"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="m5 5 10 10M15 5 5 15"/></svg></button><button type="button" :aria-label="`Return ${resource === 'leave' ? 'leave request' : 'claim'} for changes`" title="Return for changes" class="grid size-8 place-items-center rounded-lg text-violet-700 transition hover:bg-violet-50" @click="decide(row, 'RETURNED')"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M7 7 3.5 10.5 7 14m-3.5-3.5H12a4.5 4.5 0 0 0 0-9H9"/></svg></button></template><button v-if="canDeleteIds.includes(String(row.id))" type="button" :aria-label="`Delete ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Delete draft request" class="grid size-8 place-items-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-700" @click="router.delete(`/hr/${resource}/${String(row.id)}`, { onBefore: () => window.confirm(`Delete this ${resource === 'leave' ? 'leave request' : 'claim'}?`) })"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button></div></td>
                         </tr>
                         <tr v-if="rows.data.length === 0"><td :colspan="columns.length + (resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' ? 1 : 0)" class="px-5 py-12 text-center text-slate-500">No records found.</td></tr>
                     </tbody>

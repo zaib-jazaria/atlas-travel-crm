@@ -26,9 +26,10 @@ const props = defineProps<{
     customFields: Array<{ name: string; type: string; required: boolean }>;
     canEdit: boolean;
     canDecide: boolean;
+    canDelete: boolean;
 }>();
 
-const editable = computed(() => props.canEdit && (!props.claim || (props.claim.status === 'PENDING' && props.claim.approvalStep === 0)));
+const editable = computed(() => props.canEdit && (!props.claim || (['PENDING', 'RETURNED'].includes(props.claim.status) && props.claim.approvalStep === 0)));
 const mileage = computed(() => props.mileageCategory !== null && props.mileageCategory.toLowerCase() === form.category.toLowerCase());
 const form = useForm({
     employeeId: props.claim?.employeeId ?? props.employees[0]?.id ?? '',
@@ -54,8 +55,9 @@ function remove() {
     if (props.claim && window.confirm('Remove this pending claim?')) router.delete(`/hr/claims/${props.claim.id}`);
 }
 
-function decide(decision: 'APPROVED' | 'REJECTED') {
-    if (props.claim && window.confirm(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} this claim?`)) {
+function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
+    const action = decision === 'APPROVED' ? 'Approve' : decision === 'REJECTED' ? 'Reject' : 'Return for changes';
+    if (props.claim && window.confirm(`${action} this claim?`)) {
         router.post(`/hr/claims/${props.claim.id}/decision`, { decision });
     }
 }
@@ -83,8 +85,9 @@ function decide(decision: 'APPROVED' | 'REJECTED') {
                 <a v-if="claim?.attachmentName" :href="`/hr/claims/${claim.id}/attachment`" class="mt-4 inline-block text-sm font-medium text-atlas-600 underline">Download {{ claim.attachmentName }}</a>
                 <p v-if="form.errors.claim" class="mt-4 text-sm text-red-600">{{ form.errors.claim }}</p>
                 <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-                    <button v-if="claim && editable" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove" aria-label="Remove claim" title="Remove claim"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button><span v-else />
+                    <button v-if="claim && canDelete && editable" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove" aria-label="Remove claim" title="Remove claim"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button><span v-else />
                     <div class="flex gap-3">
+                        <button v-if="canDecide" type="button" class="rounded-xl border border-violet-300 px-4 py-2.5 text-sm font-semibold text-violet-700" @click="decide('RETURNED')">Return</button>
                         <button v-if="canDecide" type="button" class="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700" @click="decide('REJECTED')">Reject</button>
                         <button v-if="canDecide" type="button" class="rounded-xl border border-atlas-500 px-4 py-2.5 text-sm font-semibold text-atlas-600" @click="decide('APPROVED')">Approve</button>
                         <button v-if="editable" :disabled="form.processing" type="submit" class="rounded-xl bg-atlas-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save claim' }}</button>

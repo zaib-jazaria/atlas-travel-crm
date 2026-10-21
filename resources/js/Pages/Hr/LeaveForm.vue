@@ -21,10 +21,11 @@ const props = defineProps<{
     policies: string[];
     canDecide: boolean;
     canEdit: boolean;
+    canDelete: boolean;
 }>();
 
 const editing = computed(() => props.leave !== null);
-const editable = computed(() => props.canEdit && (!props.leave || (props.leave.status === 'PENDING' && props.leave.approvalStep === 0)));
+const editable = computed(() => props.canEdit && (!props.leave || (['PENDING', 'RETURNED'].includes(props.leave.status) && props.leave.approvalStep === 0)));
 const form = useForm({
     employeeId: props.leave?.employeeId ?? props.employees[0]?.id ?? '',
     leaveType: props.leave?.leaveType ?? props.policies[0] ?? '',
@@ -48,8 +49,9 @@ function remove() {
     }
 }
 
-function decide(decision: 'APPROVED' | 'REJECTED') {
-    if (props.leave && window.confirm(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} this leave request?`)) {
+function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
+    const action = decision === 'APPROVED' ? 'Approve' : decision === 'REJECTED' ? 'Reject' : 'Return for changes';
+    if (props.leave && window.confirm(`${action} this leave request?`)) {
         router.post(`/hr/leave/${props.leave.id}/decision`, { decision });
     }
 }
@@ -85,8 +87,9 @@ function decide(decision: 'APPROVED' | 'REJECTED') {
                 <a v-if="leave?.attachmentName" :href="`/hr/leave/${leave.id}/attachment`" class="mt-4 inline-block text-sm font-medium text-atlas-600 underline">Download {{ leave.attachmentName }}</a>
                 <p v-if="form.errors.leave" class="mt-4 text-sm text-red-600">{{ form.errors.leave }}</p>
                 <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
-                    <button v-if="leave && editable" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove" aria-label="Remove request" title="Remove request"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button><span v-else />
+                    <button v-if="leave && canDelete && editable" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove" aria-label="Remove request" title="Remove request"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button><span v-else />
                     <div class="flex gap-3">
+                        <button v-if="canDecide" type="button" class="rounded-xl border border-violet-300 px-4 py-2.5 text-sm font-semibold text-violet-700" @click="decide('RETURNED')">Return</button>
                         <button v-if="canDecide" type="button" class="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700" @click="decide('REJECTED')">Reject</button>
                         <button v-if="canDecide" type="button" class="rounded-xl border border-atlas-500 px-4 py-2.5 text-sm font-semibold text-atlas-600" @click="decide('APPROVED')">Approve</button>
                         <button v-if="editable" :disabled="form.processing" type="submit" class="rounded-xl bg-atlas-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save request' }}</button>

@@ -51,7 +51,7 @@ final class LeaveWorkflowService
 
     public function decide(string $companyId, string $userId, string $role, string $requestId, string $decision): array
     {
-        abort_unless(in_array($decision, ['APPROVED', 'REJECTED'], true), 422);
+        abort_unless(in_array($decision, ['APPROVED', 'REJECTED', 'RETURNED'], true), 422);
 
         return DB::transaction(function () use ($companyId, $userId, $role, $requestId, $decision): array {
             $row = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
@@ -71,12 +71,12 @@ final class LeaveWorkflowService
             };
             abort_unless($allowed, 403);
             $nextStep = $row->approvalStep + 1;
-            $status = $decision === 'REJECTED' ? 'REJECTED' : ($nextStep >= count($roles) ? 'APPROVED' : 'PENDING');
+            $status = $decision === 'RETURNED' ? 'RETURNED' : ($decision === 'REJECTED' ? 'REJECTED' : ($nextStep >= count($roles) ? 'APPROVED' : 'PENDING'));
             $trail = json_decode($row->reviewTrail ?: '[]', true);
             $trail[] = ['by' => $userId, 'status' => $decision, 'at' => now()->toIso8601String(), 'step' => $nextStep];
             DB::table('AtlasHrLeaveRequest')->where('accountBookId', $companyId)->where('id', $requestId)->where('status', 'PENDING')->update([
-                'status' => $status, 'approvalStep' => $nextStep, 'reviewTrail' => json_encode($trail),
-                'reviewedById' => $status === 'PENDING' ? null : $userId, 'reviewedAt' => $status === 'PENDING' ? null : now(), 'updatedAt' => now(),
+                'status' => $status, 'approvalStep' => $decision === 'RETURNED' ? 0 : $nextStep, 'reviewTrail' => json_encode($trail),
+                'reviewedById' => in_array($status, ['PENDING', 'RETURNED'], true) ? null : $userId, 'reviewedAt' => in_array($status, ['PENDING', 'RETURNED'], true) ? null : now(), 'updatedAt' => now(),
             ]);
 
             return ['request_id' => $requestId, 'employee' => $row->fullName, 'status' => $status, 'approval_step' => $nextStep];

@@ -49,10 +49,52 @@ class ResourceController extends Controller
             });
         }
 
-        $rows = $query->select(array_unique(['id', ...$definition['columns']]))
+        $rowColumns = ['id', ...$definition['columns']];
+        if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
+            $rowColumns = [...$rowColumns, 'employeeId', 'approvalStep'];
+        }
+        $rows = $query->select(array_unique($rowColumns))
             ->orderBy($definition['order'], in_array($definition['order'], ['fullName', 'name'], true) ? 'asc' : 'desc')
             ->paginate(25)
             ->withQueryString();
+
+        $canDecideIds = [];
+        $canDeleteIds = [];
+        if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
+            $employeeIds = $rows->getCollection()->pluck('employeeId')->filter()->unique()->values();
+            $employees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->whereIn('id', $employeeIds)
+                ->get(['id', 'userId', 'managerUserId'])->keyBy('id');
+            $settingsKey = $resource === 'leave' ? 'leave-approval' : 'claims-approval';
+            $raw = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', $settingsKey)->value('data');
+            $approvalSettings = is_string($raw) ? (json_decode($raw, true) ?: []) : (is_array($raw) ? $raw : []);
+            $steps = collect($approvalSettings['steps'] ?? [])->pluck('role')->filter()->values()->all();
+            if (! $steps) {
+                $steps = ($approvalSettings['secondApproval'] ?? false)
+                    ? [($approvalSettings['approverRole'] ?? 'ADMIN'), 'OWNER']
+                    : [($approvalSettings['approverRole'] ?? 'ADMIN')];
+            }
+            foreach ($rows->getCollection() as $row) {
+                $employee = $employees->get($row->employeeId ?? '');
+                if (! $employee) {
+                    continue;
+                }
+                if ($employee->userId === $request->user()->id && in_array($row->status ?? '', ['PENDING', 'RETURNED'], true) && (int) ($row->approvalStep ?? 0) === 0) {
+                    $canDeleteIds[] = (string) $row->id;
+                }
+                if (($row->status ?? '') !== 'PENDING' || $employee->userId === $request->user()->id) {
+                    continue;
+                }
+                $requiredRole = $steps[(int) ($row->approvalStep ?? 0)] ?? 'ADMIN';
+                $canDecide = match ($requiredRole) {
+                    'DIRECT_MANAGER' => $employee->managerUserId === $request->user()->id,
+                    'OWNER' => $role === 'OWNER',
+                    default => in_array($role, ['OWNER', 'ADMIN'], true),
+                };
+                if ($canDecide) {
+                    $canDecideIds[] = (string) $row->id;
+                }
+            }
+        }
 
         $attendance = null;
         if ($module === 'hr' && $resource === 'attendance') {
@@ -81,6 +123,8 @@ class ResourceController extends Controller
             'canEditTraveler' => $resource === 'travellers' && $role !== 'VIEWER',
             'canCreateBooking' => $resource === 'bookings' && $role !== 'VIEWER',
             'canManageWhatsAppLines' => $module === 'settings' && $resource === 'whatsapp' && in_array($role, ['OWNER', 'ADMIN'], true),
+            'canDecideIds' => $canDecideIds,
+            'canDeleteIds' => $canDeleteIds,
             'attendance' => $attendance,
         ]);
     }
