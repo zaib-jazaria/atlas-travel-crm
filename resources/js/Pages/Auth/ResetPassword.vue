@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Link, useForm } from '@inertiajs/vue3';
+import { Head, Link, useForm } from '@inertiajs/vue3';
+import BrandLogo from '../../Components/BrandLogo.vue';
 
 const props = defineProps<{ token: string; email: string }>();
 const form = useForm({ token: props.token, email: props.email, password: '', password_confirmation: '' });
@@ -7,13 +8,14 @@ const form = useForm({ token: props.token, email: props.email, password: '', pas
 
 <template>
     <main class="min-h-screen bg-[#f4f7fb] p-0 sm:p-5 lg:p-8">
+        <Head title="MyAtlas · Reset password" />
         <div class="mx-auto grid min-h-screen max-w-[1240px] overflow-hidden bg-white shadow-2xl shadow-slate-900/10 sm:min-h-[calc(100vh-2.5rem)] sm:rounded-[2rem] lg:grid-cols-[0.9fr_1.1fr]">
             <section class="relative isolate flex min-h-[210px] flex-col justify-between overflow-hidden bg-slate-900 p-7 text-white sm:min-h-[260px] sm:p-10 lg:min-h-full lg:p-12">
                 <div class="absolute inset-0 -z-20 bg-cover bg-center" style="background-image: url('/images/cappadocia-featured-departure.jpg')"></div>
                 <div class="absolute inset-0 -z-10 bg-[linear-gradient(180deg,rgba(3,11,25,.46),rgba(3,12,29,.88))]"></div>
-                <Link href="/login" class="w-fit text-2xl font-semibold tracking-tight">Atlas <span class="text-xs font-normal text-white/70">· Powered by Jazaria AI</span></Link>
-                <div class="max-w-md py-6"><span class="text-xs font-semibold uppercase tracking-[0.18em] text-atlas-100">Secure access</span><h1 class="mt-3 text-3xl font-semibold leading-tight sm:text-4xl">A fresh start for your workspace.</h1><p class="mt-3 text-sm leading-6 text-white/75">Choose a strong password to keep your Atlas account protected.</p></div>
-                <p class="hidden text-xs text-white/55 lg:block">Atlas · Travel operations in one workspace</p>
+                <Link href="/login" class="flex w-fit flex-col items-start gap-2" aria-label="MyAtlas sign in"><span class="rounded-md bg-white p-1.5"><BrandLogo class="w-[160px]" /></span><span class="text-xs font-normal text-white/70">Powered by Jazaria AI</span></Link>
+                <div class="max-w-md py-6"><span class="text-xs font-semibold uppercase tracking-[0.18em] text-atlas-100">Secure access</span><h1 class="mt-3 text-3xl font-semibold leading-tight sm:text-4xl">A fresh start for your workspace.</h1><p class="mt-3 text-sm leading-6 text-white/75">Choose a strong password to keep your account protected.</p></div>
+                <p class="hidden text-xs text-white/55 lg:block">Travel operations in one workspace</p>
             </section>
             <section class="flex items-center justify-center px-6 py-10 sm:px-12 lg:px-16">
                 <div class="w-full max-w-[430px]">

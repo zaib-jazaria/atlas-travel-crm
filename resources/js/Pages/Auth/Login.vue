@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Link, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
+import BrandLogo from '../../Components/BrandLogo.vue';
 
 const page = usePage<{ flash: { success?: string | null } }>();
 const form = useForm({ email: '', password: '' });
@@ -11,13 +12,12 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
 
 <template>
     <main class="min-h-dvh overflow-x-hidden bg-[#f4f1e8] p-0 text-[#122a40] sm:p-4 lg:p-6">
+        <Head title="MyAtlas" />
         <div class="mx-auto grid min-h-dvh w-full max-w-[1480px] grid-cols-1 overflow-hidden bg-[#fffefa] shadow-2xl shadow-[#10263c]/10 sm:min-h-[calc(100dvh-2rem)] sm:rounded-[1.75rem] md:grid-cols-[minmax(0,0.95fr)_minmax(340px,1.05fr)] lg:min-h-[calc(100dvh-3rem)] lg:grid-cols-[minmax(0,1.38fr)_minmax(440px,1fr)]">
-            <section class="order-2 flex min-w-0 flex-col justify-center gap-4 overflow-hidden bg-[#fffefa] md:order-1 md:gap-4 md:p-5 lg:gap-5 lg:p-8" aria-label="Atlas travel operations">
-                <Link href="/login" class="hidden w-fit items-center md:flex" aria-label="Atlas sign in">
-                    <span>
-                        <span class="block text-xl font-semibold tracking-tight text-[#102942]">Atlas</span>
-                        <span class="mt-0.5 block text-[11px] font-medium text-slate-600"><span class="mr-1 text-[#008d96]">///</span>Powered by Jazaria AI</span>
-                    </span>
+            <section class="order-2 flex min-w-0 flex-col justify-center gap-4 overflow-hidden bg-[#fffefa] md:order-1 md:gap-4 md:p-5 lg:gap-5 lg:p-8" aria-label="MyAtlas travel operations">
+                <Link href="/login" class="hidden w-fit flex-col items-start gap-1 md:flex" aria-label="MyAtlas sign in">
+                    <BrandLogo class="w-[150px] mix-blend-multiply" />
+                    <span class="text-[11px] font-medium text-slate-600"><span class="mr-1 text-[#008d96]">///</span>Powered by Jazaria AI</span>
                 </Link>
 
                 <figure class="aspect-[2.2/1] w-full overflow-hidden rounded-[1.25rem] bg-[#fffefa]">
@@ -41,13 +41,13 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
 
             <section class="order-1 flex min-w-0 items-center justify-center bg-[#fffefa] px-6 py-9 sm:px-10 md:order-2 md:px-7 md:py-10 lg:px-10 xl:px-16">
                 <div class="w-full max-w-[430px]">
-                    <div class="mb-8 md:hidden">
-                        <span class="text-2xl font-semibold tracking-tight text-[#102942]">Atlas</span>
-                        <span class="ml-2 text-xs text-slate-600">Powered by Jazaria AI</span>
+                    <div class="mb-8 flex flex-col items-start gap-1 md:hidden">
+                        <BrandLogo class="w-[145px] mix-blend-multiply" />
+                        <span class="text-xs text-slate-600">Powered by Jazaria AI</span>
                     </div>
                     <div class="mb-8">
                         <p class="text-xs font-semibold uppercase tracking-[0.18em] text-[#008d96]">Welcome back</p>
-                        <h2 class="mt-3 text-3xl font-semibold tracking-tight text-[#102942] sm:text-[2.1rem]">Sign in to Atlas</h2>
+                        <h2 class="mt-3 text-3xl font-semibold tracking-tight text-[#102942] sm:text-[2.1rem]">Sign in to your workspace</h2>
                         <p class="mt-3 text-sm leading-6 text-slate-600">Open your workspace and pick up where your team left off.</p>
                     </div>
 
@@ -77,7 +77,7 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
                     </form>
 
                     <div class="mt-7 rounded-xl border border-[#e6e4dc] bg-[#faf9f4] p-4">
-                        <p class="text-xs leading-5 text-slate-600"><span class="font-semibold text-[#19364d]">Your username is your work email.</span> If you no longer have access to it, ask your company administrator to update your Atlas account.</p>
+                        <p class="text-xs leading-5 text-slate-600"><span class="font-semibold text-[#19364d]">Your username is your work email.</span> If you no longer have access to it, ask your company administrator to update your account.</p>
                     </div>
                     <p class="mt-8 text-center text-xs text-slate-500">Secure access to your company workspace</p>
                 </div>

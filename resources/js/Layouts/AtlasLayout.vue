@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import AssistantDrawer from '../Components/Assistant/AssistantDrawer.vue';
+import BrandLogo from '../Components/BrandLogo.vue';
 import type { SharedPageProps } from '../types';
 
 const page = usePage<SharedPageProps>();
@@ -201,11 +202,9 @@ function switchCompany(event: Event) {
 <template>
     <div class="min-h-screen lg:flex">
         <aside class="flex w-full flex-col bg-[#050b0d] px-3 py-5 text-slate-100 lg:fixed lg:inset-y-0 lg:w-[230px]">
-            <Link href="/dashboard" class="mb-7 flex items-center px-2" aria-label="Atlas home">
-                <span>
-                    <span class="block text-xl font-semibold tracking-tight">Atlas</span>
-                    <span class="block text-xs text-slate-400">Powered by Jazaria AI</span>
-                </span>
+            <Link href="/dashboard" class="mb-7 flex flex-col items-start gap-1.5 px-2" aria-label="MyAtlas home">
+                <span class="rounded-md bg-white p-1"><BrandLogo class="w-[172px]" /></span>
+                <span class="text-xs text-slate-400">Powered by Jazaria AI</span>
             </Link>
 
             <div class="mb-4 flex min-h-[76px] items-center gap-3 rounded-lg border border-slate-700 bg-slate-900/70 p-2.5">
@@ -301,10 +300,10 @@ function switchCompany(event: Event) {
 
         <main class="min-w-0 flex-1 lg:ml-[230px]">
             <div class="sticky top-0 z-20 flex h-[62px] items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7">
-                <div class="flex items-center gap-2 text-xs"><Link href="/dashboard" class="text-slate-500 hover:text-atlas-700">Atlas</Link><span class="text-slate-300">›</span><span class="font-medium text-slate-800">{{ currentPath === '/dashboard' ? 'Overview' : currentPath.split('/').filter(Boolean).at(-1)?.replaceAll('-', ' ') }}</span></div>
+                <div class="flex items-center gap-2 text-xs"><Link href="/dashboard" class="text-slate-500 hover:text-atlas-700" aria-label="MyAtlas dashboard"><BrandLogo class="w-[58px] mix-blend-multiply" /></Link><span class="text-slate-300">›</span><span class="font-medium text-slate-800">{{ currentPath === '/dashboard' ? 'Overview' : currentPath.split('/').filter(Boolean).at(-1)?.replaceAll('-', ' ') }}</span></div>
                 <div class="flex items-center gap-3">
                     <div class="relative hidden w-56 md:block lg:w-72">
-                        <input ref="searchInput" v-model="searchText" type="search" placeholder="Search this view…" aria-label="Search Atlas pages" class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-12 text-xs text-slate-700 placeholder:text-slate-400 focus:border-atlas-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-atlas-100" @focus="searchOpen = true" @keydown.esc="searchOpen = false">
+                        <input ref="searchInput" v-model="searchText" type="search" placeholder="Search this view…" aria-label="Search this application" class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-12 text-xs text-slate-700 placeholder:text-slate-400 focus:border-atlas-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-atlas-100" @focus="searchOpen = true" @keydown.esc="searchOpen = false">
                         <span class="pointer-events-none absolute left-3 top-2.5 text-slate-400" aria-hidden="true">⌕</span><kbd class="absolute right-2 top-2 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-400">⌘ K</kbd>
                         <div v-if="searchOpen && matchingLinks.length" class="absolute right-0 top-11 z-30 w-full overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
                             <Link v-for="link in matchingLinks" :key="link.label" :href="link.href" prefetch="hover" cache-for="30s" class="block px-3 py-2 text-xs capitalize text-slate-700 hover:bg-atlas-50 hover:text-atlas-700" @click="searchText = ''; searchOpen = false">{{ link.label }}</Link>
