@@ -207,9 +207,9 @@ function switchCompany(event: Event) {
                 <span class="text-xs text-slate-500">Powered by Jazaria AI</span>
             </Link>
 
-            <div class="mb-4 flex min-h-[76px] items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                <img v-if="page.props.atlas.branding?.logoData" :src="page.props.atlas.branding.logoData" :alt="`${company?.name ?? 'Company'} logo`" class="size-12 shrink-0 rounded-lg bg-white object-contain p-1">
-                <span v-else class="grid size-12 shrink-0 place-items-center rounded-lg bg-atlas-600 text-lg font-bold text-slate-900">{{ company?.name?.slice(0, 1) }}</span>
+            <div class="mb-4 flex min-h-[84px] items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                <img v-if="page.props.atlas.branding?.logoData" :src="page.props.atlas.branding.logoData" :alt="`${company?.name ?? 'Company'} logo`" class="size-14 shrink-0 rounded-lg bg-white object-contain p-0.5">
+                <span v-else class="grid size-14 shrink-0 place-items-center rounded-lg bg-atlas-600 text-lg font-bold text-slate-900">{{ company?.name?.slice(0, 1) }}</span>
                 <span class="min-w-0"><span class="block text-[11px] font-semibold uppercase leading-tight text-slate-900">{{ company?.name }}</span><span class="mt-1 block text-[10px] text-slate-500">{{ company?.code }} · {{ company?.baseCurrency }}</span></span>
             </div>
 
