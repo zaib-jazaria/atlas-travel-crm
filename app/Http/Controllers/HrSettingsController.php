@@ -14,7 +14,7 @@ final class HrSettingsController extends Controller
 {
     private const TABS = [
         'leave' => ['general' => ['General', 'leave-general'], 'policies' => ['Leave Policies', 'leave-policies'], 'approval' => ['Leave Approval', 'leave-approval']],
-        'payroll' => ['general' => ['General Payroll', 'payroll-general'], 'statutory' => ['Statutory details', 'payroll-statutory'], 'epf' => ['EPF', 'payroll-epf'], 'overtime' => ['Overtime', 'payroll-overtime'], 'payslip' => ['Payslip', 'payroll-payslip']],
+        'payroll' => ['general' => ['General Payroll', 'payroll-general'], 'statutory' => ['Statutory details', 'payroll-statutory'], 'epf' => ['EPF', 'payroll-epf'], 'overtime' => ['Overtime', 'payroll-overtime'], 'payslip' => ['Payslip', 'payroll-payslip'], 'import' => ['Batch Import', null]],
         'claims' => ['general' => ['General Claims', 'claims-general'], 'fields' => ['Custom Fields', 'claims-custom-fields'], 'approval' => ['Approval Workflows', 'claims-approval']],
         'attendance' => ['general' => ['General Attendance', 'attendance-general'], 'rules' => ['Clock-in Rules', 'attendance-visits']],
     ];
@@ -26,6 +26,25 @@ final class HrSettingsController extends Controller
         $this->authorizeSettings($request);
         [$tabLabel, $key] = $this->tabDefinition($section, $tab);
         $companyId = $request->attributes->get('atlas.company')->id;
+
+        if ($section === 'payroll' && $tab === 'import') {
+            $runs = DB::table('AtlasPayrollRun')->where('accountBookId', $companyId)->where('status', 'DRAFT')
+                ->orderByDesc('year')->orderByDesc('month')->get(['id', 'year', 'month', 'status']);
+            $selectedRunId = (string) $request->query('run', $runs->first()?->id ?? '');
+            $selectedRun = $runs->firstWhere('id', $selectedRunId);
+
+            return Inertia::render('Hr/PayrollImport', [
+                'section' => $section,
+                'tab' => $tab,
+                'title' => self::TITLES[$section],
+                'tabLabel' => $tabLabel,
+                'tabs' => collect(self::TABS[$section])->map(fn (array $definition, string $slug): array => ['key' => $slug, 'label' => $definition[0]])->values(),
+                'runs' => $runs,
+                'selectedRunId' => $selectedRun?->id,
+                'canManage' => true,
+            ]);
+        }
+
         $raw = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', $key)->value('data');
         $settings = is_string($raw) ? json_decode($raw, true) : $raw;
         if ($section === 'payroll' && $tab === 'statutory') {
@@ -51,6 +70,7 @@ final class HrSettingsController extends Controller
     public function update(Request $request, string $section, string $tab): RedirectResponse
     {
         $this->authorizeSettings($request);
+        abort_unless(! ($section === 'payroll' && $tab === 'import'), 404);
         [, $key] = $this->tabDefinition($section, $tab);
         $validated = $request->validate($this->rules($section, $tab));
         $companyId = $request->attributes->get('atlas.company')->id;

@@ -110,7 +110,7 @@ const modules = [
 ];
 const hrSettingsGroups = [
     { key: 'leave', label: 'Leave Settings', icon: 'calendar', tabs: [['general', 'General'], ['policies', 'Leave Policies'], ['approval', 'Leave Approval']] },
-    { key: 'payroll', label: 'Payroll Settings', icon: 'payroll', tabs: [['general', 'General'], ['epf', 'EPF Settings'], ['overtime', 'Overtime Settings'], ['payslip', 'Payslip Settings']] },
+    { key: 'payroll', label: 'Payroll Settings', icon: 'payroll', tabs: [['general', 'General'], ['statutory', 'Statutory details'], ['epf', 'EPF Settings'], ['overtime', 'Overtime Settings'], ['payslip', 'Payslip Settings'], ['import', 'Batch Import']] },
     { key: 'claims', label: 'Claims Settings', icon: 'claims', tabs: [['general', 'General'], ['fields', 'Custom Fields'], ['approval', 'Approval Workflows']] },
     { key: 'attendance', label: 'Attendance Settings', icon: 'clock', tabs: [['general', 'General'], ['rules', 'Clock-in Rules']] },
 ];
