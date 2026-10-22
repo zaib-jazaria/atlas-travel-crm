@@ -194,7 +194,7 @@ const modules = [
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
     { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Customer payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
-    { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'], ['team', 'Account & users']] },
+    { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
 const hrSettingsGroups = [
     { key: 'leave', label: 'Leave Settings', icon: 'calendar', tabs: [['general', 'General'], ['policies', 'Leave Policies'], ['approval', 'Leave Approval']] },
@@ -207,7 +207,7 @@ const visibleModules = computed(() => modules.filter((item) => {
     const role = page.props.atlas.role;
     if (item.key === 'users') return !!page.props.atlas.canManageUsers;
     const permissions = page.props.atlas.permissions;
-    if (permissions && !permissions.some(permission => permission.startsWith(`${item.key}.`))) return false;
+    if (permissions) return permissions.some(permission => permission.startsWith(`${item.key}.`));
     if (item.key === 'finance') return ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '');
     if (item.key === 'settings') return ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '');
     return true;
@@ -216,8 +216,8 @@ const visibleModules = computed(() => modules.filter((item) => {
 function visibleItems(moduleKey: string, items: string[][]): string[][] {
     const role = page.props.atlas.role;
     const permissions = page.props.atlas.permissions;
-    if (permissions && moduleKey !== 'users') {
-        items = items.filter(([key]) => permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
+    if (permissions) {
+        return items.filter(([key]) => permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
     }
     if (moduleKey === 'hr' && !['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '')) return items.filter(([key]) => ['leave', 'claims', 'attendance'].includes(key));
     if (moduleKey === 'travel' && role === 'VIEWER') return items.filter(([key]) => key !== 'passengers');

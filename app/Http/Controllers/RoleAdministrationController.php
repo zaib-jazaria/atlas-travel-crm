@@ -56,7 +56,7 @@ class RoleAdministrationController extends Controller
     private function form(?Role $role): Response
     {
         return Inertia::render('Settings/AccessForm', ['section' => 'roles',
-            'record' => $role ? [...$role->only(['id', 'name', 'display_name', 'description', 'access_profile']),
+            'record' => $role ? [...$role->only(['id', 'name', 'display_name', 'description']),
                 'permission_ids' => $role->permissions()->pluck('permissions.id')] : null,
             'roles' => [], 'permissions' => Permission::query()->orderBy('name')->get(['id', 'name', 'display_name'])]);
     }
@@ -69,24 +69,18 @@ class RoleAdministrationController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', 'regex:/^[A-Z][A-Z0-9_]*$/', Rule::unique('roles', 'name')->ignore($id)],
             'display_name' => ['required', 'string', 'max:150'], 'description' => ['nullable', 'string', 'max:2000'],
-            'access_profile' => ['required', Rule::in(['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'])],
             'permission_ids' => ['present', 'array'], 'permission_ids.*' => ['integer', 'distinct', Rule::exists('permissions', 'id')],
         ]);
         if ($role && in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true)
-            && ($data['name'] !== $role->name || $data['access_profile'] !== $role->name)) {
-            throw ValidationException::withMessages(['name' => 'The key and access level of a built-in role cannot be changed.']);
+            && $data['name'] !== $role->name) {
+            throw ValidationException::withMessages(['name' => 'The key of a built-in role cannot be changed.']);
         }
         DB::transaction(function () use ($role, $data): void {
             $record = $role ?? new Role;
             $record->fill(collect($data)->except('permission_ids')->all())->save();
             $permissionIds = in_array($record->name, ['OWNER', 'ADMIN'], true) ? Permission::query()->pluck('id')->all() : $data['permission_ids'];
             $record->permissions()->sync($permissionIds);
-            DB::table('User')->where('role_id', $record->id)->update(['role' => $record->access_profile]);
-            DB::table('AtlasCompanyMembership')->whereExists(
-                DB::table('User as assigned')->selectRaw('1')->where('assigned.role_id', $record->id)
-                    ->whereColumn('assigned.id', 'AtlasCompanyMembership.userId')
-                    ->whereColumn('assigned.accountBookId', 'AtlasCompanyMembership.accountBookId')
-            )->update(['role' => $record->access_profile]);
+
         });
 
         return redirect()->route('administration.roles.index')->with('success', $role ? 'Role updated.' : 'Role created.');

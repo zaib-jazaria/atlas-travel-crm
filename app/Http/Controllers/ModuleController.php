@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Support\AtlasResources;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -44,11 +44,10 @@ class ModuleController extends Controller
         ],
         'settings' => [
             'title' => 'Settings',
-            'description' => 'Manage company workspace, branches, users, access and integrations.',
+            'description' => 'Manage company workspace, branches and integrations.',
             'resources' => [
                 ['label' => 'Company profile', 'table' => 'TravelCompanyProfile'],
                 ['label' => 'Branches', 'table' => 'AtlasBranch'],
-                ['label' => 'Staff accounts', 'table' => 'AtlasCompanyMembership'],
                 ['label' => 'WhatsApp number mappings', 'table' => 'WhatsAppNumberMapping'],
             ],
         ],

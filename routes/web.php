@@ -80,6 +80,7 @@ Route::middleware('auth')->group(function (): void {
             Route::resource('permissions', PermissionAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
         });
 
+        Route::redirect('/modules/settings/team', '/users/users');
         Route::get('/settings/company-profile', [CompanyProfileSettingsController::class, 'edit'])->name('settings.company-profile');
         Route::put('/settings/company-profile', [CompanyProfileSettingsController::class, 'updateProfile'])->name('settings.company-profile.update');
         Route::get('/settings/company-profile/matrix', [CompanyProfileSettingsController::class, 'show'])->name('settings.company-matrix.show');

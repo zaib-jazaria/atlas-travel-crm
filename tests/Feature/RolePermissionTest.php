@@ -45,6 +45,7 @@ class RolePermissionTest extends TestCase
         $this->rolesMigration->up();
         $this->userRoleMigration->up();
         (require database_path('migrations/2026_10_22_182420_add_access_profile_to_roles_table.php'))->up();
+        (require database_path('migrations/2026_10_22_185641_remove_access_profile_from_roles_table.php'))->up();
     }
 
     public function test_roles_have_many_users_and_users_belong_to_one_role(): void
@@ -181,6 +182,7 @@ class RolePermissionTest extends TestCase
         $this->rolesMigration->up();
         $this->userRoleMigration->up();
         (require database_path('migrations/2026_10_22_182420_add_access_profile_to_roles_table.php'))->up();
+        (require database_path('migrations/2026_10_22_185641_remove_access_profile_from_roles_table.php'))->up();
         $this->seed(RolePermissionSeeder::class);
         $this->assertSame('ADMIN', User::query()->findOrFail('existing')->assignedRole->name);
     }

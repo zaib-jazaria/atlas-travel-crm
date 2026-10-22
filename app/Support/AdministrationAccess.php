@@ -12,9 +12,10 @@ final class AdministrationAccess
         $companyId = $request->attributes->get('atlas.company')?->id;
 
         return $user !== null && $user->active && $companyId !== null && $user->accountBookId === $companyId
-            && in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true)
-            && $user->role_id !== null && in_array($user->assignedRole?->name, ['OWNER', 'ADMIN'], true)
-            && $user->hasPermission($permission);
+            && $user->role_id !== null
+            && ($user->hasPermission($permission) || (str_ends_with($permission, '.view')
+                && $user->hasPermission(substr($permission, 0, -5).'.manage'))
+                || ($permission === 'users.view' && $user->assignedRole?->permissions()->whereLike('name', 'users.%')->exists()));
     }
 
     public static function authorize(Request $request, string $permission): string

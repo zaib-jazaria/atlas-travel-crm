@@ -17,7 +17,7 @@ class RolePermissionSeeder extends Seeder
                 Permission::query()->firstOrCreate(['name' => $name], ['display_name' => $label]);
             }
             foreach (['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'] as $name) {
-                $role = Role::query()->firstOrCreate(['name' => $name], ['display_name' => ucfirst(strtolower($name)), 'access_profile' => $name]);
+                $role = Role::query()->firstOrCreate(['name' => $name], ['display_name' => ucfirst(strtolower($name))]);
                 $permissions = Permission::query();
                 if (! in_array($name, ['OWNER', 'ADMIN'], true)) {
                     $permissions->whereIn('name', AccessPermissions::forProfile($name));

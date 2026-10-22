@@ -49,7 +49,7 @@ class UserAdministrationTest extends TestCase
             $table->text('logoData')->nullable();
             $table->string('logoMimeType')->nullable();
         });
-        foreach (['2026_10_22_181137_create_roles_and_permissions_tables.php', '2026_10_22_181139_add_role_id_to_user_table.php', '2026_10_22_182420_add_access_profile_to_roles_table.php'] as $migration) {
+        foreach (['2026_10_22_181137_create_roles_and_permissions_tables.php', '2026_10_22_181139_add_role_id_to_user_table.php', '2026_10_22_182420_add_access_profile_to_roles_table.php', '2026_10_22_185641_remove_access_profile_from_roles_table.php'] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
         DB::table('AccountBook')->insert([
@@ -119,19 +119,19 @@ class UserAdministrationTest extends TestCase
     {
         $permission = Permission::query()->where('name', 'travel.packages.view')->sole();
         $this->post('/users/roles', ['name' => 'sales_team', 'display_name' => 'Sales team', 'description' => 'Sales',
-            'access_profile' => 'CLERK', 'permission_ids' => [$permission->id]])->assertRedirect('/users/roles');
+            'permission_ids' => [$permission->id]])->assertRedirect('/users/roles');
         $role = Role::query()->where('name', 'SALES_TEAM')->sole();
         $this->assertTrue($role->hasPermission($permission->name));
         $this->get('/users/roles/'.$role->id.'/edit')->assertOk();
         $this->put('/users/roles/'.$role->id, ['name' => 'SALES_TEAM', 'display_name' => 'Sales agents',
-            'description' => '', 'access_profile' => 'VIEWER', 'permission_ids' => []])->assertRedirect('/users/roles');
+            'description' => '', 'permission_ids' => []])->assertRedirect('/users/roles');
         $this->assertFalse($role->hasPermission($permission->name));
-        $this->assertSame('VIEWER', $role->fresh()->access_profile);
+        $this->assertArrayNotHasKey('access_profile', $role->fresh()->getAttributes());
     }
 
-    public function test_role_access_level_updates_assigned_users_and_only_their_home_memberships(): void
+    public function test_role_changes_do_not_replace_company_memberships(): void
     {
-        $role = Role::factory()->create(['name' => 'SALES', 'access_profile' => 'CLERK']);
+        $role = Role::factory()->create(['name' => 'SALES']);
         DB::table('User')->insert(['id' => 'sales', 'name' => 'Sales', 'email' => 'sales@example.test', 'role_id' => $role->id,
             'passwordHash' => 'hash', 'role' => 'CLERK', 'accountBookId' => 'company']);
         DB::table('AtlasCompanyMembership')->insert([
@@ -139,10 +139,43 @@ class UserAdministrationTest extends TestCase
             ['id' => 'sales-other', 'userId' => 'sales', 'accountBookId' => 'other', 'role' => 'ACCOUNTANT'],
         ]);
         $this->put('/users/roles/'.$role->id, ['name' => 'SALES', 'display_name' => 'Sales',
-            'description' => '', 'access_profile' => 'VIEWER', 'permission_ids' => []])->assertRedirect('/users/roles');
-        $this->assertDatabaseHas('User', ['id' => 'sales', 'role' => 'VIEWER']);
-        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'sales-home', 'role' => 'VIEWER']);
+            'description' => '', 'permission_ids' => []])->assertRedirect('/users/roles');
+        $this->assertDatabaseHas('User', ['id' => 'sales', 'role' => 'CLERK']);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'sales-home', 'role' => 'CLERK']);
         $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'sales-other', 'role' => 'ACCOUNTANT']);
+    }
+
+    public function test_delegated_role_uses_permissions_for_user_administration(): void
+    {
+        $role = Role::factory()->create();
+        $role->permissions()->sync(Permission::query()->where('name', 'users.roles.view')->pluck('id'));
+        DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => 'VIEWER']);
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->update(['role' => 'VIEWER']);
+        $this->actingAs(User::query()->findOrFail('admin'));
+        $this->get('/users/roles')->assertOk();
+        $this->get('/users/roles/create')->assertForbidden();
+        $this->get('/users/users')->assertForbidden();
+        $this->post('/users/roles', [])->assertForbidden();
+        $role->permissions()->sync(Permission::query()->where('name', 'users.roles.manage')->pluck('id'));
+        $this->get('/users/roles/create')->assertOk();
+    }
+
+    public function test_custom_role_can_manage_packages_using_only_its_permissions(): void
+    {
+        $role = Role::factory()->create();
+        $role->permissions()->sync(Permission::query()->where('name', 'travel.packages.manage')->pluck('id'));
+        DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => 'VIEWER']);
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->update(['role' => 'VIEWER']);
+        $this->actingAs(User::query()->findOrFail('admin'));
+        $this->get('/travel/packages/create')->assertOk();
+        $this->get('/users/users')->assertForbidden();
+        $role->permissions()->sync(Permission::query()->where('name', 'travel.packages.view')->pluck('id'));
+        $this->get('/travel/packages/create')->assertForbidden();
+    }
+
+    public function test_old_settings_user_listing_redirects_to_users(): void
+    {
+        $this->get('/modules/settings/team')->assertRedirect('/users/users');
     }
 
     public function test_new_and_updated_permissions_always_include_admin_and_owner(): void
@@ -190,7 +223,7 @@ class UserAdministrationTest extends TestCase
     {
         $admin = Role::query()->where('name', 'ADMIN')->sole();
         $this->put('/users/roles/'.$admin->id, ['name' => 'ADMIN', 'display_name' => 'Administrator',
-            'description' => '', 'access_profile' => 'ADMIN', 'permission_ids' => []])->assertRedirect('/users/roles');
+            'description' => '', 'permission_ids' => []])->assertRedirect('/users/roles');
         $this->assertSame(Permission::query()->count(), $admin->permissions()->count());
         $permission = Permission::query()->where('name', 'travel.view')->sole();
         $this->put('/users/permissions/'.$permission->id, ['name' => 'renamed', 'display_name' => 'Travel',

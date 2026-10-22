@@ -13,7 +13,7 @@ class Role extends Model
     /** @use HasFactory<RoleFactory> */
     use HasFactory;
 
-    protected $fillable = ['name', 'display_name', 'description', 'access_profile'];
+    protected $fillable = ['name', 'display_name', 'description'];
 
     public function users(): HasMany
     {

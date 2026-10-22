@@ -76,8 +76,8 @@ class UserAdministrationController extends Controller
             'password' => [$existing ? 'nullable' : 'required', 'string', Password::min(12), 'confirmed'],
         ], ['role_id.required' => 'Select a role.', 'password.confirmed' => 'The passwords do not match.']);
         $role = Role::query()->findOrFail($data['role_id']);
-        if ($id === $request->user()->id && (! $data['active'] || ! in_array($role->name, ['OWNER', 'ADMIN'], true))) {
-            throw ValidationException::withMessages(['role_id' => 'Keep your own account active with an Administrator or Owner role.']);
+        if ($id === $request->user()->id && (! $data['active'] || ! $role->hasPermission('users.users.manage'))) {
+            throw ValidationException::withMessages(['role_id' => 'Keep your own account active with permission to manage users.']);
         }
         DB::transaction(function () use ($companyId, $existing, $data, $role): void {
             DB::table('AccountBook')->where('id', $companyId)->lockForUpdate()->firstOrFail();
@@ -86,7 +86,7 @@ class UserAdministrationController extends Controller
             $user->name = trim($data['name']);
             $user->email = $data['email'];
             $user->role_id = $role->id;
-            $user->role = $role->access_profile;
+            $user->role = (in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true) ? $role->name : 'VIEWER');
             $user->accountBookId = $companyId;
             $user->active = $data['active'];
             if (! empty($data['password'])) {
@@ -94,7 +94,7 @@ class UserAdministrationController extends Controller
             }
             $user->save();
             $membership = DB::table('AtlasCompanyMembership')->where('userId', $user->id)->where('accountBookId', $companyId)->first(['id']);
-            $values = ['role' => $role->access_profile, 'active' => $data['active']];
+            $values = ['role' => (in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true) ? $role->name : 'VIEWER'), 'active' => $data['active']];
             if ($membership) {
                 DB::table('AtlasCompanyMembership')->where('id', $membership->id)->update($values);
             } else {

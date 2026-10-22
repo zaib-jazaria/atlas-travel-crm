@@ -4,7 +4,7 @@ import { Link, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 interface Choice { id: number; name: string; display_name: string }
-interface AccessRecord { id: number | string; name: string; email?: string; role_id?: number; active?: boolean; display_name?: string; description?: string | null; access_profile?: string; permission_ids?: number[]; role_ids?: number[] }
+interface AccessRecord { id: number | string; name: string; email?: string; role_id?: number; active?: boolean; display_name?: string; description?: string | null; permission_ids?: number[]; role_ids?: number[] }
 const props = defineProps<{ section: 'users' | 'roles' | 'permissions'; record: AccessRecord | null; roles: Choice[]; permissions: Choice[] }>();
 const singular = computed(() => props.section === 'users' ? 'user' : props.section === 'roles' ? 'role' : 'permission');
 const builtInRole = computed(() => props.section === 'roles' && ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'].includes(props.record?.name ?? ''));
@@ -12,7 +12,7 @@ const fullAccessRole = computed(() => props.section === 'roles' && ['OWNER', 'AD
 const form = useForm({
     name: props.record?.name ?? '', email: props.record?.email ?? '', role_id: props.record?.role_id ?? '', active: props.record?.active ?? true,
     password: '', password_confirmation: '', display_name: props.record?.display_name ?? '', description: props.record?.description ?? '',
-    access_profile: props.record?.access_profile ?? 'VIEWER', permission_ids: props.record?.permission_ids ?? [] as number[],
+    permission_ids: props.record?.permission_ids ?? [] as number[],
     role_ids: props.record?.role_ids ?? props.roles.filter(role => ['ADMIN', 'OWNER'].includes(role.name)).map(role => role.id),
 });
 const permissionSearch = ref('');
@@ -54,7 +54,6 @@ function selectGroup(permissions: Choice[], selected: boolean) {
                     </template>
                     <template v-else>
                         <label class="text-sm font-medium text-slate-700">Display name *<input v-model="form.display_name" :aria-invalid="!!form.errors.display_name" :class="fieldClass('display_name')" class="mt-2 w-full rounded-xl border px-3 py-2.5 outline-none focus:ring-2"><span v-if="form.errors.display_name" class="mt-1.5 block text-xs text-red-600">{{ form.errors.display_name }}</span></label>
-                        <label v-if="section === 'roles'" class="text-sm font-medium text-slate-700">Base access level *<select v-model="form.access_profile" :disabled="builtInRole" :class="fieldClass('access_profile')" class="mt-2 w-full rounded-xl border bg-white px-3 py-2.5 outline-none focus:ring-2"><option v-for="profile in ['VIEWER', 'CLERK', 'ACCOUNTANT', 'ADMIN', 'OWNER']" :key="profile">{{ profile }}</option></select><span v-if="form.errors.access_profile" class="mt-1.5 block text-xs text-red-600">{{ form.errors.access_profile }}</span></label>
                         <label class="text-sm font-medium text-slate-700 sm:col-span-2">Description<textarea v-model="form.description" rows="3" :class="fieldClass('description')" class="mt-2 w-full rounded-xl border px-3 py-2.5 outline-none focus:ring-2"></textarea><span v-if="form.errors.description" class="mt-1.5 block text-xs text-red-600">{{ form.errors.description }}</span></label>
                     </template>
                 </div>

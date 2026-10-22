@@ -29,7 +29,6 @@ final class AtlasResources
         'settings' => [
             'company' => ['label' => 'Company profile', 'table' => 'TravelCompanyProfile', 'columns' => ['name', 'registrationNumber', 'tin', 'updatedAt'], 'search' => ['name'], 'order' => 'updatedAt', 'roles' => ['OWNER', 'ADMIN', 'ACCOUNTANT']],
             'branches' => ['label' => 'Branches', 'table' => 'AtlasBranch', 'columns' => ['code', 'name', 'isHeadOffice', 'active', 'phone'], 'search' => ['code', 'name'], 'order' => 'name', 'roles' => ['OWNER', 'ADMIN']],
-            'team' => ['label' => 'Account & users', 'table' => 'AtlasCompanyMembership', 'columns' => ['userId', 'role', 'active', 'createdAt'], 'search' => [], 'order' => 'createdAt', 'roles' => ['OWNER', 'ADMIN']],
             'whatsapp' => ['label' => 'WhatsApp routing', 'table' => 'WhatsAppNumberMapping', 'columns' => ['displayPhoneNumber', 'targetPackageName', 'isActive', 'createdAt'], 'search' => ['displayPhoneNumber', 'targetPackageName'], 'order' => 'createdAt', 'roles' => ['OWNER', 'ADMIN']],
         ],
     ];
