@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureAtlasCompany;
+use App\Http\Middleware\EnsureAtlasPermissions;
 use App\Http\Middleware\HandleInertiaRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -25,7 +26,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 | Request::HEADER_X_FORWARDED_PROTO,
         );
         $middleware->web(append: [HandleInertiaRequests::class]);
-        $middleware->alias(['atlas.company' => EnsureAtlasCompany::class]);
+        $middleware->alias(['atlas.company' => EnsureAtlasCompany::class, 'atlas.permissions' => EnsureAtlasPermissions::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\AdministrationAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Middleware;
@@ -29,6 +30,8 @@ class HandleInertiaRequests extends Middleware
                 'companies' => fn () => $request->attributes->get('atlas.companies', []),
                 'role' => fn () => $request->attributes->get('atlas.role'),
                 'branding' => fn () => $this->companyBranding($request),
+                'permissions' => fn () => $request->attributes->get('atlas.permissions'),
+                'canManageUsers' => fn (): bool => AdministrationAccess::allows($request),
                 'assistantEnabled' => (bool) config('assistant.enabled'),
             ],
             'flash' => [

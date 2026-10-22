@@ -1,0 +1,74 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use App\Models\Role;
+use App\Support\AccessPermissions;
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureAtlasPermissions
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        $user = $request->user();
+        if ($user === null || ! array_key_exists('role_id', $user->getAttributes())) {
+            return $next($request);
+        }
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $role = $user->accountBookId === $companyId && $request->attributes->get('atlas.role') === $user->role
+            ? $user->assignedRole
+            : Role::query()->where('name', $request->attributes->get('atlas.role'))->first();
+        $permissions = $role?->permissions()->pluck('permissions.name')->all() ?? [];
+        $request->attributes->set('atlas.permissions', $permissions);
+        $permission = $this->permission($request);
+        if ($permission !== null) {
+            $canManage = str_ends_with($permission, '.view') && in_array(substr($permission, 0, -5).'.manage', $permissions, true);
+            abort_unless(in_array($permission, $permissions, true) || $canManage, 403);
+        }
+
+        return $next($request);
+    }
+
+    private function permission(Request $request): ?string
+    {
+        $segments = $request->segments();
+        $module = $segments[0] ?? '';
+        if ($module === 'dashboard') {
+            return 'dashboard.view';
+        }
+        if ($module === 'modules') {
+            $module = $segments[1] ?? '';
+            $resource = $segments[2] ?? '';
+        } else {
+            $resource = $segments[1] ?? '';
+        }
+        if (! in_array($module, ['travel', 'finance', 'hr', 'settings', 'marketing'], true)) {
+            return null;
+        }
+        if ($module === 'travel' && (in_array('passengers', $segments, true) || in_array('rooms', $segments, true))) {
+            $resource = 'passengers';
+        }
+        if ($module === 'finance') {
+            $resource = match ($resource) {
+                'parties' => $segments[2] ?? '',
+                'recurring-invoices' => 'recurring',
+                'settings', 'opening-balances' => 'finance-settings',
+                'accounting', 'accounts' => 'journals',
+                'banks', 'bank-reconciliations', 'bank-reconciliation', 'cash-payments', 'cash-receipts', 'transfers' => 'banks',
+                'payments' => in_array($segments[2] ?? '', ['supplier', 'supplier-payments'], true) ? 'supplier-payments' : 'receipts',
+                default => $resource,
+            };
+        }
+        if ($module === 'settings' && $resource === 'company-profile') {
+            $resource = 'company';
+        }
+        $isRead = in_array($request->method(), ['GET', 'HEAD'], true)
+            && ! in_array($request->route()?->getActionMethod(), ['create', 'edit'], true);
+        $action = $isRead ? 'view' : 'manage';
+        $permission = $module.'.'.$resource.'.'.$action;
+
+        return array_key_exists($permission, AccessPermissions::all()) ? $permission : $module.'.'.$action;
+    }
+}

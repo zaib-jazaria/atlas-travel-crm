@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Role;
+use App\Models\User;
+use App\Support\AdministrationAccess;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class UserAdministrationController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        $companyId = AdministrationAccess::authorize($request, 'users.users.view');
+        $search = mb_substr(trim((string) $request->query('search', '')), 0, 100);
+        $query = User::query()->where('accountBookId', $companyId)->with('assignedRole:id,name,display_name');
+        if ($search !== '') {
+            $query->where(fn (Builder $filter) => $filter->whereLike('name', '%'.$search.'%')->orWhereLike('email', '%'.$search.'%'));
+        }
+
+        return Inertia::render('Settings/AccessIndex', ['section' => 'users', 'search' => $search,
+            'records' => $query->orderBy('name')->paginate(25, ['id', 'name', 'email', 'role_id', 'active'])->withQueryString()]);
+    }
+
+    public function create(Request $request): Response
+    {
+        AdministrationAccess::authorize($request, 'users.users.manage');
+
+        return $this->form(null);
+    }
+
+    public function edit(Request $request, string $user): Response
+    {
+        $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
+
+        return $this->form(User::query()->where('accountBookId', $companyId)->findOrFail($user));
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        return $this->save($request);
+    }
+
+    public function update(Request $request, string $user): RedirectResponse
+    {
+        return $this->save($request, $user);
+    }
+
+    private function form(?User $user): Response
+    {
+        return Inertia::render('Settings/AccessForm', ['section' => 'users',
+            'record' => $user?->only(['id', 'name', 'email', 'role_id', 'active']),
+            'roles' => Role::query()->orderBy('display_name')->get(['id', 'name', 'display_name']), 'permissions' => []]);
+    }
+
+    private function save(Request $request, ?string $id = null): RedirectResponse
+    {
+        $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
+        $existing = $id ? User::query()->where('accountBookId', $companyId)->findOrFail($id) : null;
+        $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'email' => ['required', 'email', 'max:255', Rule::unique('User', 'email')->ignore($id)],
+            'role_id' => ['required', 'integer', Rule::exists('roles', 'id')],
+            'active' => ['required', 'boolean'],
+            'password' => [$existing ? 'nullable' : 'required', 'string', Password::min(12), 'confirmed'],
+        ], ['role_id.required' => 'Select a role.', 'password.confirmed' => 'The passwords do not match.']);
+        $role = Role::query()->findOrFail($data['role_id']);
+        if ($id === $request->user()->id && (! $data['active'] || ! in_array($role->name, ['OWNER', 'ADMIN'], true))) {
+            throw ValidationException::withMessages(['role_id' => 'Keep your own account active with an Administrator or Owner role.']);
+        }
+        DB::transaction(function () use ($companyId, $existing, $data, $role): void {
+            DB::table('AccountBook')->where('id', $companyId)->lockForUpdate()->firstOrFail();
+            $user = $existing ?? new User;
+            $user->id = $existing?->id ?? (string) Str::uuid();
+            $user->name = trim($data['name']);
+            $user->email = $data['email'];
+            $user->role_id = $role->id;
+            $user->role = $role->access_profile;
+            $user->accountBookId = $companyId;
+            $user->active = $data['active'];
+            if (! empty($data['password'])) {
+                $user->passwordHash = Hash::make($data['password']);
+            }
+            $user->save();
+            $membership = DB::table('AtlasCompanyMembership')->where('userId', $user->id)->where('accountBookId', $companyId)->first(['id']);
+            $values = ['role' => $role->access_profile, 'active' => $data['active']];
+            if ($membership) {
+                DB::table('AtlasCompanyMembership')->where('id', $membership->id)->update($values);
+            } else {
+                DB::table('AtlasCompanyMembership')->insert(['id' => (string) Str::uuid(), 'userId' => $user->id,
+                    'accountBookId' => $companyId, ...$values, 'createdAt' => now()]);
+            }
+        });
+
+        return redirect()->route('administration.users.index')->with('success', $existing ? 'User updated.' : 'User created.');
+    }
+}

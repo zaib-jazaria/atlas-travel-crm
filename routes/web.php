@@ -40,8 +40,10 @@ use App\Http\Controllers\PackageDetailsController;
 use App\Http\Controllers\PassengerController;
 use App\Http\Controllers\PayrollComplianceController;
 use App\Http\Controllers\PayrollController;
+use App\Http\Controllers\PermissionAdministrationController;
 use App\Http\Controllers\QuoteAcceptanceController;
 use App\Http\Controllers\ResourceController;
+use App\Http\Controllers\RoleAdministrationController;
 use App\Http\Controllers\RoomingController;
 use App\Http\Controllers\SupplierMatchController;
 use App\Http\Controllers\TourLoadController;
@@ -50,6 +52,7 @@ use App\Http\Controllers\TravelerController;
 use App\Http\Controllers\TravelInvoiceController;
 use App\Http\Controllers\TravelPaymentController;
 use App\Http\Controllers\TravelReminderController;
+use App\Http\Controllers\UserAdministrationController;
 use App\Http\Controllers\WhatsAppAnalyticsController;
 use App\Http\Controllers\WhatsAppConversationController;
 use App\Http\Controllers\WhatsAppLineController;
@@ -70,7 +73,13 @@ Route::middleware('guest')->group(function (): void {
 
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
-    Route::middleware('atlas.company')->group(function (): void {
+    Route::middleware(['atlas.company', 'atlas.permissions'])->group(function (): void {
+        Route::prefix('users')->name('administration.')->group(function (): void {
+            Route::resource('users', UserAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
+            Route::resource('roles', RoleAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
+            Route::resource('permissions', PermissionAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
+        });
+
         Route::get('/settings/company-profile', [CompanyProfileSettingsController::class, 'edit'])->name('settings.company-profile');
         Route::put('/settings/company-profile', [CompanyProfileSettingsController::class, 'updateProfile'])->name('settings.company-profile.update');
         Route::get('/settings/company-profile/matrix', [CompanyProfileSettingsController::class, 'show'])->name('settings.company-matrix.show');

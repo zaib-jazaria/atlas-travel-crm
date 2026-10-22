@@ -6,6 +6,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Policies\AtlasAccessPolicy;
+use App\Support\AccessPermissions;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
@@ -43,6 +44,7 @@ class RolePermissionTest extends TestCase
         $this->userRoleMigration = require database_path('migrations/2026_10_22_181139_add_role_id_to_user_table.php');
         $this->rolesMigration->up();
         $this->userRoleMigration->up();
+        (require database_path('migrations/2026_10_22_182420_add_access_profile_to_roles_table.php'))->up();
     }
 
     public function test_roles_have_many_users_and_users_belong_to_one_role(): void
@@ -103,8 +105,8 @@ class RolePermissionTest extends TestCase
         $this->seed(RolePermissionSeeder::class);
 
         $this->assertDatabaseCount('roles', 6);
-        $this->assertDatabaseCount('permissions', 5);
-        $this->assertDatabaseCount('permission_role', 17);
+        $this->assertDatabaseCount('permissions', count(AccessPermissions::all()));
+        $this->assertDatabaseCount('permission_role', array_sum(array_map(fn (string $profile): int => count(AccessPermissions::forProfile($profile)), ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'])));
         $admin = User::query()->findOrFail('admin');
         $clerk = User::query()->findOrFail('clerk');
         $this->assertSame('ADMIN', $admin->assignedRole->name);
@@ -178,6 +180,7 @@ class RolePermissionTest extends TestCase
         $this->userRoleMigration = require database_path('migrations/2026_10_22_181139_add_role_id_to_user_table.php');
         $this->rolesMigration->up();
         $this->userRoleMigration->up();
+        (require database_path('migrations/2026_10_22_182420_add_access_profile_to_roles_table.php'))->up();
         $this->seed(RolePermissionSeeder::class);
         $this->assertSame('ADMIN', User::query()->findOrFail('existing')->assignedRole->name);
     }

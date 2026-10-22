@@ -1,0 +1,199 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Permission;
+use App\Models\Role;
+use App\Models\User;
+use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia;
+use Tests\TestCase;
+
+class UserAdministrationTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Schema::create('AccountBook', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('name');
+            $table->string('code');
+            $table->string('baseCurrency');
+            $table->boolean('active')->default(true);
+        });
+        Schema::create('User', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->string('passwordHash');
+            $table->string('role');
+            $table->string('accountBookId');
+            $table->boolean('active')->default(true);
+            $table->timestamp('createdAt')->nullable();
+            $table->timestamp('updatedAt')->nullable();
+        });
+        Schema::create('AtlasCompanyMembership', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('userId');
+            $table->string('accountBookId');
+            $table->string('role');
+            $table->boolean('active')->default(true);
+            $table->timestamp('createdAt')->nullable();
+        });
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('accountBookId');
+            $table->text('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
+        });
+        foreach (['2026_10_22_181137_create_roles_and_permissions_tables.php', '2026_10_22_181139_add_role_id_to_user_table.php', '2026_10_22_182420_add_access_profile_to_roles_table.php'] as $migration) {
+            (require database_path('migrations/'.$migration))->up();
+        }
+        DB::table('AccountBook')->insert([
+            ['id' => 'company', 'name' => 'Company', 'code' => 'COMP', 'baseCurrency' => 'MYR'],
+            ['id' => 'other', 'name' => 'Other', 'code' => 'OTHER', 'baseCurrency' => 'MYR'],
+        ]);
+        DB::table('User')->insert(['id' => 'admin', 'name' => 'Administrator', 'email' => 'admin@atlascrm.com',
+            'passwordHash' => Hash::make('ExistingPassword123!'), 'role' => 'VIEWER', 'accountBookId' => 'company']);
+        $this->seed(RolePermissionSeeder::class);
+        $this->actingAs(User::query()->findOrFail('admin'));
+    }
+
+    public function test_administrator_seeder_assigns_admin_and_every_permission_without_changing_password(): void
+    {
+        $admin = User::query()->findOrFail('admin');
+        $this->assertSame('ADMIN', $admin->assignedRole->name);
+        $this->assertSame('ADMIN', $admin->role);
+        $this->assertTrue(Hash::check('ExistingPassword123!', $admin->passwordHash));
+        $this->assertSame(Permission::query()->count(), $admin->assignedRole->permissions()->count());
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['userId' => 'admin', 'role' => 'ADMIN']);
+        $this->seed(RolePermissionSeeder::class);
+        $this->assertSame(Permission::query()->count(), $admin->assignedRole->permissions()->count());
+    }
+
+    public function test_admin_can_open_all_listings_and_create_forms(): void
+    {
+        foreach (['users', 'roles', 'permissions'] as $section) {
+            $this->get('/users/'.$section)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Settings/AccessIndex')->where('section', $section)->where('atlas.canManageUsers', true));
+            $this->get('/users/'.$section.'/create')->assertOk();
+        }
+    }
+
+    public function test_admin_can_create_and_update_user_without_resetting_an_unchanged_password(): void
+    {
+        $role = Role::query()->where('name', 'CLERK')->sole();
+        $this->post('/users/users', ['name' => 'Sales User', 'email' => 'SALES@example.test', 'role_id' => $role->id,
+            'active' => true, 'password' => 'NewPassword123!', 'password_confirmation' => 'NewPassword123!'])
+            ->assertRedirect('/users/users')->assertSessionHasNoErrors();
+        $user = User::query()->where('email', 'sales@example.test')->sole();
+        $hash = $user->passwordHash;
+        $this->assertTrue(Hash::check('NewPassword123!', $hash));
+        $this->assertSame('CLERK', $user->role);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['userId' => $user->id, 'role' => 'CLERK']);
+        $this->get('/users/users/'.$user->id.'/edit')->assertOk();
+        $this->put('/users/users/'.$user->id, ['name' => 'Updated User', 'email' => 'sales@example.test',
+            'role_id' => $role->id, 'active' => false, 'password' => '', 'password_confirmation' => ''])
+            ->assertRedirect('/users/users')->assertSessionHasNoErrors();
+        $this->assertSame($hash, $user->fresh()->passwordHash);
+        $this->assertFalse($user->fresh()->active);
+        $this->put('/users/users/'.$user->id, ['name' => 'Updated User', 'email' => 'sales@example.test',
+            'role_id' => $role->id, 'active' => true, 'password' => 'ChangedPassword123!', 'password_confirmation' => 'ChangedPassword123!'])
+            ->assertRedirect('/users/users')->assertSessionHasNoErrors();
+        $this->assertTrue(Hash::check('ChangedPassword123!', $user->fresh()->passwordHash));
+    }
+
+    public function test_validation_and_self_lockout_protection(): void
+    {
+        $this->post('/users/users', [])->assertSessionHasErrors(['name', 'email', 'role_id', 'password']);
+        $this->put('/users/users/admin', ['name' => 'Administrator', 'email' => 'admin@atlascrm.com',
+            'role_id' => Role::query()->where('name', 'VIEWER')->sole()->id, 'active' => false])
+            ->assertSessionHasErrors('role_id');
+        $this->assertTrue(User::query()->findOrFail('admin')->active);
+    }
+
+    public function test_admin_can_create_and_update_roles_with_permission_assignments(): void
+    {
+        $permission = Permission::query()->where('name', 'travel.packages.view')->sole();
+        $this->post('/users/roles', ['name' => 'sales_team', 'display_name' => 'Sales team', 'description' => 'Sales',
+            'access_profile' => 'CLERK', 'permission_ids' => [$permission->id]])->assertRedirect('/users/roles');
+        $role = Role::query()->where('name', 'SALES_TEAM')->sole();
+        $this->assertTrue($role->hasPermission($permission->name));
+        $this->get('/users/roles/'.$role->id.'/edit')->assertOk();
+        $this->put('/users/roles/'.$role->id, ['name' => 'SALES_TEAM', 'display_name' => 'Sales agents',
+            'description' => '', 'access_profile' => 'VIEWER', 'permission_ids' => []])->assertRedirect('/users/roles');
+        $this->assertFalse($role->hasPermission($permission->name));
+        $this->assertSame('VIEWER', $role->fresh()->access_profile);
+    }
+
+    public function test_role_access_level_updates_assigned_users_and_only_their_home_memberships(): void
+    {
+        $role = Role::factory()->create(['name' => 'SALES', 'access_profile' => 'CLERK']);
+        DB::table('User')->insert(['id' => 'sales', 'name' => 'Sales', 'email' => 'sales@example.test', 'role_id' => $role->id,
+            'passwordHash' => 'hash', 'role' => 'CLERK', 'accountBookId' => 'company']);
+        DB::table('AtlasCompanyMembership')->insert([
+            ['id' => 'sales-home', 'userId' => 'sales', 'accountBookId' => 'company', 'role' => 'CLERK'],
+            ['id' => 'sales-other', 'userId' => 'sales', 'accountBookId' => 'other', 'role' => 'ACCOUNTANT'],
+        ]);
+        $this->put('/users/roles/'.$role->id, ['name' => 'SALES', 'display_name' => 'Sales',
+            'description' => '', 'access_profile' => 'VIEWER', 'permission_ids' => []])->assertRedirect('/users/roles');
+        $this->assertDatabaseHas('User', ['id' => 'sales', 'role' => 'VIEWER']);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'sales-home', 'role' => 'VIEWER']);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'sales-other', 'role' => 'ACCOUNTANT']);
+    }
+
+    public function test_new_and_updated_permissions_always_include_admin_and_owner(): void
+    {
+        $clerk = Role::query()->where('name', 'CLERK')->sole();
+        $this->post('/users/permissions', ['name' => 'travel.special.view', 'display_name' => 'View special travel',
+            'description' => '', 'role_ids' => [$clerk->id]])->assertRedirect('/users/permissions');
+        $permission = Permission::query()->where('name', 'travel.special.view')->sole();
+        $this->assertEqualsCanonicalizing(['ADMIN', 'OWNER', 'CLERK'], $permission->roles()->pluck('name')->all());
+        $this->get('/users/permissions/'.$permission->id.'/edit')->assertOk();
+        $this->put('/users/permissions/'.$permission->id, ['name' => $permission->name, 'display_name' => 'Updated label',
+            'description' => '', 'role_ids' => []])->assertRedirect('/users/permissions');
+        $this->assertEqualsCanonicalizing(['ADMIN', 'OWNER'], $permission->roles()->pluck('name')->all());
+    }
+
+    public function test_non_admin_and_cross_company_access_is_denied(): void
+    {
+        DB::table('User')->where('id', 'admin')->update(['role_id' => Role::query()->where('name', 'CLERK')->sole()->id, 'role' => 'CLERK']);
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->update(['role' => 'CLERK']);
+        $this->actingAs(User::query()->findOrFail('admin'));
+        foreach (['users', 'roles', 'permissions'] as $section) {
+            $this->get('/users/'.$section)->assertForbidden();
+            $this->post('/users/'.$section, [])->assertForbidden();
+        }
+        $this->seed(RolePermissionSeeder::class);
+        $this->actingAs(User::query()->findOrFail('admin'));
+        DB::table('User')->insert(['id' => 'foreign', 'name' => 'Foreign', 'email' => 'foreign@example.test',
+            'passwordHash' => 'hash', 'role' => 'ADMIN', 'accountBookId' => 'other']);
+        $this->get('/users/users/foreign/edit')->assertNotFound();
+        $this->put('/users/users/foreign', [])->assertNotFound();
+    }
+
+    public function test_removing_module_permission_blocks_direct_module_urls(): void
+    {
+        $role = Role::query()->where('name', 'CLERK')->sole();
+        $role->permissions()->sync([]);
+        DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => 'CLERK']);
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->update(['role' => 'CLERK']);
+        $this->actingAs(User::query()->findOrFail('admin'))->get('/modules/travel')->assertForbidden();
+        $role->permissions()->sync(Permission::query()->where('name', 'travel.packages.view')->pluck('id'));
+        $this->get('/travel/packages/create')->assertForbidden();
+    }
+
+    public function test_admin_cannot_remove_its_full_permission_set_or_rename_system_keys(): void
+    {
+        $admin = Role::query()->where('name', 'ADMIN')->sole();
+        $this->put('/users/roles/'.$admin->id, ['name' => 'ADMIN', 'display_name' => 'Administrator',
+            'description' => '', 'access_profile' => 'ADMIN', 'permission_ids' => []])->assertRedirect('/users/roles');
+        $this->assertSame(Permission::query()->count(), $admin->permissions()->count());
+        $permission = Permission::query()->where('name', 'travel.view')->sole();
+        $this->put('/users/permissions/'.$permission->id, ['name' => 'renamed', 'display_name' => 'Travel',
+            'role_ids' => []])->assertSessionHasErrors('name');
+    }
+}

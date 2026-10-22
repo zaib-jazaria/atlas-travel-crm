@@ -98,6 +98,7 @@ function handlePointerActivity() {
     }
 }
 function moduleForPath(path: string): string | null {
+    if (path.startsWith('/users/')) return 'users';
     if (path.startsWith('/travel/') || path.startsWith('/quote/')) return 'travel';
     if (path.startsWith('/modules/')) return path.split('/')[2] ?? null;
     if (path.startsWith('/marketing/')) return 'marketing';
@@ -188,6 +189,7 @@ watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
 });
 const modules = [
+    { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['bookings', 'Bookings'], ['payments', 'Payments'], ['passengers', 'Passengers'], ['tour-load', 'Tour Load'], ['commissions', 'Commissions'], ['reminders', 'Reminders'], ['packages', 'Packages'], ['departures', 'Departures'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
@@ -203,6 +205,9 @@ const hrSettingsGroups = [
 ];
 const visibleModules = computed(() => modules.filter((item) => {
     const role = page.props.atlas.role;
+    if (item.key === 'users') return !!page.props.atlas.canManageUsers;
+    const permissions = page.props.atlas.permissions;
+    if (permissions && !permissions.some(permission => permission.startsWith(`${item.key}.`))) return false;
     if (item.key === 'finance') return ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '');
     if (item.key === 'settings') return ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '');
     return true;
@@ -210,6 +215,10 @@ const visibleModules = computed(() => modules.filter((item) => {
 
 function visibleItems(moduleKey: string, items: string[][]): string[][] {
     const role = page.props.atlas.role;
+    const permissions = page.props.atlas.permissions;
+    if (permissions && moduleKey !== 'users') {
+        items = items.filter(([key]) => permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
+    }
     if (moduleKey === 'hr' && !['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '')) return items.filter(([key]) => ['leave', 'claims', 'attendance'].includes(key));
     if (moduleKey === 'travel' && role === 'VIEWER') return items.filter(([key]) => key !== 'passengers');
     if (moduleKey === 'settings' && role === 'ACCOUNTANT') return items.filter(([key]) => key === 'company');
@@ -217,6 +226,7 @@ function visibleItems(moduleKey: string, items: string[][]): string[][] {
 }
 
 function moduleHref(moduleKey: string, key: string): string {
+    if (moduleKey === 'users') return `/users/${key}`;
     if (moduleKey === 'hr' && key === 'payroll') return '/hr/payroll';
     if (moduleKey === 'settings' && key === 'company') return '/settings/company-profile';
     const travelPaths: Record<string, string> = {
@@ -234,6 +244,7 @@ function moduleHref(moduleKey: string, key: string): string {
 
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
+    if (moduleKey === 'users') return currentPath.value === href || currentPath.value.startsWith(`${href}/`);
     if (moduleKey === 'travel') {
         if (key === 'packages') {
             return currentPath.value === href || currentPath.value === '/travel/packages/create'
@@ -320,14 +331,14 @@ function switchCompany(event: Event) {
                     <button v-else type="button" :aria-expanded="openModule === item.key" :aria-controls="`atlas-nav-${item.key}`" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" @click="toggleModule(item.key)">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
                             <svg v-if="item.key === 'travel'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m17.8 19.2-1.8-8.2 3.5-3.5a2.12 2.12 0 0 0-3-3L13 8l-8.2-1.8a.5.5 0 0 0-.5.8l3.5 3.5-3.1 3.1-2.2-.4a.5.5 0 0 0-.5.8l2 2 2 2a.5.5 0 0 0 .8-.5l-.4-2.2 3.1-3.1 3.5 3.5a.5.5 0 0 0 .8-.5Z"/></svg>
-                            <svg v-else-if="item.key === 'hr'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                            <svg v-else-if="item.key === 'hr' || item.key === 'users'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                             <svg v-else-if="item.key === 'finance'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="M3 10h18M4 10V20M8 10V20M12 10V20M16 10V20M20 10V20M2 20h20M12 3 2 8h20L12 3Z"/></svg>
                             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="M10 2h4l.5 2.3a8 8 0 0 1 1.8 1l2.1-.8 2 3.5-1.7 1.5a8 8 0 0 1 0 2l1.7 1.5-2 3.5-2.1-.8a8 8 0 0 1-1.8 1L14 22h-4l-.5-2.3a8 8 0 0 1-1.8-1l-2.1.8-2-3.5 1.7-1.5a8 8 0 0 1 0-2L3.6 9l2-3.5 2.1.8a8 8 0 0 1 1.8-1L10 2Z"/><circle cx="12" cy="11" r="3"/></svg>
                         </span><span class="flex-1">{{ item.name }}</span><span aria-hidden="true">{{ openModule === item.key ? '⌃' : '⌄' }}</span>
                     </button>
                     <Transition name="nav-dropdown">
                     <div v-if="openModule === item.key && item.key !== 'marketing'" :id="`atlas-nav-${item.key}`" class="ml-5 border-l border-slate-200 pl-3">
-                        <Link :href="`/modules/${item.key}`" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath === `/modules/${item.key}` ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Overview</Link>
+                        <Link v-if="item.key !== 'users' && (!page.props.atlas.permissions || page.props.atlas.permissions.includes(`${item.key}.view`) || page.props.atlas.permissions.includes(`${item.key}.manage`))" :href="`/modules/${item.key}`" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath === `/modules/${item.key}` ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Overview</Link>
                         <Link v-for="[key, label] in visibleItems(item.key, item.items)" :key="key" :href="moduleHref(item.key, key)" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isModuleItemActive(item.key, key) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
                             <span class="flex items-center gap-2.5">
                                 <svg v-if="item.key === 'hr' && key === 'employees'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -338,7 +349,7 @@ function switchCompany(event: Event) {
                                 <span>{{ label }}</span>
                             </span>
                         </Link>
-                        <template v-if="item.key === 'finance'">
+                        <template v-if="item.key === 'finance' && (!page.props.atlas.permissions || page.props.atlas.permissions.includes('finance.banks.view') || page.props.atlas.permissions.includes('finance.banks.manage'))">
                             <button type="button" class="mt-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition" :class="bankGroupOpen ? 'bg-slate-100 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" :aria-expanded="bankGroupOpen" @click="toggleBankGroup">
                                 <span>Bank</span><span aria-hidden="true">{{ bankGroupOpen ? '⌃' : '⌄' }}</span>
                             </button>
@@ -352,7 +363,7 @@ function switchCompany(event: Event) {
                                 </div>
                             </Transition>
                         </template>
-                        <template v-if="item.key === 'hr' && ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(page.props.atlas.role ?? '')">
+                        <template v-if="item.key === 'hr' && ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(page.props.atlas.role ?? '') && (!page.props.atlas.permissions || page.props.atlas.permissions.includes('hr.settings.view') || page.props.atlas.permissions.includes('hr.settings.manage'))">
                             <p class="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-atlas-700">HR Settings</p>
                             <div v-for="group in hrSettingsGroups" :key="group.key" class="mb-1">
                                 <Link :href="hrSettingsHref(group.key)" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition" :class="currentPath.startsWith(`/hr/settings/${group.key}/`) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
