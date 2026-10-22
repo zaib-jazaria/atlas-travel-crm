@@ -13,6 +13,7 @@ class DatabaseSeeder extends Seeder
         }
 
         $this->call([
+            RolePermissionSeeder::class,
             AtlasLocalCompanySeeder::class,
             AtlasAdminUserSeeder::class,
             AtlasFinanceDefaultsSeeder::class,

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\Role;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,6 +29,7 @@ final class AtlasAdminUserSeeder extends Seeder
                 'email' => self::EMAIL,
                 'name' => 'Ariff',
                 'role' => 'OWNER',
+                'role_id' => Role::query()->where('name', 'OWNER')->sole()->id,
                 'accountBookId' => $company->id,
                 'active' => true,
                 'updatedAt' => $now,
