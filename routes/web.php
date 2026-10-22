@@ -130,7 +130,10 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/travel/bookings/{id}/edit', [BookingController::class, 'edit'])->name('bookings.edit');
         Route::put('/travel/bookings/{id}', [BookingController::class, 'update'])->name('bookings.update');
         Route::delete('/travel/bookings/{id}', [BookingController::class, 'destroy'])->name('bookings.destroy');
+        Route::get('/travel/bookings/{id}/accepted-quote/pdf', [QuoteAcceptanceController::class, 'acceptedPdf'])->name('bookings.accepted-quote.pdf');
+        Route::get('/travel/passengers', [PassengerController::class, 'bookings'])->name('travel.passengers');
         Route::post('/travel/bookings/{id}/quote-link', [QuoteAcceptanceController::class, 'createLink'])->name('bookings.quote-link');
+        Route::post('/travel/bookings/{id}/quote-link/mark-sent', [QuoteAcceptanceController::class, 'markWhatsAppClickToChatSent'])->name('bookings.quote-link.mark-sent');
         Route::post('/travel/bookings/{id}/confirm', [BookingConfirmationController::class, 'confirm'])->name('bookings.confirm');
         Route::post('/travel/bookings/{id}/retry-invoice', [BookingConfirmationController::class, 'retryInvoice'])->name('bookings.retry-invoice');
         Route::get('/travel/bookings/{bookingId}/passengers', [PassengerController::class, 'index'])->name('bookings.passengers');

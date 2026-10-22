@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { Link, router } from '@inertiajs/vue3';
+import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 interface Booking {
     id: string;
     reference: string;
     status: string;
+    latestQuoteStatus: string | null;
     travelers: number;
     total: string;
     financeInvoiceId: string | null;
@@ -29,16 +30,43 @@ const props = defineProps<{
     summary: { quotations: number; confirmed: number; invoicesWithBalance: number };
     canCreateBooking: boolean;
     canRetryInvoice: boolean;
+    deliveryConfig: { emailAvailable: boolean; whatsappAvailable: boolean };
 }>();
 
 const query = ref(props.search);
 const acceptanceLink = ref('');
 const copied = ref(false);
+const sendDialogOpen = ref(false);
+const selectedBooking = ref<Booking | null>(null);
+const selectedAcceptedQuote = ref<Booking | null>(null);
+const acceptedQuotePreviewUrl = ref('');
+const deliveryResult = ref<{ sent: string[]; failed: string[] }>({ sent: [], failed: [] });
+const whatsappPrepared = ref(false);
+const whatsappShareUrl = ref('');
+const copyAfterCreate = ref(false);
+const quoteForm = useForm({ customerEmail: '', customerPhone: '', channels: [] as string[] });
 
 const formatDate = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed';
 const formatMoney = (value: string | null, currency = 'RM') => value === null ? '—' : `${currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const statusLabel = (status: string) => status === 'QUOTED' ? 'Quoted' : status.charAt(0) + status.slice(1).toLowerCase();
-const statusTone = (status: string) => status === 'CONFIRMED' ? 'bg-emerald-50 text-emerald-800' : status === 'QUOTED' ? 'bg-slate-100 text-slate-600' : status === 'CANCELLED' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800';
+const statusLabel = (booking: Booking) => {
+    if (booking.status === 'CONFIRMED') return 'Confirmed';
+    if (booking.status === 'CANCELLED') return 'Cancelled';
+    if (booking.status !== 'QUOTED') return booking.status.charAt(0) + booking.status.slice(1).toLowerCase();
+    if (booking.latestQuoteStatus === 'ACCEPTED') return 'Quote accepted';
+    if (booking.latestQuoteStatus === 'DECLINED') return 'Quote declined';
+    if (booking.latestQuoteStatus === 'SENT') return 'Quote sent to customer';
+    if (booking.latestQuoteStatus === 'LINK_READY') return 'Quote link ready';
+    return 'Quoted';
+};
+const statusTone = (booking: Booking) => {
+    if (booking.status === 'CONFIRMED') return 'bg-emerald-50 text-emerald-800';
+    if (booking.status === 'CANCELLED' || booking.latestQuoteStatus === 'DECLINED') return 'bg-rose-50 text-rose-700';
+    if (booking.latestQuoteStatus === 'ACCEPTED') return 'bg-teal-50 text-teal-800';
+    if (booking.latestQuoteStatus === 'SENT') return 'bg-sky-50 text-sky-800';
+    if (booking.latestQuoteStatus === 'LINK_READY') return 'bg-amber-50 text-amber-800';
+    if (booking.status === 'QUOTED') return 'bg-slate-100 text-slate-600';
+    return 'bg-violet-50 text-violet-800';
+};
 
 function searchBookings() {
     router.get('/modules/travel/bookings', { search: query.value }, { preserveState: true, replace: true });
@@ -51,13 +79,65 @@ function whatsappUrl(booking: Booking): string | null {
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
-function createAcceptanceLink(booking: Booking) {
+function openSendDialog(booking: Booking) {
+    selectedBooking.value = booking;
+    quoteForm.reset();
+    quoteForm.clearErrors();
+    quoteForm.customerEmail = booking.travelerEmail ?? '';
+    quoteForm.customerPhone = booking.travelerPhone ?? '';
+    quoteForm.channels = [];
+    acceptanceLink.value = '';
     copied.value = false;
-    router.post(`/travel/bookings/${booking.id}/quote-link`, {}, {
+    deliveryResult.value = { sent: [], failed: [] };
+    whatsappPrepared.value = false;
+    whatsappShareUrl.value = '';
+    sendDialogOpen.value = true;
+}
+
+function createOrSendQuote(channels: string[], shouldCopy = false) {
+    if (!selectedBooking.value) return;
+    copyAfterCreate.value = shouldCopy;
+    quoteForm.channels = channels;
+    copied.value = false;
+    whatsappPrepared.value = false;
+    whatsappShareUrl.value = '';
+    const booking = selectedBooking.value;
+    const whatsappWindow = channels.includes('whatsapp') && !shouldCopy ? window.open('about:blank', '_blank') : null;
+    quoteForm.post(`/travel/bookings/${selectedBooking.value.id}/quote-link`, {
         preserveScroll: true,
         onSuccess: (page) => {
-            const flash = page.props.flash as { quoteUrl?: string } | undefined;
+            const flash = (page.props as unknown as { flash?: { quoteUrl?: string; quoteDelivery?: { sent?: string[]; failed?: string[]; prepared?: string[] } } }).flash;
             acceptanceLink.value = flash?.quoteUrl ?? '';
+            deliveryResult.value = { sent: flash?.quoteDelivery?.sent ?? [], failed: flash?.quoteDelivery?.failed ?? [] };
+            whatsappPrepared.value = (flash?.quoteDelivery?.prepared ?? []).includes('whatsapp');
+            if (whatsappPrepared.value && acceptanceLink.value) {
+                whatsappShareUrl.value = buildQuoteWhatsAppUrl(booking, acceptanceLink.value);
+                if (whatsappWindow) whatsappWindow.location.href = whatsappShareUrl.value;
+            } else if (whatsappWindow) {
+                whatsappWindow.close();
+            }
+            if (copyAfterCreate.value) void copyAcceptanceLink();
+        },
+        onError: () => whatsappWindow?.close(),
+    });
+}
+
+function buildQuoteWhatsAppUrl(booking: Booking, quoteUrl: string): string {
+    const phone = quoteForm.customerPhone.replace(/\D/g, '');
+    const internationalPhone = phone.startsWith('00') ? phone.slice(2) : phone.startsWith('0') ? `60${phone.slice(1)}` : phone;
+    const whatsappQuoteUrl = quoteUrl.replace(/^http:\/\/localhost(?=[:/])/i, 'http://127.0.0.1');
+    const message = `Hello ${booking.travelerName}, your quotation ${booking.reference} for ${booking.packageName} is ready. Please review and respond here:\n\n${whatsappQuoteUrl}`;
+    return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
+}
+
+function markWhatsAppAsSent() {
+    if (!selectedBooking.value) return;
+    const quoteToken = acceptanceLink.value.split('/').filter(Boolean).pop() ?? '';
+    router.post(`/travel/bookings/${selectedBooking.value.id}/quote-link/mark-sent`, { quoteToken }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            deliveryResult.value = { sent: [...deliveryResult.value.sent, 'WhatsApp'], failed: deliveryResult.value.failed };
+            whatsappPrepared.value = false;
         },
     });
 }
@@ -77,6 +157,21 @@ function confirmBooking(booking: Booking) {
         router.post(`/travel/bookings/${booking.id}/confirm`, {}, { preserveScroll: true });
     }
 }
+
+function closeSendDialog() {
+    sendDialogOpen.value = false;
+    selectedBooking.value = null;
+}
+
+function openAcceptedQuote(booking: Booking) {
+    selectedAcceptedQuote.value = booking;
+    acceptedQuotePreviewUrl.value = `/travel/bookings/${booking.id}/accepted-quote/pdf`;
+}
+
+function closeAcceptedQuote() {
+    selectedAcceptedQuote.value = null;
+    acceptedQuotePreviewUrl.value = '';
+}
 </script>
 
 <template>
@@ -92,12 +187,6 @@ function confirmBooking(booking: Booking) {
                     <Link v-if="canCreateBooking" href="/travel/bookings/create" class="rounded-lg bg-atlas-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-atlas-800">New booking</Link>
                 </div>
             </header>
-
-            <div v-if="acceptanceLink" class="flex flex-wrap items-center gap-3 border-b border-emerald-200 bg-emerald-50 px-5 py-3 text-sm">
-                <span class="font-medium text-emerald-800">Acceptance link created</span>
-                <a :href="acceptanceLink" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 truncate text-emerald-800 underline">{{ acceptanceLink }}</a>
-                <button type="button" class="rounded-md border border-emerald-300 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-white" @click="copyAcceptanceLink">{{ copied ? 'Copied' : 'Copy link' }}</button>
-            </div>
 
             <form class="flex flex-wrap gap-2 border-b border-slate-100 px-5 py-3" @submit.prevent="searchBookings">
                 <label for="booking-search" class="sr-only">Search bookings and quotations</label>
@@ -117,15 +206,16 @@ function confirmBooking(booking: Booking) {
                             <td class="px-5 py-3"><Link v-if="canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="font-medium text-slate-700 hover:text-atlas-700">{{ booking.reference }}</Link><span v-else class="font-medium text-slate-700">{{ booking.reference }}</span><span class="mt-1 block text-xs text-slate-500">{{ booking.salesName || '—' }}</span></td>
                             <td class="px-4 py-3"><span class="block font-medium text-slate-700">{{ booking.travelerName }}</span><span class="mt-1 block text-xs text-slate-500">{{ booking.travelerPhone || booking.travelerEmail || 'No contact details' }}</span></td>
                             <td class="px-4 py-3"><span class="block font-medium text-slate-700">{{ booking.packageName }}</span><span class="mt-1 block text-xs text-slate-500">{{ formatDate(booking.departureDate) }} · {{ booking.travelers }} pax</span></td>
-                            <td class="px-4 py-3"><span class="rounded-full px-2.5 py-1 text-xs font-medium" :class="statusTone(booking.status)">{{ statusLabel(booking.status) }}</span><span v-if="booking.financeSyncError" class="mt-1 block text-xs text-rose-600" :title="booking.financeSyncError">Invoice needs attention</span></td>
+                            <td class="px-4 py-3"><span class="inline-flex min-w-24 flex-col items-center rounded-full px-2.5 py-1 text-xs font-medium leading-tight text-center" :class="statusTone(booking)"><template v-if="booking.latestQuoteStatus === 'LINK_READY'"><span>Quote link</span><span>ready</span></template><template v-else>{{ statusLabel(booking) }}</template></span><span v-if="booking.financeSyncError" class="mt-1 block text-xs text-rose-600" :title="booking.financeSyncError">Invoice needs attention</span></td>
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{{ formatMoney(booking.total) }}</td>
                             <td class="px-4 py-3"><template v-if="booking.financeInvoiceId"><span class="font-semibold text-slate-700">{{ booking.invoiceNumber || 'Invoice issued' }}</span><span class="mt-1 block text-xs text-slate-500">Due {{ formatDate(booking.invoiceDueDate) }}</span></template><span v-else class="text-slate-400">—</span></td>
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{{ formatMoney(booking.invoiceBalance) }}</td>
                             <td class="px-5 py-3">
                                 <div class="flex min-w-[390px] flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-atlas-700">
-                                    <button v-if="booking.status === 'QUOTED' && canCreateBooking" type="button" class="hover:text-atlas-950 hover:underline" @click="createAcceptanceLink(booking)">Acceptance link</button>
+                                    <button v-if="booking.status === 'QUOTED' && booking.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" class="hover:text-atlas-950 hover:underline" @click="openSendDialog(booking)">{{ booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link' }}</button>
                                     <button v-if="booking.status === 'QUOTED' && canCreateBooking" type="button" class="hover:text-atlas-950 hover:underline" @click="confirmBooking(booking)">Confirm booking</button>
                                     <Link v-if="booking.status === 'QUOTED' && canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="hover:text-atlas-950 hover:underline">Edit quote</Link>
+                                    <button v-if="booking.latestQuoteStatus === 'ACCEPTED'" type="button" class="hover:text-atlas-950 hover:underline" @click="openAcceptedQuote(booking)">Accepted quote</button>
                                     <a v-if="booking.financeInvoiceId" :href="`/travel/invoices/${booking.financeInvoiceId}/pdf`" target="_blank" rel="noopener noreferrer" class="hover:text-atlas-950 hover:underline">Open invoice</a>
                                     <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="hover:text-atlas-950 hover:underline">WhatsApp</a>
                                     <Link v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" :href="`/travel/payments?bookingId=${booking.id}`" class="hover:text-atlas-950 hover:underline">Record payment</Link>
@@ -140,11 +230,77 @@ function confirmBooking(booking: Booking) {
                 </table>
             </div>
 
+            <div v-if="selectedAcceptedQuote" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-6" role="presentation" @click.self="closeAcceptedQuote">
+                <section class="my-auto flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="accepted-quote-title">
+                    <header class="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+                        <div class="min-w-0"><h2 id="accepted-quote-title" class="text-lg font-semibold text-slate-900">Accepted quotation</h2><p class="mt-1 truncate text-sm text-slate-500">{{ selectedAcceptedQuote.reference }} · {{ selectedAcceptedQuote.packageName }} · {{ selectedAcceptedQuote.travelerName }}</p></div>
+                        <button type="button" aria-label="Close accepted quotation preview" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700" @click="closeAcceptedQuote">✕</button>
+                    </header>
+                    <iframe :src="acceptedQuotePreviewUrl" :title="`Accepted quotation ${selectedAcceptedQuote.reference}`" class="min-h-[55vh] flex-1 bg-slate-100 sm:min-h-[68vh]" />
+                    <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4 sm:px-6">
+                        <p class="text-xs text-slate-500">Customer acknowledgement and acceptance timestamp are included in this document.</p>
+                        <div class="flex items-center gap-2"><button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeAcceptedQuote">Close</button><a :href="`${acceptedQuotePreviewUrl}?download=1`" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800">Download PDF</a></div>
+                    </footer>
+                </section>
+            </div>
+
             <footer class="flex items-center justify-between border-t border-slate-200 px-5 py-3 text-sm">
                 <Link v-if="bookings.prev_page_url" :href="bookings.prev_page_url" class="font-medium text-atlas-700 hover:underline">← Previous</Link><span v-else class="text-slate-300">← Previous</span>
                 <span class="text-xs text-slate-500">Showing {{ bookings.data.length }} of {{ bookings.total.toLocaleString() }}</span>
                 <Link v-if="bookings.next_page_url" :href="bookings.next_page_url" class="font-medium text-atlas-700 hover:underline">Next →</Link><span v-else class="text-slate-300">Next →</span>
             </footer>
+
+            <div v-if="sendDialogOpen && selectedBooking" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" role="presentation" @click.self="closeSendDialog">
+                <section class="my-auto w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="send-quote-title">
+                    <header class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
+                        <div><h2 id="send-quote-title" class="text-lg font-semibold text-slate-900">Send quotation</h2><p class="mt-1 text-sm text-slate-500">{{ selectedBooking.reference }} · {{ selectedBooking.packageName }} · {{ selectedBooking.travelerName }}</p></div>
+                        <button type="button" aria-label="Close" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700" @click="closeSendDialog">✕</button>
+                    </header>
+                    <div class="space-y-5 px-6 py-5">
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <label class="text-sm font-medium text-slate-700">Customer email
+                                <input v-model="quoteForm.customerEmail" type="email" maxlength="255" :required="quoteForm.channels.includes('email')" autocomplete="email" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
+                                <span v-if="quoteForm.errors.customerEmail" class="mt-1 block text-xs text-rose-600">{{ quoteForm.errors.customerEmail }}</span>
+                            </label>
+                            <label class="text-sm font-medium text-slate-700">WhatsApp number
+                                <input v-model="quoteForm.customerPhone" type="tel" maxlength="40" :required="quoteForm.channels.includes('whatsapp')" autocomplete="tel" placeholder="+60 12 345 6789" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
+                                <span v-if="quoteForm.errors.customerPhone" class="mt-1 block text-xs text-rose-600">{{ quoteForm.errors.customerPhone }}</span>
+                            </label>
+                        </div>
+                        <fieldset>
+                            <legend class="text-sm font-medium text-slate-700">Send through</legend>
+                            <div class="mt-2 grid gap-3 sm:grid-cols-2">
+                                <label class="flex items-start gap-3 rounded-xl border border-slate-200 p-3" :class="deliveryConfig.emailAvailable ? 'cursor-pointer hover:border-atlas-300' : 'opacity-60'">
+                                    <input v-model="quoteForm.channels" type="checkbox" value="email" :disabled="!deliveryConfig.emailAvailable" class="mt-0.5 accent-atlas-600">
+                                    <span><span class="block text-sm font-semibold text-slate-800">Email</span><span class="mt-0.5 block text-xs text-slate-500">{{ deliveryConfig.emailAvailable ? 'Send the secure quotation link by email.' : 'Configure a company mail sender to enable email delivery.' }}</span></span>
+                                </label>
+                                <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3 hover:border-atlas-300">
+                                    <input v-model="quoteForm.channels" type="checkbox" value="whatsapp" class="mt-0.5 accent-atlas-600">
+                                    <span><span class="block text-sm font-semibold text-slate-800">WhatsApp</span><span class="mt-0.5 block text-xs text-slate-500">Open WhatsApp with the quotation link prefilled; press Send in WhatsApp to deliver.</span></span>
+                                </label>
+                            </div>
+                            <p v-if="quoteForm.channels.includes('whatsapp')" class="mt-2 text-xs leading-5 text-slate-500">After sending the message in WhatsApp, return here and confirm it was sent so the booking status updates.</p>
+                        </fieldset>
+                        <div v-if="quoteForm.errors.whatsapp || quoteForm.errors.channels" class="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ quoteForm.errors.whatsapp || quoteForm.errors.channels }}</div>
+                        <div v-if="deliveryResult.sent.length || deliveryResult.failed.length" class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+                            <p v-if="deliveryResult.sent.length" class="font-medium text-emerald-700">Sent by {{ deliveryResult.sent.join(' and ') }}.</p>
+                            <p v-for="failure in deliveryResult.failed" :key="failure" class="text-rose-700">{{ failure }}</p>
+                        </div>
+                        <div v-if="acceptanceLink" class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                            <p class="text-sm font-semibold text-emerald-900">Acceptance link ready</p>
+                            <a :href="acceptanceLink" target="_blank" rel="noopener noreferrer" class="mt-1 block truncate text-xs text-emerald-800 underline">{{ acceptanceLink }}</a>
+                            <button type="button" class="mt-2 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100" @click="copyAcceptanceLink">{{ copied ? 'Copied' : 'Copy link' }}</button>
+                            <a v-if="whatsappShareUrl && whatsappPrepared" :href="whatsappShareUrl" target="_blank" rel="noopener noreferrer" class="ml-2 inline-block rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100">Open WhatsApp</a>
+                            <button v-if="whatsappPrepared" type="button" class="ml-2 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100" @click="markWhatsAppAsSent">I sent it in WhatsApp</button>
+                        </div>
+                    </div>
+                    <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
+                        <button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="closeSendDialog">Close</button>
+                        <button type="button" :disabled="quoteForm.processing" class="rounded-lg border border-atlas-200 bg-white px-4 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50 disabled:opacity-50" @click="createOrSendQuote([], true)">{{ acceptanceLink ? 'Create & copy new link' : 'Create & copy link' }}</button>
+                        <button type="button" :disabled="quoteForm.processing || quoteForm.channels.length === 0" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" @click="createOrSendQuote(quoteForm.channels)">{{ quoteForm.processing ? 'Preparing…' : quoteForm.channels.includes('whatsapp') ? (quoteForm.channels.includes('email') ? 'Email & open WhatsApp' : 'Open WhatsApp') : 'Send quotation' }}</button>
+                    </footer>
+                </section>
+            </div>
         </section>
     </AtlasLayout>
 </template>

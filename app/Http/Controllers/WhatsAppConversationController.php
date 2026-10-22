@@ -126,6 +126,7 @@ class WhatsAppConversationController extends Controller
         $url = $quoteLinks->issue($request, $booking->id);
         $request->merge(['body' => "Your Atlas quotation {$booking->reference} is ready. Review and respond here: {$url}"]);
         $this->send($request, $id);
+        $quoteLinks->markSent($url, ['whatsapp']);
 
         return back()->with('success', 'Quotation link sent through WhatsApp.')->with('quoteUrl', $url);
     }

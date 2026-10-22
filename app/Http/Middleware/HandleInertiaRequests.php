@@ -35,6 +35,7 @@ class HandleInertiaRequests extends Middleware
                 'success' => fn (): ?string => $request->session()->get('success'),
                 'status' => fn (): ?string => $request->session()->get('status'),
                 'quoteUrl' => fn (): ?string => $request->session()->get('quoteUrl'),
+                'quoteDelivery' => fn (): ?array => $request->session()->get('quoteDelivery'),
             ],
         ];
     }

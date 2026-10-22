@@ -189,6 +189,11 @@ class ResourceController extends Controller
                 'invoice.balance as invoiceBalance',
             ])
             ->selectRaw('COALESCE('.$grammar->wrap('departure.departureDate').', '.$grammar->wrap('booking.requestedDepartureDate').') as '.$grammar->wrap('departureDate'))
+            ->selectSub(
+                DB::table('TravelQuoteRevision')->select('status')->whereColumn('bookingId', 'booking.id')
+                    ->orderByDesc('version')->limit(1),
+                'latestQuoteStatus',
+            )
             ->orderByDesc('booking.createdAt')
             ->paginate(25)
             ->withQueryString();
@@ -203,6 +208,10 @@ class ResourceController extends Controller
             ],
             'canCreateBooking' => $role !== 'VIEWER',
             'canRetryInvoice' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
+            'deliveryConfig' => [
+                'emailAvailable' => ! in_array(config('mail.default'), ['log', 'array'], true),
+                'whatsappAvailable' => true,
+            ],
         ]);
     }
 }

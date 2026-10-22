@@ -48,7 +48,7 @@ final class BookingQuotationService
                 throw ValidationException::withMessages(['travelers' => 'Traveller count cannot be lower than passenger records already entered.']);
             }
             $this->save($companyId, $userId, $role, $data, $booking);
-            DB::table('TravelQuoteRevision')->where('bookingId', $id)->whereIn('status', ['SENT', 'ACCEPTED'])->update(['status' => 'SUPERSEDED']);
+            DB::table('TravelQuoteRevision')->where('bookingId', $id)->whereIn('status', ['SENT', 'LINK_READY', 'ACCEPTED'])->update(['status' => 'SUPERSEDED']);
         }, 3);
     }
 

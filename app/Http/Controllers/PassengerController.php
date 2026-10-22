@@ -14,6 +14,39 @@ use Inertia\Response as InertiaResponse;
 
 class PassengerController extends Controller
 {
+    public function bookings(Request $request): InertiaResponse
+    {
+        Gate::authorize('manage-visa-pipeline');
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $role = $request->attributes->get('atlas.role');
+        $bookings = DB::table('TravelBooking as booking')
+            ->join('TravelCustomer as customer', function ($join) use ($companyId): void {
+                $join->on('customer.id', '=', 'booking.customerId')->where('customer.accountBookId', '=', $companyId);
+            })
+            ->join('TravelPackage as package', function ($join) use ($companyId): void {
+                $join->on('package.id', '=', 'booking.packageId')->where('package.accountBookId', '=', $companyId);
+            })
+            ->leftJoin('TravelDeparture as departure', function ($join) use ($companyId): void {
+                $join->on('departure.id', '=', 'booking.departureId')->where('departure.accountBookId', '=', $companyId);
+            })
+            ->where('booking.accountBookId', $companyId)
+            ->where('booking.status', 'CONFIRMED')
+            ->when($role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->select([
+                'booking.id', 'booking.reference', 'booking.travelers', 'customer.name as customerName',
+                'package.name as packageName', 'package.destination',
+            ])
+            ->selectRaw('COALESCE(departure.departureDate, booking.requestedDepartureDate) as departureDate')
+            ->selectSub(DB::table('TravelPassenger')->selectRaw('COUNT(*)')
+                ->whereColumn('TravelPassenger.bookingId', 'booking.id'), 'passengerCount')
+            ->orderByDesc('departureDate')->orderBy('booking.reference')
+            ->paginate(25)->withQueryString();
+
+        return Inertia::render('Travel/PassengerBookings', [
+            'bookings' => $bookings,
+        ]);
+    }
+
     public function index(Request $request, string $bookingId): InertiaResponse
     {
         Gate::authorize('manage-visa-pipeline');

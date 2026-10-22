@@ -15,6 +15,15 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Accept the original scheme and host forwarded by ngrok / the reverse proxy
+        // so generated asset URLs remain HTTPS when the app is exposed publicly.
+        $middleware->trustProxies(
+            at: '*',
+            headers: Request::HEADER_X_FORWARDED_FOR
+                | Request::HEADER_X_FORWARDED_HOST
+                | Request::HEADER_X_FORWARDED_PORT
+                | Request::HEADER_X_FORWARDED_PROTO,
+        );
         $middleware->web(append: [HandleInertiaRequests::class]);
         $middleware->alias(['atlas.company' => EnsureAtlasCompany::class]);
     })

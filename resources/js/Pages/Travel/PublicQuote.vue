@@ -199,7 +199,7 @@ function clearSignature() {
                     <p class="mt-2 whitespace-pre-line text-sm leading-6 text-slate-600">{{ quote.snapshot.specialRequirements }}</p>
                 </section>
 
-                <section v-if="quote.status === 'ACCEPTED' || quote.snapshot.acknowledgement" class="mt-7 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 p-5 print:bg-white">
+                <section v-if="quote.status === 'ACCEPTED' || quote.snapshot.acknowledgement" class="quote-acknowledgement mt-7 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 p-5 print:bg-white">
                     <div class="flex flex-wrap items-start justify-between gap-4">
                         <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-emerald-800">Customer acknowledgement</p><p class="mt-1 text-sm font-semibold text-slate-800">Accepted and confirmed {{ acceptanceDateTime }}</p></div>
                         <span class="rounded-md border-2 border-emerald-700 px-3 py-1 text-sm font-black tracking-[0.16em] text-emerald-800">ACCEPTED</span>
@@ -243,5 +243,10 @@ function clearSignature() {
     @page { size: A4; margin: 14mm; }
     body { background: white !important; }
     a { color: inherit !important; text-decoration: none !important; }
+
+    .quote-acknowledgement {
+        break-inside: avoid-page;
+        page-break-inside: avoid;
+    }
 }
 </style>

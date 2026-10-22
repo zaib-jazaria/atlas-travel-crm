@@ -54,7 +54,7 @@ class TravelReminderController extends Controller
         }
         foreach (DB::table('TravelQuoteRevision as revision')->join('TravelBooking as booking', 'booking.id', '=', 'revision.bookingId')
             ->where('booking.accountBookId', $companyId)->where('booking.status', 'QUOTED')
-            ->where('revision.status', 'SENT')->where('revision.expiresAt', '>', $now)
+            ->whereIn('revision.status', ['SENT', 'LINK_READY'])->where('revision.expiresAt', '>', $now)
             ->get(['revision.id', 'revision.version', 'revision.createdAt', 'booking.id as bookingId', 'booking.reference', 'booking.salesUserId']) as $quote) {
             $add("QUOTE:{$quote->id}", 'QUOTE_FOLLOWUP', "Follow up quote {$quote->reference}",
                 "Version {$quote->version} awaits customer response", 'BOOKING', $quote->bookingId,
