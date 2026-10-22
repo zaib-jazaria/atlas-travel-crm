@@ -4,7 +4,7 @@ import { Link, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 type Receipt = { id: string; customerId?: string; remaining?: number; financePaymentId: string; paymentNumber: string; amount: string; date: string; method: string; proofFileName: string | null; customerName: string; bookingReference?: string };
-const props = defineProps<{ receipts: Receipt[]; deposits: Receipt[]; invoices: { id: string; customerId: string; reference: string; invoiceNumber: string; balance: string; customerName: string }[]; canRecord: boolean; canAllocate: boolean }>();
+const props = defineProps<{ receipts: Receipt[]; deposits: Receipt[]; invoices: { id: string; customerId: string; reference: string; invoiceNumber: string; balance: string; customerName: string }[]; initialBookingId: string; canRecord: boolean; canAllocate: boolean }>();
 const mode = ref<'invoice' | 'deposit'>('invoice');
 const today = () => {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
@@ -12,7 +12,7 @@ const today = () => {
     return `${values.year}-${values.month}-${values.day}`;
 };
 const newRequestId = () => crypto.randomUUID();
-const form = useForm({ requestId: newRequestId(), bookingId: '', customerName: '', customerEmail: '', customerPhone: '', date: today(), amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
+const form = useForm({ requestId: newRequestId(), bookingId: props.initialBookingId, customerName: '', customerEmail: '', customerPhone: '', date: today(), amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
 const uploadKey = ref(0);
 const allocation = useForm({ bookingId: '', amount: '' });
 const selectedDepositId = ref<string | null>(null);

@@ -49,8 +49,14 @@ class TravelPaymentController extends Controller
             ->orderByDesc('booking.createdAt')->limit(200)
             ->get(['booking.id', 'booking.customerId', 'booking.reference', 'invoice.number as invoiceNumber', 'invoice.balance', 'customer.name as customerName']);
 
+        $initialBookingId = (string) $request->query('bookingId', '');
+        if (! $invoices->contains(fn (object $invoice): bool => $invoice->id === $initialBookingId)) {
+            $initialBookingId = '';
+        }
+
         return Inertia::render('Travel/Payments', ['receipts' => $receipts, 'deposits' => $deposits,
-            'invoices' => $invoices, 'canRecord' => $request->attributes->get('atlas.role') !== 'VIEWER',
+            'invoices' => $invoices, 'initialBookingId' => $initialBookingId,
+            'canRecord' => $request->attributes->get('atlas.role') !== 'VIEWER',
             'canAllocate' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)]);
     }
 

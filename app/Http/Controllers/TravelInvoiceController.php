@@ -48,7 +48,7 @@ class TravelInvoiceController extends Controller
         $data = $this->invoiceData($request, $id);
 
         return Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4')
-            ->download('Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf');
+            ->stream('Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf');
     }
 
     private function bookings(Request $request): Builder

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\AtlasResources;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -38,6 +39,10 @@ class ResourceController extends Controller
                 $employeeScope->where('userId', $request->user()->id);
             }
             $query->whereIn('employeeId', $employeeScope->select('id'));
+        }
+
+        if ($module === 'travel' && $resource === 'bookings') {
+            return $this->bookings($request, $companyId, $role);
         }
 
         $search = trim((string) $request->query('search', ''));
@@ -137,6 +142,67 @@ class ResourceController extends Controller
             'canDecideIds' => $canDecideIds,
             'canDeleteIds' => $canDeleteIds,
             'attendance' => $attendance,
+        ]);
+    }
+
+    private function bookings(Request $request, string $companyId, string $role): InertiaResponse
+    {
+        $bookings = DB::table('TravelBooking as booking')
+            ->join('TravelCustomer as traveler', function (JoinClause $join) use ($companyId): void {
+                $join->on('traveler.id', '=', 'booking.customerId')->where('traveler.accountBookId', '=', $companyId);
+            })
+            ->join('TravelPackage as package', function (JoinClause $join) use ($companyId): void {
+                $join->on('package.id', '=', 'booking.packageId')->where('package.accountBookId', '=', $companyId);
+            })
+            ->leftJoin('TravelDeparture as departure', function (JoinClause $join) use ($companyId): void {
+                $join->on('departure.id', '=', 'booking.departureId')->where('departure.accountBookId', '=', $companyId);
+            })
+            ->leftJoin('CustomerInvoice as invoice', function (JoinClause $join): void {
+                $join->on('invoice.id', '=', 'booking.financeInvoiceId')->on('invoice.accountBookId', '=', 'booking.accountBookId');
+            })
+            ->leftJoin('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
+            ->where('booking.accountBookId', $companyId)
+            ->when($role === 'CLERK', fn ($filter) => $filter->where('booking.salesUserId', $request->user()->id));
+
+        $search = mb_substr(trim((string) $request->query('search', '')), 0, 100);
+        if ($search !== '') {
+            $bookings->where(function ($filter) use ($search): void {
+                foreach (['booking.reference', 'traveler.name', 'traveler.phone', 'package.name', 'invoice.number'] as $column) {
+                    $filter->orWhere($column, 'ILIKE', '%'.addcslashes($search, '%_\\').'%');
+                }
+            });
+        }
+
+        $summary = (clone $bookings)->selectRaw(
+            "SUM(CASE WHEN booking.status = 'QUOTED' THEN 1 ELSE 0 END) as quotations, "
+            ."SUM(CASE WHEN booking.status = 'CONFIRMED' THEN 1 ELSE 0 END) as confirmed, "
+            ."SUM(CASE WHEN invoice.id IS NOT NULL AND invoice.status <> 'VOID' AND invoice.balance > 0 THEN 1 ELSE 0 END) as invoices_with_balance",
+        )->first();
+
+        $grammar = DB::connection()->getQueryGrammar();
+        $rows = $bookings
+            ->select([
+                'booking.id', 'booking.reference', 'booking.status', 'booking.travelers', 'booking.total',
+                'booking.financeInvoiceId', 'booking.financeSyncError', 'traveler.name as travelerName', 'traveler.email as travelerEmail',
+                'traveler.phone as travelerPhone', 'package.name as packageName', 'package.destination',
+                'salesperson.name as salesName', 'invoice.number as invoiceNumber', 'invoice.dueDate as invoiceDueDate',
+                'invoice.balance as invoiceBalance',
+            ])
+            ->selectRaw('COALESCE('.$grammar->wrap('departure.departureDate').', '.$grammar->wrap('booking.requestedDepartureDate').') as '.$grammar->wrap('departureDate'))
+            ->orderByDesc('booking.createdAt')
+            ->paginate(25)
+            ->withQueryString();
+
+        return Inertia::render('Travel/Bookings', [
+            'bookings' => $rows,
+            'search' => $search,
+            'summary' => [
+                'quotations' => (int) ($summary->quotations ?? 0),
+                'confirmed' => (int) ($summary->confirmed ?? 0),
+                'invoicesWithBalance' => (int) ($summary->invoices_with_balance ?? 0),
+            ],
+            'canCreateBooking' => $role !== 'VIEWER',
+            'canRetryInvoice' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
         ]);
     }
 }

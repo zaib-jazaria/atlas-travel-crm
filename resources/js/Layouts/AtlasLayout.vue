@@ -102,7 +102,7 @@ watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
 });
 const modules = [
-    { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], /* ['itinerary', 'Itinerary'], */ ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['invoices', 'Invoices'], ['payments', 'Payments'], /* ['supplier-matching', 'Supplier matching'], */ ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
+    { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['packages', 'Packages'], ['departures', 'Departures'], ['tour-load', 'Tour Load & Yield'], /* ['itinerary', 'Itinerary'], */ ['bookings', 'Bookings'], ['trips', 'Trips'], ['passengers', 'Passengers & rooms'], ['travellers', 'Travellers'], ['payments', 'Payments'], /* ['supplier-matching', 'Supplier matching'], */ ['reminders', 'Reminders'], ['commissions', 'Commissions'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
     { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Customer payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
@@ -124,7 +124,6 @@ const visibleModules = computed(() => modules.filter((item) => {
 
 function visibleItems(moduleKey: string, items: string[][]): string[][] {
     const role = page.props.atlas.role;
-    if (moduleKey === 'travel' && role === 'VIEWER') return items.filter(([key]) => key !== 'invoices');
     if (moduleKey === 'hr' && !['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '')) return items.filter(([key]) => ['leave', 'claims', 'attendance'].includes(key));
     if (moduleKey === 'settings' && role === 'ACCOUNTANT') return items.filter(([key]) => key === 'company');
     return items;
@@ -134,7 +133,7 @@ function moduleHref(moduleKey: string, key: string): string {
     if (moduleKey === 'hr' && key === 'payroll') return '/hr/payroll';
     if (moduleKey === 'settings' && key === 'company') return '/settings/company-profile';
     const travelPaths: Record<string, string> = {
-        invoices: '/travel/invoices', payments: '/travel/payments', reminders: '/travel/reminders', commissions: '/travel/commissions', whatsapp: '/travel/whatsapp',
+        payments: '/travel/payments', reminders: '/travel/reminders', commissions: '/travel/commissions', whatsapp: '/travel/whatsapp',
         'tour-load': '/travel/tour-load', itinerary: '/modules/travel/packages', trips: '/modules/travel/bookings',
         passengers: '/modules/travel/bookings', 'supplier-matching': '/modules/travel/departures',
     };
@@ -149,7 +148,6 @@ function moduleHref(moduleKey: string, key: string): string {
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
     if (moduleKey === 'travel') {
-        if (key === 'invoices') return currentPath.value === href || currentPath.value.startsWith(`${href}/`);
         if (key === 'packages') {
             return currentPath.value === href || currentPath.value === '/travel/packages/create'
                 || /^\/travel\/packages\/[^/]+\/edit$/.test(currentPath.value);
