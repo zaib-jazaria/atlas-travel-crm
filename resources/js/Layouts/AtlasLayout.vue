@@ -13,6 +13,11 @@ const searchOpen = ref(false);
 const searchInput = ref<HTMLInputElement | null>(null);
 const mainNavigation = ref<HTMLElement | null>(null);
 let navigationSaveFrame: number | null = null;
+const inactivityTimeoutMs = 10 * 60 * 1000;
+const activityStorageKey = `atlas.last-activity.${page.props.auth.user?.id ?? 'guest'}`;
+let inactivityTimer: number | null = null;
+let lastActivityAt = Date.now();
+let inactivityLogoutStarted = false;
 const quickLinks = [
     { label: 'Enquiries', href: '/modules/travel/enquiries' }, { label: 'Packages', href: '/modules/travel/packages' },
     { label: 'Departures', href: '/modules/travel/departures' }, { label: 'Bookings', href: '/modules/travel/bookings' },
@@ -29,6 +34,67 @@ function handleSearchShortcut(event: KeyboardEvent) {
         event.preventDefault();
         searchOpen.value = true;
         nextTick(() => searchInput.value?.focus());
+    }
+}
+function scheduleInactivityLogout(activityAt = lastActivityAt) {
+    if (inactivityTimer !== null) {
+        window.clearTimeout(inactivityTimer);
+    }
+
+    lastActivityAt = activityAt;
+    const remainingMs = Math.max(0, inactivityTimeoutMs - (Date.now() - activityAt));
+    inactivityTimer = window.setTimeout(() => {
+        if (!page.props.auth.user || inactivityLogoutStarted) {
+            return;
+        }
+
+        try {
+            const sharedActivityAt = Number(localStorage.getItem(activityStorageKey));
+            if (Number.isFinite(sharedActivityAt) && sharedActivityAt > lastActivityAt) {
+                scheduleInactivityLogout(sharedActivityAt);
+                return;
+            }
+        } catch {
+            // The server-side session timeout still applies if browser storage is unavailable.
+        }
+
+        if (Date.now() - lastActivityAt >= inactivityTimeoutMs) {
+            inactivityLogoutStarted = true;
+            router.post('/logout', {}, { replace: true });
+            return;
+        }
+
+        scheduleInactivityLogout(lastActivityAt);
+    }, remainingMs);
+}
+function recordUserActivity() {
+    if (!page.props.auth.user) {
+        return;
+    }
+
+    const activityAt = Date.now();
+    lastActivityAt = activityAt;
+    inactivityLogoutStarted = false;
+    try {
+        localStorage.setItem(activityStorageKey, String(activityAt));
+    } catch {
+        // Keep the current tab's inactivity timer working without cross-tab storage.
+    }
+    scheduleInactivityLogout(activityAt);
+}
+function handleCrossTabActivity(event: StorageEvent) {
+    if (event.key !== activityStorageKey || !event.newValue) {
+        return;
+    }
+
+    const activityAt = Number(event.newValue);
+    if (Number.isFinite(activityAt)) {
+        scheduleInactivityLogout(activityAt);
+    }
+}
+function handlePointerActivity() {
+    if (Date.now() - lastActivityAt >= 10_000) {
+        recordUserActivity();
     }
 }
 function moduleForPath(path: string): string | null {
@@ -92,11 +158,31 @@ function restoreNavigationState() {
 onMounted(() => {
     window.addEventListener('keydown', handleSearchShortcut);
     restoreNavigationState();
+    if (page.props.auth.user) {
+        window.addEventListener('pointerdown', recordUserActivity, { passive: true });
+        window.addEventListener('pointermove', handlePointerActivity, { passive: true });
+        window.addEventListener('keydown', recordUserActivity, { passive: true });
+        window.addEventListener('touchstart', recordUserActivity, { passive: true });
+        window.addEventListener('click', recordUserActivity, { passive: true });
+        window.addEventListener('scroll', recordUserActivity, { passive: true });
+        window.addEventListener('input', recordUserActivity, { passive: true });
+        window.addEventListener('storage', handleCrossTabActivity);
+        recordUserActivity();
+    }
 });
 onBeforeUnmount(() => {
     if (navigationSaveFrame !== null) window.cancelAnimationFrame(navigationSaveFrame);
+    if (inactivityTimer !== null) window.clearTimeout(inactivityTimer);
     saveNavigationState();
     window.removeEventListener('keydown', handleSearchShortcut);
+    window.removeEventListener('pointerdown', recordUserActivity);
+    window.removeEventListener('pointermove', handlePointerActivity);
+    window.removeEventListener('keydown', recordUserActivity);
+    window.removeEventListener('touchstart', recordUserActivity);
+    window.removeEventListener('click', recordUserActivity);
+    window.removeEventListener('scroll', recordUserActivity);
+    window.removeEventListener('input', recordUserActivity);
+    window.removeEventListener('storage', handleCrossTabActivity);
 });
 watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
