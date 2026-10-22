@@ -34,6 +34,7 @@ class QuoteAcceptanceController extends Controller
             $customer = DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $booking->customerId)->first();
             $package = DB::table('TravelPackage')->where('accountBookId', $companyId)->where('id', $booking->packageId)->first();
             $departure = $booking->departureId ? DB::table('TravelDeparture')->where('accountBookId', $companyId)->where('id', $booking->departureId)->first() : null;
+            $company = $this->companyDetails($companyId, $request->attributes->get('atlas.company')->name);
             abort_unless($customer && $package, 404);
             $latest = DB::table('TravelQuoteRevision')->where('bookingId', $id)->max('version') ?? 0;
             DB::table('TravelQuoteRevision')->where('bookingId', $id)->where('status', 'SENT')->update(['status' => 'SUPERSEDED']);
@@ -49,6 +50,8 @@ class QuoteAcceptanceController extends Controller
                     'extras' => is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems,
                     'total' => (float) $booking->total, 'currency' => 'MYR',
                     'specialRequirements' => $package->specialRequirements,
+                    'issuedAt' => now()->toIso8601String(),
+                    'company' => $company,
                 ], JSON_THROW_ON_ERROR),
                 'expiresAt' => now()->addDays(7), 'createdById' => $request->user()->id, 'createdAt' => now(),
             ]);
@@ -60,11 +63,15 @@ class QuoteAcceptanceController extends Controller
     public function show(string $token): InertiaResponse
     {
         $quote = $this->find($token);
-        $booking = DB::table('TravelBooking')->where('id', $quote->bookingId)->first(['status']);
+        $booking = DB::table('TravelBooking')->where('id', $quote->bookingId)->first(['status', 'accountBookId']);
+        $snapshot = json_decode($quote->snapshot, true);
+        if (empty($snapshot['company']) && $booking) {
+            $snapshot['company'] = $this->companyDetails($booking->accountBookId);
+        }
 
         return Inertia::render('Travel/PublicQuote', [
             'quote' => [
-                'version' => $quote->version, 'snapshot' => json_decode($quote->snapshot, true),
+                'version' => $quote->version, 'snapshot' => $snapshot,
                 'status' => $quote->status, 'expiresAt' => $quote->expiresAt,
                 'active' => $quote->status === 'SENT' && now()->lessThan($quote->expiresAt) && $booking?->status === 'QUOTED',
             ],
@@ -94,5 +101,34 @@ class QuoteAcceptanceController extends Controller
         abort_unless(preg_match('/^[A-Za-z0-9_-]{40,100}$/D', $token) === 1, 404);
 
         return DB::table('TravelQuoteRevision')->where('tokenHash', hash('sha256', $token))->firstOrFail();
+    }
+
+    /** @return array<string, mixed> */
+    private function companyDetails(string $companyId, ?string $fallbackName = null): array
+    {
+        $company = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first();
+        $logo = $company?->logoData && in_array($company->logoMimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
+            ? 'data:'.$company->logoMimeType.';base64,'.$company->logoData
+            : null;
+
+        return [
+            'name' => $company?->name ?? $fallbackName ?? DB::table('AccountBook')->where('id', $companyId)->value('name') ?? 'Travel company',
+            'registrationNumber' => $company?->registrationNumber,
+            'tourismRegistrationNo' => $company?->tourismRegistrationNo,
+            'tin' => $company?->tin,
+            'sstRegistrationNo' => $company?->sstRegistrationNo,
+            'phone' => $company?->phonePrimary,
+            'email' => $company?->email,
+            'website' => $company?->website,
+            'address' => array_values(array_filter([
+                $company?->legalAddress1 ?: $company?->mailingAddress1,
+                $company?->legalAddress2 ?: $company?->mailingAddress2,
+                $company?->legalCity ?: $company?->mailingCity,
+                $company?->legalPostCode ?: $company?->mailingPostCode,
+                $company?->legalState ?: $company?->mailingState,
+                $company?->legalCountry ?: $company?->mailingCountry,
+            ])),
+            'logo' => $logo,
+        ];
     }
 }
