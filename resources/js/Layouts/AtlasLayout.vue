@@ -189,11 +189,11 @@ watch(currentPath, (path) => {
     openModule.value = moduleForPath(path);
 });
 const modules = [
-    { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['bookings', 'Bookings'], ['payments', 'Payments'], ['passengers', 'Passengers'], ['tour-load', 'Tour Load'], ['commissions', 'Commissions'], ['reminders', 'Reminders'], ['packages', 'Packages'], ['departures', 'Departures'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
     { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Customer payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
+    { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'], ['team', 'Account & users']] },
 ];
 const hrSettingsGroups = [
