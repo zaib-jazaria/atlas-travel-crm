@@ -65,6 +65,7 @@ class QuoteAcceptanceController extends Controller
         $quote = $this->find($token);
         $booking = DB::table('TravelBooking')->where('id', $quote->bookingId)->first(['status', 'accountBookId']);
         $snapshot = json_decode($quote->snapshot, true);
+        $snapshot['issuedAt'] ??= $quote->createdAt;
         if (empty($snapshot['company']) && $booking) {
             $snapshot['company'] = $this->companyDetails($booking->accountBookId);
         }
@@ -110,6 +111,17 @@ class QuoteAcceptanceController extends Controller
         $logo = $company?->logoData && in_array($company->logoMimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
             ? 'data:'.$company->logoMimeType.';base64,'.$company->logoData
             : null;
+        $address = array_values(array_unique(array_filter(array_map(
+            fn (?string $line): string => trim((string) $line, " \t\n\r\0\x0B,"),
+            [
+                $company?->legalAddress1 ?: $company?->mailingAddress1,
+                $company?->legalAddress2 ?: $company?->mailingAddress2,
+                $company?->legalPostCode ?: $company?->mailingPostCode,
+                $company?->legalCity ?: $company?->mailingCity,
+                $company?->legalState ?: $company?->mailingState,
+                $company?->legalCountry ?: $company?->mailingCountry,
+            ],
+        )), SORT_FLAG_CASE | SORT_STRING));
 
         return [
             'name' => $company?->name ?? $fallbackName ?? DB::table('AccountBook')->where('id', $companyId)->value('name') ?? 'Travel company',
@@ -120,14 +132,7 @@ class QuoteAcceptanceController extends Controller
             'phone' => $company?->phonePrimary,
             'email' => $company?->email,
             'website' => $company?->website,
-            'address' => array_values(array_filter([
-                $company?->legalAddress1 ?: $company?->mailingAddress1,
-                $company?->legalAddress2 ?: $company?->mailingAddress2,
-                $company?->legalCity ?: $company?->mailingCity,
-                $company?->legalPostCode ?: $company?->mailingPostCode,
-                $company?->legalState ?: $company?->mailingState,
-                $company?->legalCountry ?: $company?->mailingCountry,
-            ])),
+            'address' => $address,
             'logo' => $logo,
         ];
     }
