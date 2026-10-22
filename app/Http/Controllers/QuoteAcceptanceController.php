@@ -74,6 +74,8 @@ class QuoteAcceptanceController extends Controller
             'quote' => [
                 'version' => $quote->version, 'snapshot' => $snapshot,
                 'status' => $quote->status, 'expiresAt' => $quote->expiresAt,
+                'respondedAt' => $quote->respondedAt,
+                'respondent' => $quote->respondent,
                 'active' => $quote->status === 'SENT' && now()->lessThan($quote->expiresAt) && $booking?->status === 'QUOTED',
             ],
             'token' => $token,
@@ -83,13 +85,34 @@ class QuoteAcceptanceController extends Controller
     public function respond(Request $request, string $token): RedirectResponse
     {
         $data = $request->validate(['decision' => ['required', Rule::in(['ACCEPTED', 'DECLINED'])],
-            'respondent' => ['required', 'string', 'min:2', 'max:160']]);
+            'respondent' => ['required', 'string', 'min:2', 'max:160'],
+            'signature' => ['required_if:decision,ACCEPTED', 'nullable', 'string', 'max:500000', 'regex:/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/']]);
+        $signature = $data['signature'] ?? null;
+        if ($data['decision'] === 'ACCEPTED') {
+            $signatureBytes = base64_decode(substr((string) $signature, strlen('data:image/png;base64,')), true);
+            $signatureImage = is_string($signatureBytes) ? @getimagesizefromstring($signatureBytes) : false;
+            if (! is_array($signatureImage) || $signatureImage[2] !== IMAGETYPE_PNG
+                || $signatureImage[0] !== 720 || $signatureImage[1] !== 180) {
+                throw ValidationException::withMessages(['signature' => 'Please provide a valid signature.']);
+            }
+        }
         $quote = $this->find($token);
+        $respondedAt = now();
+        $updates = ['status' => $data['decision'], 'respondedAt' => $respondedAt, 'respondent' => trim($data['respondent'])];
+        if ($data['decision'] === 'ACCEPTED') {
+            $snapshot = json_decode($quote->snapshot, true);
+            $snapshot['acknowledgement'] = [
+                'name' => trim($data['respondent']),
+                'signature' => $signature,
+                'confirmedAt' => $respondedAt->toIso8601String(),
+            ];
+            $updates['snapshot'] = json_encode($snapshot, JSON_THROW_ON_ERROR);
+        }
         $updated = DB::table('TravelQuoteRevision')->where('id', $quote->id)->where('status', 'SENT')
             ->where('expiresAt', '>', now())
             ->whereExists(fn ($query) => $query->selectRaw('1')->from('TravelBooking')
                 ->whereColumn('TravelBooking.id', 'TravelQuoteRevision.bookingId')->where('TravelBooking.status', 'QUOTED'))
-            ->update(['status' => $data['decision'], 'respondedAt' => now(), 'respondent' => trim($data['respondent'])]);
+            ->update($updates);
         if ($updated !== 1) {
             throw ValidationException::withMessages(['decision' => 'This quotation has expired or has already been answered.']);
         }

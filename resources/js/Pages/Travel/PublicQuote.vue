@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 
 type Extra = { name: string; quantity: number; unitPrice: number; perTraveler: boolean };
@@ -29,28 +29,101 @@ type Snapshot = {
     specialRequirements: string | null;
     issuedAt?: string;
     company?: Company;
+    acknowledgement?: { name: string; signature: string; confirmedAt: string };
 };
 
-const props = defineProps<{ quote: { version: number; snapshot: Snapshot; status: string; expiresAt: string; active: boolean }; token: string }>();
-const form = useForm({ respondent: '', decision: 'ACCEPTED' });
+const props = defineProps<{ quote: { version: number; snapshot: Snapshot; status: string; expiresAt: string; respondedAt: string | null; respondent: string | null; active: boolean }; token: string }>();
+const form = useForm({ respondent: '', decision: 'ACCEPTED', signature: '' });
+const signatureCanvas = ref<HTMLCanvasElement | null>(null);
+const hasSignature = ref(false);
+const isDrawing = ref(false);
+const signatureError = ref('');
 const extras = computed(() => Array.isArray(props.quote.snapshot.extras) ? props.quote.snapshot.extras : []);
 const money = (amount: number) => `${props.quote.snapshot.currency || 'MYR'} ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (value?: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' }) : 'To be confirmed';
 const issuedDate = computed(() => date(props.quote.snapshot.issuedAt));
 const expiresDate = computed(() => date(props.quote.expiresAt));
 const address = computed(() => (props.quote.snapshot.company?.address ?? []).filter(Boolean).join(', '));
+const acceptanceDateTime = computed(() => {
+    const value = props.quote.snapshot.acknowledgement?.confirmedAt ?? props.quote.respondedAt;
+    return value ? new Date(value).toLocaleString('en-MY', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }) : 'Confirmation time unavailable';
+});
 
 function extraTotal(item: Extra): number {
     return Number(item.quantity || 0) * Number(item.unitPrice || 0) * (item.perTraveler ? props.quote.snapshot.travelers : 1);
 }
 
 function respond(decision: 'ACCEPTED' | 'DECLINED') {
+    signatureError.value = '';
+    if (decision === 'ACCEPTED') {
+        if (!hasSignature.value || !signatureCanvas.value) {
+            signatureError.value = 'Please add your signature before accepting this quotation.';
+            return;
+        }
+        form.signature = signatureCanvas.value.toDataURL('image/png');
+    } else {
+        form.signature = '';
+    }
     form.decision = decision;
     form.post(`/quote/${props.token}/respond`);
 }
 
 function printQuote() {
     window.print();
+}
+
+function signaturePoint(event: PointerEvent): { x: number; y: number } {
+    const canvas = signatureCanvas.value;
+    if (!canvas) {
+        return { x: 0, y: 0 };
+    }
+    const bounds = canvas.getBoundingClientRect();
+
+    return { x: (event.clientX - bounds.left) * (canvas.width / bounds.width), y: (event.clientY - bounds.top) * (canvas.height / bounds.height) };
+}
+
+function startSignature(event: PointerEvent) {
+    const canvas = signatureCanvas.value;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) {
+        return;
+    }
+    event.preventDefault();
+    canvas.setPointerCapture(event.pointerId);
+    context.lineWidth = 3;
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.strokeStyle = '#0f172a';
+    const point = signaturePoint(event);
+    context.beginPath();
+    context.moveTo(point.x, point.y);
+    isDrawing.value = true;
+    signatureError.value = '';
+}
+
+function drawSignature(event: PointerEvent) {
+    const canvas = signatureCanvas.value;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context || !isDrawing.value) {
+        return;
+    }
+    const point = signaturePoint(event);
+    context.lineTo(point.x, point.y);
+    context.stroke();
+    hasSignature.value = true;
+}
+
+function finishSignature() {
+    isDrawing.value = false;
+    signatureCanvas.value?.getContext('2d')?.closePath();
+}
+
+function clearSignature() {
+    const canvas = signatureCanvas.value;
+    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    hasSignature.value = false;
+    form.signature = '';
+    signatureError.value = '';
 }
 </script>
 
@@ -126,14 +199,30 @@ function printQuote() {
                     <p class="mt-2 whitespace-pre-line text-sm leading-6 text-slate-600">{{ quote.snapshot.specialRequirements }}</p>
                 </section>
 
+                <section v-if="quote.status === 'ACCEPTED' || quote.snapshot.acknowledgement" class="mt-7 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 p-5 print:bg-white">
+                    <div class="flex flex-wrap items-start justify-between gap-4">
+                        <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-emerald-800">Customer acknowledgement</p><p class="mt-1 text-sm font-semibold text-slate-800">Accepted and confirmed {{ acceptanceDateTime }}</p></div>
+                        <span class="rounded-md border-2 border-emerald-700 px-3 py-1 text-sm font-black tracking-[0.16em] text-emerald-800">ACCEPTED</span>
+                    </div>
+                    <div class="mt-4 grid gap-4 border-t border-emerald-200 pt-4 sm:grid-cols-2">
+                        <div><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Signed by</p><p class="mt-1 font-semibold text-slate-900">{{ quote.snapshot.acknowledgement?.name || quote.respondent || quote.snapshot.customerName }}</p></div>
+                        <div><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Customer signature</p><img v-if="quote.snapshot.acknowledgement?.signature" :src="quote.snapshot.acknowledgement.signature" alt="Customer signature" class="mt-1 h-16 max-w-64 object-contain object-left"><p v-else class="mt-2 text-sm italic text-slate-500">Accepted through the secure quotation link.</p></div>
+                    </div>
+                </section>
+
                 <section v-if="quote.active" class="mt-7 border-t border-slate-200 pt-6 print:hidden">
                     <div class="flex flex-wrap items-start justify-between gap-4">
-                        <div class="max-w-xl"><h3 class="font-semibold text-slate-900">Respond to this quotation</h3><p class="mt-1 text-sm leading-6 text-slate-600">Confirm your name and choose whether to accept or decline. Acceptance records your response; your travel consultant will confirm availability and next steps. It does not charge you or reserve seats.</p></div>
+                        <div class="max-w-xl"><h3 class="font-semibold text-slate-900">Respond to this quotation</h3><p class="mt-1 text-sm leading-6 text-slate-600">Enter your name and sign below to accept. Your signature, name, and confirmation time will be recorded on the quotation. Acceptance does not charge you or reserve seats; your consultant will confirm availability and next steps.</p></div>
                         <p class="text-xs text-slate-500">Link valid until {{ new Date(quote.expiresAt).toLocaleString('en-MY') }}</p>
                     </div>
                     <label class="mt-4 block max-w-md text-sm font-medium">Your name<input v-model="form.respondent" required maxlength="160" autocomplete="name" class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100"></label>
-                    <p v-if="form.errors.respondent || form.errors.decision" class="mt-2 text-sm text-red-600">{{ form.errors.respondent || form.errors.decision }}</p>
-                    <div class="mt-4 flex flex-wrap gap-3"><button :disabled="form.processing || !form.respondent.trim()" class="rounded-xl bg-atlas-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-800 disabled:opacity-50" @click="respond('ACCEPTED')">Accept quotation</button><button :disabled="form.processing || !form.respondent.trim()" class="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" @click="respond('DECLINED')">Decline quotation</button><button type="button" class="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50" @click="printQuote">Print / Save PDF</button></div>
+                    <div class="mt-4 max-w-2xl rounded-xl border border-slate-200 bg-white p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2"><label for="customer-signature" class="text-sm font-semibold text-slate-800">Signature <span class="font-normal text-slate-500">(required to accept)</span></label><button type="button" class="text-xs font-semibold text-atlas-700 hover:underline" @click="clearSignature">Clear signature</button></div>
+                        <canvas id="customer-signature" ref="signatureCanvas" width="720" height="180" aria-label="Draw your signature here" class="mt-2 block h-36 w-full touch-none rounded-lg border border-dashed border-slate-300 bg-white" @pointerdown="startSignature" @pointermove="drawSignature" @pointerup="finishSignature" @pointercancel="finishSignature" />
+                        <p class="mt-2 text-xs text-slate-500">Use your mouse, trackpad, or finger to sign in the box.</p>
+                    </div>
+                    <p v-if="signatureError || form.errors.signature || form.errors.respondent || form.errors.decision" class="mt-2 text-sm text-red-600">{{ signatureError || form.errors.signature || form.errors.respondent || form.errors.decision }}</p>
+                    <div class="mt-4 flex flex-wrap gap-3"><button :disabled="form.processing || !form.respondent.trim()" class="rounded-xl bg-atlas-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-800 disabled:opacity-50" @click="respond('ACCEPTED')">Accept &amp; sign quotation</button><button :disabled="form.processing || !form.respondent.trim()" class="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" @click="respond('DECLINED')">Decline quotation</button><button type="button" class="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50" @click="printQuote">Print / Save PDF</button></div>
                 </section>
                 <section v-else class="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-6">
                     <p class="rounded-xl bg-atlas-50 px-4 py-3 text-sm text-slate-700">{{ quote.status === 'ACCEPTED' ? 'Thank you. Your acceptance has been recorded. Your consultant will follow up.' : quote.status === 'DECLINED' ? 'Your response has been recorded.' : 'This quotation link is no longer active. Please contact your travel consultant.' }}</p>

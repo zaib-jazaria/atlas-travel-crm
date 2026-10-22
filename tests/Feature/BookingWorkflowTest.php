@@ -54,11 +54,12 @@ class BookingWorkflowTest extends TestCase
         $token = basename(parse_url($url, PHP_URL_PATH));
         $this->assertSame(hash('sha256', $token), DB::table('TravelQuoteRevision')->value('tokenHash'));
         $this->get("/quote/{$token}")->assertOk();
-        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina'])
+        $signature = 'data:image/png;base64,'.base64_encode($this->signaturePng());
+        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina', 'signature' => $signature])
             ->assertRedirect("/quote/{$token}");
         $this->assertSame('ACCEPTED', DB::table('TravelQuoteRevision')->value('status'));
         $this->assertSame('QUOTED', DB::table('TravelBooking')->value('status'));
-        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina'])
+        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina', 'signature' => $signature])
             ->assertSessionHasErrors('decision');
     }
 
@@ -210,6 +211,27 @@ class BookingWorkflowTest extends TestCase
         $this->get('/travel/invoices/'.$invoiceId)->assertOk();
         DB::table('User')->where('id', 'owner')->update(['role' => 'VIEWER']);
         $this->actingAs($owner->refresh())->get('/travel/invoices')->assertForbidden();
+    }
+
+    private function signaturePng(): string
+    {
+        $width = 720;
+        $height = 180;
+        $rows = '';
+        for ($y = 0; $y < $height; $y++) {
+            $row = "\0";
+            for ($x = 0; $x < $width; $x++) {
+                $signatureStroke = $x > 35 && $x < 680 && abs($y - (115 - (int) (($x % 210) / 6))) < 3;
+                $row .= $signatureStroke ? "\x16\x3a\x4a\xff" : "\xff\xff\xff\x00";
+            }
+            $rows .= $row;
+        }
+        $chunk = static fn (string $type, string $data): string => pack('N', strlen($data)).$type.$data.pack('N', crc32($type.$data));
+
+        return "\x89PNG\r\n\x1a\n"
+            .$chunk('IHDR', pack('NNCCCCC', $width, $height, 8, 6, 0, 0, 0))
+            .$chunk('IDAT', gzcompress($rows))
+            .$chunk('IEND', '');
     }
 
     private function seedData(): void
