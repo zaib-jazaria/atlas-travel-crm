@@ -22,16 +22,6 @@ class ModuleController extends Controller
                 ['label' => 'Enquiries', 'table' => 'TravelEnquiry'],
             ],
         ],
-        'finance' => [
-            'title' => 'Finance',
-            'description' => 'Open invoices, supplier bills, payments and accounting in the Atlas company ledger.',
-            'resources' => [
-                ['label' => 'Customer invoices', 'table' => 'CustomerInvoice'],
-                ['label' => 'Supplier bills', 'table' => 'SupplierInvoice'],
-                ['label' => 'Customer payments', 'table' => 'CustomerPayment'],
-                ['label' => 'Supplier payments', 'table' => 'SupplierPayment'],
-            ],
-        ],
         'hr' => [
             'title' => 'HR',
             'description' => 'Manage employees, leave, claims, attendance and payroll records.',

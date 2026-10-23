@@ -20,6 +20,7 @@ use App\Http\Controllers\EnquiryController;
 use App\Http\Controllers\FinanceAdjustmentController;
 use App\Http\Controllers\FinanceBankController;
 use App\Http\Controllers\FinanceCashTransactionController;
+use App\Http\Controllers\FinanceDashboardController;
 use App\Http\Controllers\FinanceDocumentController;
 use App\Http\Controllers\FinanceInventoryController;
 use App\Http\Controllers\FinanceInvoiceController;
@@ -102,6 +103,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/company/switch', [DashboardController::class, 'switchCompany'])->name('company.switch');
         Route::post('/marketing/materials/generate', [MarketingMaterialController::class, 'generate'])->middleware('throttle:3,1')->name('marketing.materials.generate');
         Route::get('/marketing/materials/{material}/image', [MarketingMaterialController::class, 'image'])->whereUuid('material')->name('marketing.materials.image');
+        Route::get('/modules/finance', FinanceDashboardController::class)->name('finance.overview');
         Route::get('/modules/{module}', ModuleController::class)->name('modules.show');
         Route::get('/modules/{module}/{resource}', [ResourceController::class, 'index'])->name('resources.index');
         Route::get('/travel/enquiries/create', [EnquiryController::class, 'create'])->name('enquiries.create');
