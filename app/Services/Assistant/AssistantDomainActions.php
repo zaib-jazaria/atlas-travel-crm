@@ -40,6 +40,20 @@ final class AssistantDomainActions
         if (in_array($name, ['assistant.help.v1', 'assistant.unsupported.v1', 'booking.search.v1', 'booking.details.v1', 'leave.balance.v1'], true)) {
             return;
         }
+        if ($name === 'work.attention.v1') {
+            $scope = (string) ($arguments['scope'] ?? 'all');
+            abort_unless(in_array($scope, ['all', 'travel_reminders', 'leave_requests', 'claims', 'unpaid_invoices'], true), 422);
+            $permission = match ($scope) {
+                'travel_reminders' => 'travel.reminders.view', 'leave_requests' => 'hr.leave.view',
+                'claims' => 'hr.claims.view', 'unpaid_invoices' => 'finance.invoices.view', default => null,
+            };
+            abort_unless($permission
+                ? $actor->allowsPermission($permission)
+                : collect(['travel.reminders.view', 'hr.leave.view', 'hr.claims.view', 'finance.invoices.view'])
+                    ->contains(fn (string $candidate): bool => $actor->allowsPermission($candidate)), 403);
+
+            return;
+        }
         if ($name === 'payment.outstanding.v1') {
             abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
 
@@ -67,6 +81,7 @@ final class AssistantDomainActions
     {
         $arguments = array_intersect_key($arguments, array_flip(match ($name) {
             'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1' => ['query', 'bookingReference'],
+            'work.attention.v1' => ['scope'],
             'leave.balance.v1' => ['employeeName'], 'booking.create_quote.v1' => ['customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId'],
             'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => ['bookingReference', 'bookingId'],
             'payment.record_receipt.v1' => ['bookingReference', 'amount', 'date', 'method', 'reference', 'notes', 'attachmentId'],
@@ -153,6 +168,7 @@ final class AssistantDomainActions
             'payment.outstanding.v1' => $this->outstanding($actor, (string) ($arguments['query'] ?? '')),
             'leave.balance.v1' => $this->leave->balance($actor->companyId, $actor->user->id, $actor->role, $arguments['employeeName'] ?? null),
             'leave.pending.v1' => ['requests' => $this->leave->pending($actor->companyId, $actor->user->id, $actor->role)],
+            'work.attention.v1' => $this->attention($actor, (string) ($arguments['scope'] ?? 'all')),
             'assistant.help.v1' => ['help' => 'Try: search a booking, show its outstanding balance, prepare a quotation, apply for leave, or show leave awaiting your review. Changes are prepared for review and require approval before they are saved.'],
             default => ['unsupported' => true, 'help' => 'I can help with bookings, booking payments and leave requests. Please restate the request using one of those workflows.'],
         };
@@ -604,7 +620,60 @@ final class AssistantDomainActions
         }
         $rows = $query->orderByDesc('booking.createdAt')->limit(20)->get(['booking.id', 'booking.reference', 'booking.status', 'booking.total', 'booking.requestedDepartureDate', 'customer.name as customer', 'package.name as package']);
 
-        return ['bookings' => $rows->map(fn ($row) => [...(array) $row, 'url' => route('bookings.edit', ['id' => $row->id])])->all()];
+        return ['bookings' => $rows->map(fn ($row) => [...(array) $row, 'url' => route('bookings.edit', ['id' => $row->id], false)])->all()];
+    }
+
+    /** @return array<string, mixed> */
+    private function attention(AssistantActor $actor, string $scope): array
+    {
+        $companyId = $actor->companyId;
+        $sections = [];
+        if (in_array($scope, ['all', 'travel_reminders'], true) && $actor->allowsPermission('travel.reminders.view')) {
+            $sections['travel_reminders'] = DB::table('TravelReminder')->where('accountBookId', $companyId)->where('status', 'OPEN')
+                ->when($actor->role === 'CLERK', fn ($query) => $query->where('assigneeId', $actor->user->id))
+                ->orderBy('dueAt')->limit(25)->get(['title', 'detail', 'kind', 'dueAt', 'targetType', 'targetId'])
+                ->map(fn (object $row): array => [
+                    'item' => $row->title, 'details' => $row->detail, 'type' => $row->kind,
+                    'dueDate' => $row->dueAt, 'open' => $this->reminderUrl($row->targetType, $row->targetId),
+                ])->all();
+        }
+        if (in_array($scope, ['all', 'leave_requests'], true) && $actor->allowsPermission('hr.leave.view')) {
+            $sections['leave_requests'] = $this->leave->pending($companyId, $actor->user->id, $actor->role);
+        }
+        if (in_array($scope, ['all', 'claims'], true) && $actor->allowsPermission('hr.claims.view')) {
+            $sections['claims'] = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', 'employee.id', '=', 'claim.employeeId')
+                ->where('claim.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('claim.status', 'PENDING')
+                ->when(in_array($actor->role, ['CLERK', 'VIEWER'], true), fn ($query) => $query->where(fn ($scope) => $scope->where('employee.userId', $actor->user->id)->orWhere('employee.managerUserId', $actor->user->id)))
+                ->orderBy('claim.claimDate')->limit(25)->get(['claim.id', 'claim.claimDate', 'claim.category', 'claim.amount', 'claim.status', 'employee.fullName'])
+                ->map(fn (object $row): array => [
+                    'employee' => $row->fullName, 'date' => $row->claimDate, 'category' => $row->category,
+                    'amount_myr' => number_format((float) $row->amount, 2), 'status' => $row->status,
+                    'open' => route('resources.index', ['module' => 'hr', 'resource' => 'claims'], false),
+                ])->all();
+        }
+        if (in_array($scope, ['all', 'unpaid_invoices'], true) && $actor->allowsPermission('finance.invoices.view')) {
+            $sections['unpaid_invoices'] = DB::table('CustomerInvoice as invoice')->join('Customer as customer', 'customer.id', '=', 'invoice.customerId')
+                ->where('invoice.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
+                ->where('invoice.status', '<>', 'VOID')->where('invoice.balance', '>', 0)
+                ->orderBy('invoice.dueDate')->limit(25)->get(['invoice.id', 'invoice.number', 'invoice.dueDate', 'invoice.balance', 'invoice.currency', 'customer.name'])
+                ->map(fn (object $row): array => [
+                    'invoice' => $row->number, 'customer' => $row->name, 'dueDate' => $row->dueDate,
+                    'balance' => $row->currency.' '.number_format((float) $row->balance, 2), 'status' => 'Outstanding',
+                    'open' => route('finance.documents.show', ['kind' => 'invoices', 'id' => $row->id], false),
+                ])->all();
+        }
+
+        return $sections;
+    }
+
+    private function reminderUrl(string $targetType, string $targetId): string
+    {
+        return match ($targetType) {
+            'BOOKING' => route('bookings.edit', ['id' => $targetId], false),
+            'ENQUIRY' => route('enquiries.edit', ['id' => $targetId], false),
+            'DEPARTURE' => route('departures.edit', ['id' => $targetId], false),
+            default => route('travel.reminders', [], false),
+        };
     }
 
     private function bookingDetails(AssistantActor $actor, string $reference): array
@@ -622,7 +691,7 @@ final class AssistantDomainActions
         }
         $booking = (array) $rows->first();
         $booking['passengers'] = DB::table('TravelPassenger')->where('bookingId', $booking['id'])->get()->map(fn ($row) => (array) $row)->all();
-        $booking['url'] = route('bookings.edit', ['id' => $booking['id']]);
+        $booking['url'] = route('bookings.edit', ['id' => $booking['id']], false);
 
         return ['booking' => $booking];
     }

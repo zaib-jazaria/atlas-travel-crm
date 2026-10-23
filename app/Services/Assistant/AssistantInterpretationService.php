@@ -35,14 +35,6 @@ final class AssistantInterpretationService
             if (! config('assistant.enabled') || config('assistant.provider') !== 'openai' || ! config('services.openai.api_key')) {
                 throw new \RuntimeException('Atlas Assistant is currently unavailable.');
             }
-            if ($this->isAmbiguousPendingWork($message->content)) {
-                $reply = $language === 'ms'
-                    ? 'Maksud anda permohonan cuti yang menunggu kelulusan, invois tertunggak, atau tugasan lain dalam MyAtlas? Beritahu saya modul yang ingin disemak.'
-                    : 'Do you mean leave requests awaiting approval, outstanding invoices, or another pending item in MyAtlas? Tell me which module you want checked.';
-                $this->complete($message, $reply, ['intent' => 'pending_scope_clarification', 'action_name' => 'assistant.help.v1']);
-
-                return;
-            }
             $usageId = $this->usageBudget->reserve($actor, $message->conversation_id);
             $context = $this->context->build($actor, $message->content);
             $context['recent_conversation'] = DB::table('atlas_ai_messages')
@@ -61,7 +53,10 @@ final class AssistantInterpretationService
                 ->join('atlas_ai_proposals as proposal', 'proposal.id', '=', 'execution.proposal_id')
                 ->where('proposal.conversation_id', $message->conversation_id)
                 ->where('execution.status', 'SUCCEEDED')
-                ->whereIn('proposal.action_name', ['booking.create_quote.v1', 'booking.share_quote_whatsapp.v1'])
+                ->whereIn('proposal.action_name', [
+                    'booking.create_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1',
+                    'payment.record_receipt.v1', 'leave.apply.v1', 'leave.decide.v1',
+                ])
                 ->orderByDesc('execution.finished_at')->limit(5)->get(['proposal.action_name', 'execution.result'])
                 ->map(function (object $entry): array {
                     $result = is_string($entry->result) ? json_decode($entry->result, true) : $entry->result;
@@ -72,9 +67,12 @@ final class AssistantInterpretationService
                     return [
                         'action' => $entry->action_name,
                         'bookingReference' => $result['reference'] ?? $result['booking_reference'] ?? null,
+                        'leaveRequestId' => $result['leave_request_id'] ?? null,
+                        'paymentRecorded' => ($result['status'] ?? null) === 'POSTED',
                         'status' => $result['status'] ?? null,
                     ];
-                })->filter(fn (array $entry): bool => is_string($entry['bookingReference'] ?? null) && $entry['bookingReference'] !== '')
+                })->filter(fn (array $entry): bool => (is_string($entry['bookingReference'] ?? null) && $entry['bookingReference'] !== '')
+                    || is_string($entry['leaveRequestId'] ?? null) || ($entry['paymentRecorded'] ?? false))
                 ->values()->all();
             $generated = $this->model->interpret($message->content, $context);
             $this->usageBudget->settle($usageId, $generated['usage']);
@@ -109,7 +107,12 @@ final class AssistantInterpretationService
                     return;
                 }
                 $data = $action->read($actor, $response['arguments']);
-                $this->complete($message, $response['reply'], ['data' => $data, 'intent' => $response['intent'], 'action_name' => $actionName]);
+                $metadata = ['data' => $data, 'intent' => $response['intent'], 'action_name' => $actionName];
+                $followUps = $this->readFollowUps($actionName, $data, $language);
+                if ($followUps !== []) {
+                    $metadata['follow_up'] = $followUps;
+                }
+                $this->complete($message, $response['reply'], $metadata);
 
                 return;
             }
@@ -236,13 +239,79 @@ final class AssistantInterpretationService
         return $malayCount > 0 && $malayCount >= $englishCount ? 'ms' : 'en';
     }
 
-    private function isAmbiguousPendingWork(string $message): bool
+    /** @return list<array{label: string, prompt?: string}> */
+    private function readFollowUps(string $action, array $data, string $language): array
     {
-        $hasPendingTerm = preg_match('/\b(pending|awaiting|waiting|unresolved|tertangguh|menunggu|belum\s+selesai)\b/iu', $message) === 1;
-        $hasGenericWorkTerm = preg_match('/\b(work|task|tasks|item|items|things|kerja|tugasan|perkara)\b/iu', $message) === 1;
-        $hasSpecificModule = preg_match('/\b(leave|cuti|claim|tuntutan|invoice|invois|payment|bayaran|booking|tempahan|quote|quotation|payroll|gaji|attendance|kehadiran|finance|kewangan|bank|travel|perjalanan|marketing|inventory|stok|order|pesanan)\b/iu', $message) === 1;
+        if ($action === 'booking.details.v1' && is_array($data['booking'] ?? null)) {
+            $booking = $data['booking'];
+            $reference = (string) ($booking['reference'] ?? '');
+            if (($booking['status'] ?? '') === 'QUOTED' && $reference !== '') {
+                return [['label' => $language === 'ms' ? 'Sahkan tempahan ini' : 'Confirm this booking', 'prompt' => ($language === 'ms' ? 'Sahkan tempahan ' : 'Confirm booking ').$reference]];
+            }
+            if (($booking['status'] ?? '') === 'CONFIRMED' && $reference !== '') {
+                return [['label' => $language === 'ms' ? 'Rekod bayaran diterima' : 'Record payment received', 'prompt' => ($language === 'ms' ? 'Rekod bayaran diterima untuk tempahan ' : 'Record payment received for booking ').$reference]];
+            }
+        }
 
-        return $hasPendingTerm && $hasGenericWorkTerm && ! $hasSpecificModule;
+        if ($action === 'payment.outstanding.v1' && ! empty($data['payments'])) {
+            $choices = [];
+            foreach (array_slice($data['payments'], 0, 3) as $payment) {
+                if (! is_array($payment) || ! is_string($payment['reference'] ?? null)) {
+                    continue;
+                }
+                $reference = $payment['reference'];
+                $choices[] = [
+                    'label' => ($language === 'ms' ? 'Rekod bayaran · ' : 'Record payment · ').$reference,
+                    'prompt' => ($language === 'ms' ? 'Rekod bayaran diterima untuk tempahan ' : 'Record payment received for booking ').$reference,
+                ];
+            }
+            $choices[] = ['label' => $language === 'ms' ? 'Semak kerja tertangguh' : 'Check pending work', 'prompt' => $language === 'ms' ? 'Apa lagi yang memerlukan perhatian saya?' : 'What else needs my attention?'];
+
+            return $choices;
+        }
+
+        if ($action === 'leave.balance.v1') {
+            return [['label' => $language === 'ms' ? 'Mohon cuti' : 'Apply for leave', 'prompt' => $language === 'ms' ? 'Saya mahu memohon cuti' : 'I want to apply for leave']];
+        }
+
+        if ($action === 'leave.pending.v1') {
+            return [['label' => $language === 'ms' ? 'Semak permohonan seterusnya' : 'Review the next request', 'prompt' => $language === 'ms' ? 'Tunjukkan permohonan cuti yang menunggu semakan saya' : 'Show leave requests waiting for my review']];
+        }
+
+        if ($action !== 'work.attention.v1') {
+            return [];
+        }
+
+        $followUps = [];
+        $options = [
+            'travel_reminders' => [
+                'en' => ['Review Travel reminders', 'Show Travel reminders and what is due next'],
+                'ms' => ['Semak peringatan Travel', 'Tunjukkan peringatan Travel dan tindakan seterusnya'],
+            ],
+            'leave_requests' => [
+                'en' => ['Review leave requests', 'Show leave requests waiting for my review'],
+                'ms' => ['Semak permohonan cuti', 'Tunjukkan permohonan cuti yang menunggu semakan saya'],
+            ],
+            'claims' => [
+                'en' => ['Review pending claims', 'Show claims waiting for review'],
+                'ms' => ['Semak tuntutan tertangguh', 'Tunjukkan tuntutan yang menunggu semakan'],
+            ],
+            'unpaid_invoices' => [
+                'en' => ['Review unpaid invoices', 'Show outstanding invoices'],
+                'ms' => ['Semak invois belum dibayar', 'Tunjukkan invois tertunggak'],
+            ],
+        ];
+
+        foreach ($options as $key => $translations) {
+            if (! empty($data[$key])) {
+                [$label, $prompt] = $translations[$language] ?? $translations['en'];
+                $followUps[] = ['label' => $label, 'prompt' => $prompt];
+            }
+        }
+
+        $followUps[] = ['label' => $language === 'ms' ? 'Selesai buat masa ini' : 'Finish for now'];
+
+        return $followUps;
     }
 
     private function requiredPermission(string $action): string

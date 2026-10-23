@@ -12,7 +12,7 @@ final class AssistantActionRegistry
     public function names(): array
     {
         return [
-            'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1', 'leave.balance.v1', 'leave.pending.v1',
+            'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1', 'leave.balance.v1', 'leave.pending.v1', 'work.attention.v1',
             'assistant.help.v1', 'assistant.unsupported.v1', 'booking.create_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1',
             'payment.record_receipt.v1', 'leave.apply.v1', 'leave.decide.v1',
         ];

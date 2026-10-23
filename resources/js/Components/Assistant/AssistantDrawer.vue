@@ -45,6 +45,7 @@ const editedArguments = ref<Record<string, unknown>>({});
 const triggerButton = ref<HTMLButtonElement | null>(null);
 const closeButton = ref<HTMLButtonElement | null>(null);
 const whatsappMarkedSent = ref<string[]>([]);
+const dismissedFollowUps = ref<string[]>([]);
 const busy = computed(() => sending.value || messages.value.some((message) => ['QUEUED', 'PROCESSING'].includes(message.status)));
 
 function csrfToken(): string {
@@ -234,6 +235,27 @@ function quoteWhatsAppResult(message: Message): Record<string, unknown> | null {
     return result && typeof result === 'object' && !Array.isArray(result) ? result as Record<string, unknown> : null;
 }
 
+function followUpChoices(message: Message): Array<{ label: string; prompt?: string; url?: string }> {
+    const choices = message.metadata?.follow_up;
+    if (!Array.isArray(choices)) return [];
+    return choices.filter((choice): choice is { label: string; prompt?: string; url?: string } =>
+        !!choice && typeof choice === 'object' && !Array.isArray(choice) && typeof (choice as Record<string, unknown>).label === 'string')
+        .map((choice) => ({
+            label: String(choice.label),
+            ...(typeof choice.prompt === 'string' ? { prompt: choice.prompt } : {}),
+            ...(typeof choice.url === 'string' ? { url: choice.url } : {}),
+        }));
+}
+
+function chooseFollowUp(message: Message, choice: { prompt?: string }): void {
+    if (choice.prompt) {
+        draft.value = choice.prompt;
+        void sendMessage();
+        return;
+    }
+    dismissedFollowUps.value = [...new Set([...dismissedFollowUps.value, message.id])];
+}
+
 async function markQuoteWhatsAppSent(message: Message): Promise<void> {
     const result = quoteWhatsAppResult(message);
     if (!result || typeof result.booking_id !== 'string' || typeof result.quote_token !== 'string') return;
@@ -256,6 +278,7 @@ function dataColumns(rows: Array<Record<string, unknown>>): string[] {
 }
 
 function dataColumnLabel(key: string, actionName = ''): string {
+    if (key === 'open' || key === 'url') return 'Open';
     if (actionName === 'payment.outstanding.v1') {
         return ({ reference: 'Booking', customer: 'Customer', invoice: 'Invoice', currency: 'Currency', balance: 'Amount due', dueDate: 'Due date' } as Record<string, string>)[key] ?? humanize(key);
     }
@@ -279,6 +302,16 @@ function dataCell(value: unknown, key: string, row: Record<string, unknown>, act
     if (typeof value === 'object') return Array.isArray(value) ? value.join(', ') : '—';
 
     return String(value);
+}
+
+function safeInternalUrl(value: unknown): string | null {
+    if (typeof value !== 'string' || value.includes('\\')) return null;
+    try {
+        const url = new URL(value, window.location.origin);
+        return url.origin === window.location.origin ? `${url.pathname}${url.search}${url.hash}` : null;
+    } catch {
+        return null;
+    }
 }
 
 function startEditing(proposal: Proposal): void {
@@ -421,7 +454,7 @@ onBeforeUnmount(() => {
                                         <div v-if="section.rows.length" class="max-h-64 overflow-auto">
                                             <table class="w-full min-w-[520px] border-collapse text-left">
                                                 <thead class="sticky top-0 bg-white text-[11px] uppercase tracking-wide text-slate-500"><tr><th v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-200 px-3 py-2 font-medium">{{ dataColumnLabel(column, String(message.metadata?.action_name ?? '')) }}</th></tr></thead>
-                                                <tbody><tr v-for="(row, index) in section.rows" :key="index" class="odd:bg-white even:bg-slate-50"><td v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-100 px-3 py-2 align-top" :class="column === 'balance' ? 'whitespace-nowrap font-medium text-slate-900' : ''">{{ dataCell(row[column], column, row, String(message.metadata?.action_name ?? '')) }}</td></tr></tbody>
+                                                <tbody><tr v-for="(row, index) in section.rows" :key="index" class="odd:bg-white even:bg-slate-50"><td v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-100 px-3 py-2 align-top" :class="column === 'balance' ? 'whitespace-nowrap font-medium text-slate-900' : ''"><a v-if="['open', 'url'].includes(column) && safeInternalUrl(row[column])" :href="safeInternalUrl(row[column])!" class="font-semibold text-atlas-700 underline decoration-atlas-300 underline-offset-2 hover:text-atlas-900">Open</a><span v-else>{{ dataCell(row[column], column, row, String(message.metadata?.action_name ?? '')) }}</span></td></tr></tbody>
                                             </table>
                                         </div>
                                         <p v-else-if="Array.isArray(section.value) && section.value.length === 0" class="px-3 py-3 text-slate-500">No matching records found.</p>
@@ -437,6 +470,15 @@ onBeforeUnmount(() => {
                                 <a v-if="typeof quoteWhatsAppResult(message)?.quote_url === 'string'" :href="String(quoteWhatsAppResult(message)?.quote_url)" target="_blank" rel="noopener noreferrer" class="ml-2 mt-3 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Preview customer quote</a>
                                 <button v-if="!whatsappMarkedSent.includes(message.id)" type="button" class="ml-2 mt-3 rounded-lg border border-emerald-300 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50" @click="markQuoteWhatsAppSent(message)">I sent it in WhatsApp</button>
                                 <span v-else class="ml-2 text-sm font-medium text-emerald-800">Marked as sent</span>
+                            </section>
+                            <section v-if="message.role === 'assistant' && followUpChoices(message).length && !dismissedFollowUps.includes(message.id)" class="rounded-xl border border-slate-200 bg-white px-3 py-3">
+                                <p class="mb-2 text-xs font-medium text-slate-600">Choose a next step</p>
+                                <div class="flex flex-wrap gap-2">
+                                    <template v-for="(choice, index) in followUpChoices(message)" :key="`${message.id}-${index}`">
+                                        <a v-if="choice.url && safeInternalUrl(choice.url)" :href="safeInternalUrl(choice.url)!" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">{{ choice.label }}</a>
+                                        <button v-else type="button" class="rounded-lg border border-atlas-200 px-3 py-2 text-xs font-medium text-atlas-800 hover:bg-atlas-50 disabled:opacity-50" :disabled="busy" @click="chooseFollowUp(message, choice)">{{ choice.label }}</button>
+                                    </template>
+                                </div>
                             </section>
                             <div v-if="message.attachments?.length" class="text-xs text-slate-500">Attached: {{ message.attachments.map((item) => item.original_name).join(', ') }}</div>
                             <section v-if="message.proposal" class="rounded-2xl border border-atlas-200 bg-white p-4 shadow-sm" :aria-label="proposalTitle(message.proposal)">
