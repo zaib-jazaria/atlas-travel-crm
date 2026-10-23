@@ -187,6 +187,55 @@ function pretty(value: unknown): string {
     return String(value);
 }
 
+function humanize(value: string): string {
+    return value.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function dataSections(metadata: Record<string, unknown> | null | undefined): Array<{ key: string; title: string; rows: Array<Record<string, unknown>>; value: unknown }> {
+    const data = metadata?.data;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+    const actionName = String(metadata?.action_name ?? '');
+
+    return Object.entries(data as Record<string, unknown>).map(([key, value]) => {
+        const rows = Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => item !== null && typeof item === 'object' && !Array.isArray(item)) : [];
+        const title = actionName === 'payment.outstanding.v1' && key === 'payments'
+            ? 'Outstanding invoices'
+            : humanize(key);
+
+        return { key, title, rows, value };
+    });
+}
+
+function dataColumns(rows: Array<Record<string, unknown>>): string[] {
+    if (rows.length === 0) return [];
+    const preferred = ['reference', 'customer', 'invoice', 'currency', 'balance', 'dueDate'];
+    const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+
+    return [...preferred.filter((key) => keys.includes(key)), ...keys.filter((key) => !preferred.includes(key))];
+}
+
+function dataColumnLabel(key: string, actionName = ''): string {
+    if (actionName === 'payment.outstanding.v1') {
+        return ({ reference: 'Booking', customer: 'Customer', invoice: 'Invoice', currency: 'Currency', balance: 'Amount due', dueDate: 'Due date' } as Record<string, string>)[key] ?? humanize(key);
+    }
+
+    return humanize(key);
+}
+
+function dataCell(value: unknown, key: string, row: Record<string, unknown>, actionName = ''): string {
+    if (value === null || value === undefined || value === '') return '—';
+    if (actionName === 'payment.outstanding.v1' && key === 'balance') {
+        const amount = Number(value);
+        const currency = typeof row.currency === 'string' ? row.currency : 'MYR';
+        return Number.isFinite(amount)
+            ? new Intl.NumberFormat('en-MY', { style: 'currency', currency }).format(amount)
+            : String(value);
+    }
+    if (typeof value === 'object') return Array.isArray(value) ? value.join(', ') : '—';
+
+    return String(value);
+}
+
 function startEditing(proposal: Proposal): void {
     editingProposal.value = proposal.id;
     editedArguments.value = structuredClone(proposal.arguments);
@@ -321,11 +370,19 @@ onBeforeUnmount(() => {
                             <div class="rounded-2xl px-4 py-3 text-sm leading-6" :class="message.role === 'user' ? 'bg-atlas-700 text-white' : 'border border-slate-200 bg-white text-slate-800'">
                                 <p class="whitespace-pre-wrap">{{ message.content }}</p>
                                 <p v-if="['QUEUED', 'PROCESSING'].includes(message.status)" class="mt-2 text-xs opacity-70">Working…</p>
-                                <div v-if="message.metadata?.data" class="mt-3 space-y-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
-                                    <template v-for="(value, key) in (message.metadata.data as Record<string, unknown>)" :key="key">
-                                        <p class="font-semibold capitalize">{{ String(key).replaceAll('_', ' ') }}</p>
-                                        <pre class="max-h-48 overflow-auto whitespace-pre-wrap font-sans">{{ pretty(value) }}</pre>
-                                    </template>
+                                <div v-if="dataSections(message.metadata).length" class="mt-3 space-y-3">
+                                    <section v-for="section in dataSections(message.metadata)" :key="section.key" class="overflow-hidden rounded-xl border border-slate-200 bg-white text-xs text-slate-700">
+                                        <h3 class="border-b border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-800">{{ section.title }} <span v-if="section.rows.length" class="font-normal text-slate-500">· {{ section.rows.length }}</span></h3>
+                                        <div v-if="section.rows.length" class="max-h-64 overflow-auto">
+                                            <table class="w-full min-w-[520px] border-collapse text-left">
+                                                <thead class="sticky top-0 bg-white text-[11px] uppercase tracking-wide text-slate-500"><tr><th v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-200 px-3 py-2 font-medium">{{ dataColumnLabel(column, String(message.metadata?.action_name ?? '')) }}</th></tr></thead>
+                                                <tbody><tr v-for="(row, index) in section.rows" :key="index" class="odd:bg-white even:bg-slate-50"><td v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-100 px-3 py-2 align-top" :class="column === 'balance' ? 'whitespace-nowrap font-medium text-slate-900' : ''">{{ dataCell(row[column], column, row, String(message.metadata?.action_name ?? '')) }}</td></tr></tbody>
+                                            </table>
+                                        </div>
+                                        <p v-else-if="Array.isArray(section.value) && section.value.length === 0" class="px-3 py-3 text-slate-500">No matching records found.</p>
+                                        <dl v-else-if="section.value && typeof section.value === 'object' && !Array.isArray(section.value)" class="grid grid-cols-2 gap-x-4 gap-y-2 p-3"><template v-for="(value, key) in (section.value as Record<string, unknown>)" :key="key"><dt class="text-slate-500">{{ humanize(String(key)) }}</dt><dd class="break-words font-medium text-slate-800">{{ pretty(value) }}</dd></template></dl>
+                                        <p v-else class="px-3 py-3">{{ pretty(section.value) }}</p>
+                                    </section>
                                 </div>
                             </div>
                             <div v-if="message.attachments?.length" class="text-xs text-slate-500">Attached: {{ message.attachments.map((item) => item.original_name).join(', ') }}</div>

@@ -40,6 +40,14 @@ final class AssistantInterpretationService
             $usageSettled = true;
             $response = $this->validateResponse($generated['response']);
             $actionName = $response['action_name'];
+            if ($actionName === 'assistant.unsupported.v1') {
+                $this->complete($message, 'I can help with MyAtlas bookings, payments, and leave requests. Please ask about one of those areas.', [
+                    'intent' => 'unsupported',
+                    'action_name' => $actionName,
+                ]);
+
+                return;
+            }
             try {
                 $action = $this->actions->get($actionName);
             } catch (\InvalidArgumentException) {
