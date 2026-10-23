@@ -198,11 +198,12 @@ class ResourceController extends Controller
             ->orderByDesc('booking.createdAt')
             ->paginate(25)
             ->withQueryString();
-        $rows->through(function (object $booking) use ($request): object {
+        $invoiceShareBaseUrl = rtrim((string) config('atlas.public_url') ?: $request->getSchemeAndHttpHost(), '/');
+        $rows->through(function (object $booking) use ($invoiceShareBaseUrl): object {
             $relativeUrl = $booking->financeInvoiceId
                 ? URL::temporarySignedRoute('travel.invoices.shared-pdf', now()->addDays(30), ['id' => $booking->financeInvoiceId], absolute: false)
                 : null;
-            $booking->invoiceShareUrl = $relativeUrl ? $request->getSchemeAndHttpHost().$relativeUrl : null;
+            $booking->invoiceShareUrl = $relativeUrl ? $invoiceShareBaseUrl.$relativeUrl : null;
 
             return $booking;
         });

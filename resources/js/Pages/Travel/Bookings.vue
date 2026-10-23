@@ -59,10 +59,9 @@ const invoicePreviewUrl = computed(() => invoiceDialogBooking.value?.financeInvo
 const invoiceWhatsAppUrl = computed(() => {
     const booking = invoiceDialogBooking.value;
     const phone = invoicePhone.value.replace(/\D/g, '');
-    if (!booking?.financeInvoiceId || !phone) return '';
+    if (!booking?.financeInvoiceId || !phone || !booking.invoiceShareUrl) return '';
     const internationalPhone = phone.startsWith('00') ? phone.slice(2) : phone.startsWith('0') ? `60${phone.slice(1)}` : phone;
-    const pdfUrl = booking.invoiceShareUrl ?? new URL(invoicePreviewUrl.value, window.location.origin).toString();
-    const message = `Hello ${booking.travelerName}, please find invoice ${booking.invoiceNumber || booking.reference} for ${booking.packageName}:\n\n${pdfUrl}`;
+    const message = `Hello ${booking.travelerName}, please find invoice ${booking.invoiceNumber || booking.reference} for ${booking.packageName}:\n\n${booking.invoiceShareUrl}`;
     return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
 });
 
