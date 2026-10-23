@@ -9,6 +9,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
@@ -61,15 +62,67 @@ class TravelInvoiceController extends Controller
         abort_unless($request->hasValidSignature(absolute: false), 403);
         $invoice = DB::table('CustomerInvoice')->where('id', $id)->first(['accountBookId']);
         abort_unless($invoice, 404);
-        $data = $this->invoiceDataForCompany($invoice->accountBookId, $id);
+        $data = $this->customerFacingInvoiceData($this->invoiceDataForCompany($invoice->accountBookId, $id));
         $filename = 'Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf';
 
-        return Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4')->stream($filename);
+        $pdf = Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4');
+
+        return $request->boolean('download') ? $pdf->download($filename) : $pdf->stream($filename);
+    }
+
+    public function sharedShow(Request $request, string $id): InertiaResponse
+    {
+        abort_unless($request->hasValidSignature(absolute: false), 403);
+        $invoice = DB::table('CustomerInvoice')->where('id', $id)->first(['accountBookId']);
+        abort_unless($invoice, 404);
+        $data = $this->customerFacingInvoiceData($this->invoiceDataForCompany($invoice->accountBookId, $id));
+        $profile = $data['profile'];
+        $booking = $data['bookingInfo'];
+        $downloadUrl = URL::temporarySignedRoute(
+            'travel.invoices.shared-pdf',
+            now()->addDays(30),
+            ['id' => $id, 'download' => 1],
+            absolute: false,
+        );
+        $address = array_filter([
+            $profile->legalAddress1 ?? $profile->mailingAddress1 ?? null,
+            $profile->legalAddress2 ?? $profile->mailingAddress2 ?? null,
+            trim(implode(' ', array_filter([$profile->legalPostCode ?? $profile->mailingPostCode ?? null, $profile->legalCity ?? $profile->mailingCity ?? null]))),
+            $profile->legalState ?? $profile->mailingState ?? null,
+            $profile->legalCountry ?? $profile->mailingCountry ?? null,
+        ]);
+
+        return Inertia::render('Travel/PublicInvoice', [
+            'company' => [
+                'name' => $data['companyName'],
+                'registrationNumber' => $profile->registrationNumber ?? null,
+                'tourismRegistrationNo' => $profile->tourismRegistrationNo ?? null,
+                'sstRegistrationNo' => $profile->sstRegistrationNo ?? null,
+                'tin' => $profile->tin ?? null,
+                'phone' => $profile->phonePrimary ?? null,
+                'email' => $profile->email ?? null,
+                'website' => $profile->website ?? null,
+                'address' => array_values($address),
+                'logo' => $data['logo'],
+            ],
+            'invoice' => $data['invoice'],
+            'customer' => $data['customer'],
+            'lines' => $data['lines'],
+            'booking' => [
+                'reference' => $booking['reference'],
+                'packageName' => $booking['packageName'],
+                'destination' => $booking['destination'],
+                'departureDate' => $booking['departureDate'],
+                'returnDate' => $booking['returnDate'],
+                'travelers' => $booking['travelers'],
+            ],
+            'downloadUrl' => $downloadUrl,
+        ]);
     }
 
     public function email(Request $request, string $id): RedirectResponse
     {
-        $data = $this->invoiceData($request, $id);
+        $data = $this->customerFacingInvoiceData($this->invoiceData($request, $id));
         $validated = $request->validate(['email' => ['required', 'email', 'max:255']]);
         if (in_array(config('mail.default'), ['log', 'array'], true)) {
             throw ValidationException::withMessages(['email' => 'The company mail transport is not configured for delivery.']);
@@ -138,5 +191,33 @@ class TravelInvoiceController extends Controller
             'companyName' => $profile?->name ?: DB::table('AccountBook')->where('id', $companyId)->value('name'),
             'logo' => $logo,
         ];
+    }
+
+    /** @param array<string, mixed> $data
+     *  @return array<string, mixed>
+     */
+    private function customerFacingInvoiceData(array $data): array
+    {
+        $notes = strtolower((string) $data['invoice']->notes);
+        $internalNoteMarkers = [
+            'finance classification pending',
+            'component split is missing',
+            'configure flight/hotel components',
+            'review tax treatment in finance',
+            'e-invoice readiness',
+        ];
+        if (collect($internalNoteMarkers)->contains(fn (string $marker): bool => str_contains($notes, $marker))) {
+            $data['invoice']->notes = null;
+        }
+        $packageName = $data['bookingInfo']['packageName'] ?: 'Travel package';
+        $data['lines'] = $data['lines']->map(function (object $line) use ($packageName): object {
+            if (str_contains(strtolower((string) $line->description), 'finance classification pending')) {
+                $line->description = 'Travel package: '.$packageName;
+            }
+
+            return $line;
+        });
+
+        return $data;
     }
 }

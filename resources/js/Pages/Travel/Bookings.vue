@@ -53,6 +53,7 @@ const paymentForm = useForm({ requestId: crypto.randomUUID(), date: '', amount: 
 const invoiceDialogBooking = ref<Booking | null>(null);
 const invoiceEmail = useForm({ email: '' });
 const invoicePhone = ref('');
+const invoiceLinkCopied = ref(false);
 const invoicePreviewUrl = computed(() => invoiceDialogBooking.value?.financeInvoiceId
     ? `/travel/invoices/${invoiceDialogBooking.value.financeInvoiceId}/pdf`
     : '');
@@ -218,6 +219,7 @@ function submitBookingPayment() {
 
 function openInvoiceDialog(booking: Booking) {
     invoiceDialogBooking.value = booking;
+    invoiceLinkCopied.value = false;
     invoiceEmail.reset();
     invoiceEmail.clearErrors();
     invoiceEmail.email = booking.travelerEmail ?? '';
@@ -230,6 +232,18 @@ function closeInvoiceDialog() {
     invoiceEmail.reset();
     invoiceEmail.clearErrors();
     invoicePhone.value = '';
+    invoiceLinkCopied.value = false;
+}
+
+async function copyInvoiceLink() {
+    const url = invoiceDialogBooking.value?.invoiceShareUrl;
+    if (!url) return;
+    try {
+        await navigator.clipboard.writeText(url);
+        invoiceLinkCopied.value = true;
+    } catch {
+        window.prompt('Copy the customer invoice link:', url);
+    }
 }
 
 function emailInvoice() {
@@ -420,6 +434,8 @@ function closeAcceptedQuote() {
                     </header>
                     <div class="flex flex-wrap items-end gap-3 border-b border-slate-100 bg-slate-50 px-5 py-3 sm:px-6">
                         <a :href="`${invoicePreviewUrl}?download=1`" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800">Download PDF</a>
+                        <a v-if="invoiceDialogBooking.invoiceShareUrl" :href="invoiceDialogBooking.invoiceShareUrl" target="_blank" rel="noopener noreferrer" title="Open the same secure invoice page the customer receives." class="rounded-lg border border-atlas-300 bg-white px-4 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50">Customer page</a>
+                        <button v-if="invoiceDialogBooking.invoiceShareUrl" type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="copyInvoiceLink">{{ invoiceLinkCopied ? 'Link copied' : 'Copy customer link' }}</button>
                         <a v-if="invoiceWhatsAppUrl" :href="invoiceWhatsAppUrl" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 bg-white px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">Open WhatsApp</a>
                         <span v-else class="text-xs text-slate-500">Enter a WhatsApp number to share the invoice link.</span>
                         <label class="min-w-48 flex-1 text-xs font-medium text-slate-600">WhatsApp number<input v-model="invoicePhone" type="tel" maxlength="40" autocomplete="tel" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>

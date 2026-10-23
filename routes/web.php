@@ -62,6 +62,8 @@ use Illuminate\Support\Facades\Route;
 Route::redirect('/', '/dashboard');
 Route::get('/quote/{token}', [QuoteAcceptanceController::class, 'show'])->name('quotes.public');
 Route::post('/quote/{token}/respond', [QuoteAcceptanceController::class, 'respond'])->middleware('throttle:10,1')->name('quotes.respond');
+Route::get('/shared/travel-invoices/{id}', [TravelInvoiceController::class, 'sharedShow'])
+    ->whereUuid('id')->name('travel.invoices.shared');
 Route::get('/shared/travel-invoices/{id}/pdf', [TravelInvoiceController::class, 'sharedPdf'])
     ->whereUuid('id')->name('travel.invoices.shared-pdf');
 
