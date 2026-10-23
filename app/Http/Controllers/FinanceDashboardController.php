@@ -63,20 +63,6 @@ class FinanceDashboardController extends Controller
         $receivables = $this->balances('CustomerInvoice', $company->id, $today);
         $payables = $this->balances('SupplierInvoice', $company->id, $today);
         $emptyBalance = ['amount' => '0.00', 'overdue' => '0.00', 'count' => 0];
-        $aging = [];
-        $ranges = [['Not due', null, 0], ['1–30 days', 0, 30], ['31–60 days', 30, 60], ['61–90 days', 60, 90], ['90+ days', 90, null]];
-        foreach ($ranges as [$label, $minimum, $maximum]) {
-            $query = $this->openInvoices('CustomerInvoice', $company->id, $today)->where('currency', $currency);
-            if ($minimum === null) {
-                $query->where('dueDate', '>=', $today->toDateString());
-            } else {
-                $query->where('dueDate', '<', $today->copy()->subDays($minimum)->toDateString());
-                if ($maximum !== null) {
-                    $query->where('dueDate', '>=', $today->copy()->subDays($maximum)->toDateString());
-                }
-            }
-            $aging[] = ['label' => $label, 'amount' => Money::fromCents(Money::toCents((string) $query->sum('balance')))];
-        }
         $overdue = $can('invoices') ? $this->openInvoices('CustomerInvoice', $company->id, $today)
             ->join('Customer as customer', 'customer.id', '=', 'CustomerInvoice.customerId')->where('customer.accountBookId', $company->id)
             ->where('dueDate', '<', $today->toDateString())->orderBy('dueDate')->limit(5)
@@ -100,7 +86,7 @@ class FinanceDashboardController extends Controller
             'foreignBalances' => collect(array_unique([...array_keys($receivables), ...array_keys($payables)]))->reject(fn (string $code): bool => $code === $currency)
                 ->map(fn (string $code): array => ['currency' => $code, 'receivables' => $receivables[$code]['amount'] ?? '0.00', 'payables' => $payables[$code]['amount'] ?? '0.00'])->values()->all(),
             'cashBalance' => $cash ? Money::fromCents(Money::toCents((string) $cash->debit) - Money::toCents((string) $cash->credit)) : null,
-            'aging' => $aging, 'overdueInvoices' => $overdue, 'recentReceipts' => $receipts,
+            'overdueInvoices' => $overdue, 'recentReceipts' => $receipts,
             'links' => ['invoices' => $can('invoices') ? route('resources.index', ['module' => 'finance', 'resource' => 'invoices']) : null,
                 'receipts' => $can('receipts') ? route('resources.index', ['module' => 'finance', 'resource' => 'receipts']) : null,
                 'bills' => $can('supplier-bills') ? route('resources.index', ['module' => 'finance', 'resource' => 'supplier-bills']) : null,

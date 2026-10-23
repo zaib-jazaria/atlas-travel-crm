@@ -136,7 +136,7 @@ class FinanceDashboardTest extends TestCase
             ->where('metrics.revenue.amount', '1000.10')->where('metrics.expenses.amount', '250.05')->where('metrics.profit', '750.05')
             ->where('metrics.collections.amount', '400.10')->where('metrics.payments.amount', '100.05')
             ->where('cashBalance', '1550.05')->where('receivables.amount', '750.45')->where('receivables.overdue', '650.25')
-            ->where('payables.amount', '250.30')->where('receivables.count', 3)->where('aging.1.amount', '50.15')->where('aging.2.amount', '600.10')
+            ->where('payables.amount', '250.30')->where('receivables.count', 3)->missing('aging')
             ->has('foreignBalances', 1)->where('foreignBalances.0.currency', 'USD')->where('foreignBalances.0.receivables', '900.00')
             ->has('overdueInvoices', 3)->where('overdueInvoices.0.id', 'foreign')->where('overdueInvoices.1.daysOverdue', 43)
             ->has('recentReceipts', 1)->where('recentReceipts.0.number', 'RCP-1')->where('trend.5.revenue', 100010));
