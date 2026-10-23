@@ -26,6 +26,7 @@ final class AssistantInterpretationService
         if (! $message || $message->status === 'COMPLETED') {
             return;
         }
+        $language = $this->detectLanguage($message->content);
         DB::table('atlas_ai_messages')->where('id', $messageId)->update(['status' => 'PROCESSING', 'updated_at' => now()]);
         $usageId = null;
         $usageSettled = false;
@@ -47,7 +48,10 @@ final class AssistantInterpretationService
                 $actionName = $action->name();
             }
             if ($actionName === 'assistant.unsupported.v1') {
-                $this->complete($message, 'I can help with the modules available in MyAtlas, including Travel, Finance, Bank, HR, Atlas Marketing, Users and Settings. Please ask a question related to MyAtlas.', [
+                $reply = $language === 'ms'
+                    ? 'Saya boleh membantu dengan modul MyAtlas seperti Travel, Finance, Bank, HR, Atlas Marketing, Users dan Settings. Sila tanya soalan berkaitan MyAtlas.'
+                    : 'I can help with MyAtlas modules such as Travel, Finance, Bank, HR, Atlas Marketing, Users and Settings. Please ask a question related to MyAtlas.';
+                $this->complete($message, $reply, [
                     'intent' => 'unsupported',
                     'action_name' => $actionName,
                 ]);
@@ -96,13 +100,19 @@ final class AssistantInterpretationService
                 'expires_at' => Carbon::now()->addMinutes((int) config('assistant.proposal_expiry_minutes')),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
-            $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $response['reply']);
+            $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $response['reply'], $language);
             $this->complete($message, $reply, ['intent' => $response['intent'], 'action_name' => $actionName, 'proposal_id' => $proposalId]);
         } catch (AssistantBudgetExceededException $exception) {
-            $this->fail($message, $exception->getMessage());
+            $reply = $language === 'ms'
+                ? 'Had penggunaan AI bulanan syarikat telah dicapai. Sila cuba lagi pada bulan hadapan atau hubungi pentadbir.'
+                : $exception->getMessage();
+            $this->fail($message, $reply);
         } catch (ValidationException $exception) {
             $detail = collect($exception->errors())->flatten()->first();
-            $this->fail($message, is_string($detail) ? $detail : 'Please check the request details and try again.');
+            $reply = $language === 'ms'
+                ? 'Sila semak maklumat permintaan dan cuba lagi.'
+                : (is_string($detail) ? $detail : 'Please check the request details and try again.');
+            $this->fail($message, $reply);
         } catch (Throwable $exception) {
             if (is_string($usageId) && ! $usageSettled) {
                 $this->usageBudget->release($usageId);
@@ -111,7 +121,10 @@ final class AssistantInterpretationService
             if (app()->environment('testing')) {
                 throw $exception;
             }
-            $this->fail($message, 'I could not safely prepare that request. Please try again or use the Atlas form.');
+            $reply = $language === 'ms'
+                ? 'Permintaan itu tidak dapat disediakan dengan selamat. Sila cuba lagi atau gunakan borang MyAtlas.'
+                : 'I could not safely prepare that request. Please try again or use the MyAtlas form.';
+            $this->fail($message, $reply);
         }
     }
 
@@ -150,9 +163,37 @@ final class AssistantInterpretationService
         DB::table('atlas_ai_conversations')->where('id', $message->conversation_id)->update(['updated_at' => $now]);
     }
 
-    private function missingFieldsReply(array $missing, string $reply): string
+    private function missingFieldsReply(array $missing, string $reply, string $language): string
     {
-        return trim($reply) !== '' ? $reply.' I still need: '.implode(', ', $missing).'.' : 'I still need: '.implode(', ', $missing).'.';
+        if ($language === 'ms') {
+            $labels = [
+                'customerName' => 'nama pelanggan', 'customerEmail' => 'e-mel pelanggan', 'customerPhone' => 'nombor telefon pelanggan',
+                'packageName' => 'nama pakej', 'departureDate' => 'tarikh berlepas', 'travelers' => 'bilangan pengembara',
+                'sellUnitPrice' => 'harga jualan seunit', 'bookingReference' => 'nombor rujukan tempahan', 'amount' => 'jumlah',
+                'date' => 'tarikh', 'method' => 'kaedah bayaran', 'reference' => 'nombor rujukan', 'notes' => 'catatan',
+                'employeeName' => 'nama pekerja', 'leaveType' => 'jenis cuti', 'startDate' => 'tarikh mula',
+                'endDate' => 'tarikh tamat', 'reason' => 'sebab', 'decision' => 'keputusan', 'requestId' => 'nombor permohonan',
+            ];
+            $labels = array_map(fn (string $field): string => $labels[$field] ?? str_replace('_', ' ', $field), $missing);
+            $followUp = 'Maklumat yang diperlukan: '.implode(', ', $labels).'.';
+
+            return trim($reply) !== '' ? $reply.' '.$followUp : $followUp;
+        }
+
+        $followUp = 'I still need: '.implode(', ', $missing).'.';
+
+        return trim($reply) !== '' ? $reply.' '.$followUp : $followUp;
+    }
+
+    private function detectLanguage(string $message): string
+    {
+        $tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower($message), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $malayMarkers = ['saya', 'nak', 'mohon', 'tolong', 'boleh', 'cuti', 'pekerja', 'tunjuk', 'semak', 'carikan', 'berapa', 'siapa', 'apa', 'bagaimana', 'mana', 'untuk', 'dengan', 'pada', 'dari', 'dan', 'yang', 'ini', 'itu', 'ada', 'tak', 'tidak', 'belum', 'akan', 'buat', 'bayaran', 'akaun', 'pembekal', 'pelanggan', 'laporan', 'gaji', 'permohonan', 'simpan', 'tuntutan', 'berikan', 'tarikh'];
+        $englishMarkers = ['the', 'a', 'an', 'for', 'with', 'please', 'show', 'find', 'get', 'how', 'what', 'where', 'when', 'can', 'my', 'me', 'is', 'are', 'leave', 'employee', 'invoice', 'booking', 'payment'];
+        $malayCount = count(array_intersect($tokens, $malayMarkers));
+        $englishCount = count(array_intersect($tokens, $englishMarkers));
+
+        return $malayCount > 0 && $malayCount >= $englishCount ? 'ms' : 'en';
     }
 
     private function requiredPermission(string $action): string
