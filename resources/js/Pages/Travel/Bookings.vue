@@ -45,9 +45,18 @@ const whatsappPrepared = ref(false);
 const whatsappShareUrl = ref('');
 const copyAfterCreate = ref(false);
 const quoteForm = useForm({ customerEmail: '', customerPhone: '', channels: [] as string[] });
+const paymentDialogOpen = ref(false);
+const selectedPaymentBooking = ref<Booking | null>(null);
+const paymentUploadKey = ref(0);
+const paymentForm = useForm({ requestId: crypto.randomUUID(), date: '', amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
 
 const formatDate = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed';
 const formatMoney = (value: string | null, currency = 'RM') => value === null ? '—' : `${currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const todayInMalaysia = () => {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+};
 const statusLabel = (booking: Booking) => {
     if (booking.status === 'CONFIRMED') return 'Confirmed';
     if (booking.status === 'CANCELLED') return 'Cancelled';
@@ -158,6 +167,40 @@ function confirmBooking(booking: Booking) {
     }
 }
 
+function openPaymentDialog(booking: Booking) {
+    selectedPaymentBooking.value = booking;
+    paymentForm.reset();
+    paymentForm.clearErrors();
+    paymentForm.requestId = crypto.randomUUID();
+    paymentForm.date = todayInMalaysia();
+    paymentForm.method = 'BANK';
+    paymentDialogOpen.value = true;
+}
+
+function closePaymentDialog() {
+    if (paymentForm.processing) return;
+    paymentDialogOpen.value = false;
+    selectedPaymentBooking.value = null;
+    paymentForm.reset();
+    paymentForm.clearErrors();
+    paymentUploadKey.value++;
+}
+
+function submitBookingPayment() {
+    if (!selectedPaymentBooking.value) return;
+    paymentForm.post(`/travel/payments/bookings/${selectedPaymentBooking.value.id}`, {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            paymentDialogOpen.value = false;
+            selectedPaymentBooking.value = null;
+            paymentForm.reset();
+            paymentForm.requestId = crypto.randomUUID();
+            paymentUploadKey.value++;
+        },
+    });
+}
+
 function closeSendDialog() {
     sendDialogOpen.value = false;
     selectedBooking.value = null;
@@ -218,7 +261,7 @@ function closeAcceptedQuote() {
                                     <button v-if="booking.latestQuoteStatus === 'ACCEPTED'" type="button" class="hover:text-atlas-950 hover:underline" @click="openAcceptedQuote(booking)">Accepted quote</button>
                                     <a v-if="booking.financeInvoiceId" :href="`/travel/invoices/${booking.financeInvoiceId}/pdf`" target="_blank" rel="noopener noreferrer" class="hover:text-atlas-950 hover:underline">Open invoice</a>
                                     <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="hover:text-atlas-950 hover:underline">WhatsApp</a>
-                                    <Link v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" :href="`/travel/payments?bookingId=${booking.id}`" class="hover:text-atlas-950 hover:underline">Record payment</Link>
+                                    <button v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" type="button" class="hover:text-atlas-950 hover:underline" @click="openPaymentDialog(booking)">Record payment</button>
                                     <Link v-if="booking.status === 'CONFIRMED'" :href="`/travel/bookings/${booking.id}/passengers`" class="hover:text-atlas-950 hover:underline">Passengers</Link>
                                     <button v-if="booking.financeSyncError && canRetryInvoice" type="button" class="text-rose-700 hover:underline" @click="router.post(`/travel/bookings/${booking.id}/retry-invoice`, {}, { preserveScroll: true })">Retry invoice</button>
                                     <Link v-if="!booking.financeInvoiceId && booking.status !== 'QUOTED'" :href="`/travel/bookings/${booking.id}/edit`" class="hover:text-atlas-950 hover:underline">Open booking</Link>
@@ -299,6 +342,29 @@ function closeAcceptedQuote() {
                         <button type="button" :disabled="quoteForm.processing" class="rounded-lg border border-atlas-200 bg-white px-4 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50 disabled:opacity-50" @click="createOrSendQuote([], true)">{{ acceptanceLink ? 'Create & copy new link' : 'Create & copy link' }}</button>
                         <button type="button" :disabled="quoteForm.processing || quoteForm.channels.length === 0" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" @click="createOrSendQuote(quoteForm.channels)">{{ quoteForm.processing ? 'Preparing…' : quoteForm.channels.includes('whatsapp') ? (quoteForm.channels.includes('email') ? 'Email & open WhatsApp' : 'Open WhatsApp') : 'Send quotation' }}</button>
                     </footer>
+                </section>
+            </div>
+
+            <div v-if="paymentDialogOpen && selectedPaymentBooking" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" role="presentation" @click.self="closePaymentDialog">
+                <section class="my-auto w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="record-payment-title">
+                    <header class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
+                        <div><h2 id="record-payment-title" class="text-lg font-semibold text-slate-900">Record payment</h2><p class="mt-1 text-sm text-slate-500">{{ selectedPaymentBooking.reference }} · {{ selectedPaymentBooking.travelerName }} · Balance {{ formatMoney(selectedPaymentBooking.invoiceBalance) }}</p></div>
+                        <button type="button" aria-label="Close" :disabled="paymentForm.processing" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50" @click="closePaymentDialog">✕</button>
+                    </header>
+                    <form @submit.prevent="submitBookingPayment">
+                        <div class="grid gap-4 px-6 py-5 sm:grid-cols-2">
+                            <label class="text-sm font-medium text-slate-700">Date *<input v-model="paymentForm.date" required type="date" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.date" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.date }}</span></label>
+                            <label class="text-sm font-medium text-slate-700">Amount (MYR) *<input v-model="paymentForm.amount" required type="number" min="0.01" step="0.01" :max="selectedPaymentBooking.invoiceBalance || undefined" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.amount" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.amount }}</span></label>
+                            <label class="text-sm font-medium text-slate-700">Method *<select v-model="paymentForm.method" required class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><option>BANK</option><option>CASH</option><option>CARD</option><option>EFT</option><option>CHEQUE</option><option>OTHER</option></select><span v-if="paymentForm.errors.method" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.method }}</span></label>
+                            <label class="text-sm font-medium text-slate-700">Bank / transaction reference<input v-model="paymentForm.reference" maxlength="120" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.reference" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.reference }}</span></label>
+                            <label class="text-sm font-medium text-slate-700 sm:col-span-2">Notes<input v-model="paymentForm.notes" maxlength="1000" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.notes" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.notes }}</span></label>
+                            <label class="text-sm font-medium text-slate-700 sm:col-span-2">Payment slip (PDF, PNG or JPG; 8 MB maximum) *<input :key="paymentUploadKey" required type="file" accept=".pdf,.png,.jpg,.jpeg" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" @change="paymentForm.proof = ($event.target as HTMLInputElement).files?.[0] ?? null"><span v-if="paymentForm.errors.proof" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.proof }}</span></label>
+                        </div>
+                        <footer class="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
+                            <button type="button" :disabled="paymentForm.processing" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50" @click="closePaymentDialog">Cancel</button>
+                            <button type="submit" :disabled="paymentForm.processing" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:opacity-50">{{ paymentForm.processing ? 'Recording…' : 'Record payment' }}</button>
+                        </footer>
+                    </form>
                 </section>
             </div>
         </section>
