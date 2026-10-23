@@ -5,8 +5,11 @@ namespace App\Http\Controllers;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -46,9 +49,49 @@ class TravelInvoiceController extends Controller
     public function pdf(Request $request, string $id): Response
     {
         $data = $this->invoiceData($request, $id);
+        $pdf = Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4');
 
-        return Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4')
-            ->stream('Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf');
+        return $request->boolean('download')
+            ? $pdf->download('Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf')
+            : $pdf->stream('Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf');
+    }
+
+    public function sharedPdf(Request $request, string $id): Response
+    {
+        abort_unless($request->hasValidSignature(absolute: false), 403);
+        $invoice = DB::table('CustomerInvoice')->where('id', $id)->first(['accountBookId']);
+        abort_unless($invoice, 404);
+        $data = $this->invoiceDataForCompany($invoice->accountBookId, $id);
+        $filename = 'Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf';
+
+        return Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4')->stream($filename);
+    }
+
+    public function email(Request $request, string $id): RedirectResponse
+    {
+        $data = $this->invoiceData($request, $id);
+        $validated = $request->validate(['email' => ['required', 'email', 'max:255']]);
+        if (in_array(config('mail.default'), ['log', 'array'], true)) {
+            throw ValidationException::withMessages(['email' => 'The company mail transport is not configured for delivery.']);
+        }
+
+        $filename = 'Invoice-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $data['invoice']->number).'.pdf';
+        $pdf = Pdf::loadView('finance.invoice-pdf', $data)->setPaper('a4')->output();
+        $email = $validated['email'];
+        $customerName = $data['customer']->name ?? 'Customer';
+        $invoiceNumber = $data['invoice']->number;
+        $companyName = $data['companyName'];
+        try {
+            Mail::raw("Dear {$customerName},\n\nPlease find invoice {$invoiceNumber} from {$companyName} attached.\n\nRegards,\n{$companyName}", function ($message) use ($email, $companyName, $invoiceNumber, $filename, $pdf): void {
+                $message->to($email)->subject("Invoice {$invoiceNumber} from {$companyName}")
+                    ->attachData($pdf, $filename, ['mime' => 'application/pdf']);
+            });
+        } catch (\Throwable $exception) {
+            report($exception);
+            throw ValidationException::withMessages(['email' => 'Invoice could not be emailed. Check the company mail settings and recipient address.']);
+        }
+
+        return back()->with('success', "Invoice {$invoiceNumber} emailed to {$email}.");
     }
 
     private function bookings(Request $request): Builder
@@ -67,6 +110,14 @@ class TravelInvoiceController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $booking = $this->bookings($request)->where('booking.financeInvoiceId', $id)
             ->firstOrFail(['booking.id', 'booking.reference', 'booking.packageId', 'booking.departureId', 'booking.travelers']);
+        return $this->invoiceDataForCompany($companyId, $id, $booking);
+    }
+
+    private function invoiceDataForCompany(string $companyId, string $id, ?object $booking = null): array
+    {
+        $booking ??= DB::table('TravelBooking')->where('accountBookId', $companyId)->where('financeInvoiceId', $id)
+            ->first(['id', 'reference', 'packageId', 'departureId', 'travelers']);
+        abort_unless($booking, 404);
         $invoice = DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail();
         $package = DB::table('TravelPackage')->where('accountBookId', $companyId)->where('id', $booking->packageId)->first(['code', 'name', 'destination']);
         $departure = DB::table('TravelDeparture')->where('accountBookId', $companyId)->where('id', $booking->departureId)->first(['departureDate', 'returnDate']);
@@ -84,7 +135,7 @@ class TravelInvoiceController extends Controller
             'bookingInfo' => [...(array) $booking, 'packageCode' => $package?->code, 'packageName' => $package?->name,
                 'destination' => $package?->destination, 'departureDate' => $departure?->departureDate, 'returnDate' => $departure?->returnDate],
             'profile' => $profile,
-            'companyName' => $profile->name ?? $request->attributes->get('atlas.company')->name,
+            'companyName' => $profile?->name ?: DB::table('AccountBook')->where('id', $companyId)->value('name'),
             'logo' => $logo,
         ];
     }

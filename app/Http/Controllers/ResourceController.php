@@ -6,6 +6,7 @@ use App\Support\AtlasResources;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -197,6 +198,14 @@ class ResourceController extends Controller
             ->orderByDesc('booking.createdAt')
             ->paginate(25)
             ->withQueryString();
+        $rows->through(function (object $booking) use ($request): object {
+            $relativeUrl = $booking->financeInvoiceId
+                ? URL::temporarySignedRoute('travel.invoices.shared-pdf', now()->addDays(30), ['id' => $booking->financeInvoiceId], absolute: false)
+                : null;
+            $booking->invoiceShareUrl = $relativeUrl ? $request->getSchemeAndHttpHost().$relativeUrl : null;
+
+            return $booking;
+        });
 
         return Inertia::render('Travel/Bookings', [
             'bookings' => $rows,

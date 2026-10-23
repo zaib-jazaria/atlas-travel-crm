@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
@@ -20,6 +20,7 @@ interface Booking {
     departureDate: string | null;
     salesName: string | null;
     invoiceNumber: string | null;
+    invoiceShareUrl: string | null;
     invoiceDueDate: string | null;
     invoiceBalance: string | null;
 }
@@ -49,6 +50,21 @@ const paymentDialogOpen = ref(false);
 const selectedPaymentBooking = ref<Booking | null>(null);
 const paymentUploadKey = ref(0);
 const paymentForm = useForm({ requestId: crypto.randomUUID(), date: '', amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
+const invoiceDialogBooking = ref<Booking | null>(null);
+const invoiceEmail = useForm({ email: '' });
+const invoicePhone = ref('');
+const invoicePreviewUrl = computed(() => invoiceDialogBooking.value?.financeInvoiceId
+    ? `/travel/invoices/${invoiceDialogBooking.value.financeInvoiceId}/pdf`
+    : '');
+const invoiceWhatsAppUrl = computed(() => {
+    const booking = invoiceDialogBooking.value;
+    const phone = invoicePhone.value.replace(/\D/g, '');
+    if (!booking?.financeInvoiceId || !phone) return '';
+    const internationalPhone = phone.startsWith('00') ? phone.slice(2) : phone.startsWith('0') ? `60${phone.slice(1)}` : phone;
+    const pdfUrl = booking.invoiceShareUrl ?? new URL(invoicePreviewUrl.value, window.location.origin).toString();
+    const message = `Hello ${booking.travelerName}, please find invoice ${booking.invoiceNumber || booking.reference} for ${booking.packageName}:\n\n${pdfUrl}`;
+    return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
+});
 
 const formatDate = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed';
 const formatMoney = (value: string | null, currency = 'RM') => value === null ? '—' : `${currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -201,6 +217,35 @@ function submitBookingPayment() {
     });
 }
 
+function openInvoiceDialog(booking: Booking) {
+    invoiceDialogBooking.value = booking;
+    invoiceEmail.reset();
+    invoiceEmail.clearErrors();
+    invoiceEmail.email = booking.travelerEmail ?? '';
+    invoicePhone.value = booking.travelerPhone ?? '';
+}
+
+function closeInvoiceDialog() {
+    if (invoiceEmail.processing) return;
+    invoiceDialogBooking.value = null;
+    invoiceEmail.reset();
+    invoiceEmail.clearErrors();
+    invoicePhone.value = '';
+}
+
+function emailInvoice() {
+    if (!invoiceDialogBooking.value?.financeInvoiceId) return;
+    invoiceEmail.post(`/travel/invoices/${invoiceDialogBooking.value.financeInvoiceId}/email`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            invoiceDialogBooking.value = null;
+            invoiceEmail.reset();
+            invoiceEmail.clearErrors();
+            invoicePhone.value = '';
+        },
+    });
+}
+
 function closeSendDialog() {
     sendDialogOpen.value = false;
     selectedBooking.value = null;
@@ -259,7 +304,7 @@ function closeAcceptedQuote() {
                                     <button v-if="booking.status === 'QUOTED' && canCreateBooking" type="button" class="hover:text-atlas-950 hover:underline" @click="confirmBooking(booking)">Confirm booking</button>
                                     <Link v-if="booking.status === 'QUOTED' && canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="hover:text-atlas-950 hover:underline">Edit quote</Link>
                                     <button v-if="booking.latestQuoteStatus === 'ACCEPTED'" type="button" class="hover:text-atlas-950 hover:underline" @click="openAcceptedQuote(booking)">Accepted quote</button>
-                                    <a v-if="booking.financeInvoiceId" :href="`/travel/invoices/${booking.financeInvoiceId}/pdf`" target="_blank" rel="noopener noreferrer" class="hover:text-atlas-950 hover:underline">Open invoice</a>
+                                    <button v-if="booking.financeInvoiceId" type="button" class="hover:text-atlas-950 hover:underline" @click="openInvoiceDialog(booking)">Open invoice</button>
                                     <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="hover:text-atlas-950 hover:underline">WhatsApp</a>
                                     <button v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" type="button" class="hover:text-atlas-950 hover:underline" @click="openPaymentDialog(booking)">Record payment</button>
                                     <Link v-if="booking.status === 'CONFIRMED'" :href="`/travel/bookings/${booking.id}/passengers`" class="hover:text-atlas-950 hover:underline">Passengers</Link>
@@ -365,6 +410,28 @@ function closeAcceptedQuote() {
                             <button type="submit" :disabled="paymentForm.processing" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:opacity-50">{{ paymentForm.processing ? 'Recording…' : 'Record payment' }}</button>
                         </footer>
                     </form>
+                </section>
+            </div>
+
+            <div v-if="invoiceDialogBooking" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" role="presentation" @click.self="closeInvoiceDialog">
+                <section class="my-auto flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="booking-invoice-title">
+                    <header class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+                        <div><h2 id="booking-invoice-title" class="text-lg font-semibold text-slate-900">Invoice {{ invoiceDialogBooking.invoiceNumber || '' }}</h2><p class="mt-1 text-sm text-slate-500">{{ invoiceDialogBooking.reference }} · {{ invoiceDialogBooking.travelerName }} · {{ invoiceDialogBooking.packageName }}</p></div>
+                        <button type="button" aria-label="Close" :disabled="invoiceEmail.processing" class="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50" @click="closeInvoiceDialog">✕</button>
+                    </header>
+                    <div class="flex flex-wrap items-end gap-3 border-b border-slate-100 bg-slate-50 px-5 py-3 sm:px-6">
+                        <a :href="`${invoicePreviewUrl}?download=1`" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800">Download PDF</a>
+                        <a v-if="invoiceWhatsAppUrl" :href="invoiceWhatsAppUrl" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 bg-white px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">Open WhatsApp</a>
+                        <span v-else class="text-xs text-slate-500">Enter a WhatsApp number to share the invoice link.</span>
+                        <label class="min-w-48 flex-1 text-xs font-medium text-slate-600">WhatsApp number<input v-model="invoicePhone" type="tel" maxlength="40" autocomplete="tel" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                        <form class="flex min-w-64 flex-1 items-end gap-2" @submit.prevent="emailInvoice">
+                            <label class="min-w-40 flex-1 text-xs font-medium text-slate-600">Email invoice<input v-model="invoiceEmail.email" required type="email" maxlength="255" autocomplete="email" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><span v-if="invoiceEmail.errors.email" class="mt-1 block text-xs text-rose-600">{{ invoiceEmail.errors.email }}</span></label>
+                            <button type="submit" :disabled="invoiceEmail.processing || !deliveryConfig.emailAvailable" :title="deliveryConfig.emailAvailable ? '' : 'Configure a company mail sender to enable email delivery.'" class="rounded-lg border border-atlas-300 bg-white px-4 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50 disabled:cursor-not-allowed disabled:opacity-50">{{ invoiceEmail.processing ? 'Sending…' : 'Email PDF' }}</button>
+                        </form>
+                    </div>
+                    <p class="border-b border-slate-100 px-5 py-2 text-xs text-slate-500 sm:px-6">WhatsApp opens a prefilled message with a secure invoice link. Press Send in WhatsApp to deliver it; the link is valid for 30 days.</p>
+                    <div class="min-h-0 flex-1 bg-slate-100 p-3 sm:p-4"><iframe :src="invoicePreviewUrl" :title="`Invoice ${invoiceDialogBooking.invoiceNumber || invoiceDialogBooking.reference} PDF preview`" class="h-[58vh] w-full rounded-lg border border-slate-200 bg-white"></iframe></div>
+                    <footer class="flex justify-end border-t border-slate-100 px-5 py-3 sm:px-6"><button type="button" :disabled="invoiceEmail.processing" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50" @click="closeInvoiceDialog">Close</button></footer>
                 </section>
             </div>
         </section>

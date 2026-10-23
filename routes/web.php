@@ -62,6 +62,8 @@ use Illuminate\Support\Facades\Route;
 Route::redirect('/', '/dashboard');
 Route::get('/quote/{token}', [QuoteAcceptanceController::class, 'show'])->name('quotes.public');
 Route::post('/quote/{token}/respond', [QuoteAcceptanceController::class, 'respond'])->middleware('throttle:10,1')->name('quotes.respond');
+Route::get('/shared/travel-invoices/{id}/pdf', [TravelInvoiceController::class, 'sharedPdf'])
+    ->whereUuid('id')->name('travel.invoices.shared-pdf');
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
@@ -111,6 +113,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/travel/commissions', [CommissionController::class, 'index'])->name('travel.commissions');
         Route::get('/travel/invoices', [TravelInvoiceController::class, 'index'])->name('travel.invoices.index');
         Route::get('/travel/invoices/{id}/pdf', [TravelInvoiceController::class, 'pdf'])->name('travel.invoices.pdf');
+        Route::post('/travel/invoices/{id}/email', [TravelInvoiceController::class, 'email'])->name('travel.invoices.email');
         Route::get('/travel/invoices/{id}', [TravelInvoiceController::class, 'show'])->name('travel.invoices.show');
         Route::get('/travel/payments', [TravelPaymentController::class, 'index'])->name('travel.payments');
         Route::get('/travel/tour-load', [TourLoadController::class, 'index'])->name('travel.tour-load');
