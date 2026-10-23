@@ -233,7 +233,7 @@ function moduleHref(moduleKey: string, key: string): string {
     const travelPaths: Record<string, string> = {
         payments: '/travel/payments', passengers: '/travel/passengers', reminders: '/travel/reminders', commissions: '/travel/commissions', whatsapp: '/travel/whatsapp',
         'tour-load': '/travel/tour-load', itinerary: '/modules/travel/packages', trips: '/modules/travel/bookings',
-        passengers: '/modules/travel/bookings', 'supplier-matching': '/modules/travel/departures',
+        'supplier-matching': '/modules/travel/departures',
     };
     if (moduleKey === 'travel' && travelPaths[key]) return travelPaths[key];
     if (moduleKey === 'finance' && key === 'myinvois') return '/finance/myinvois';
