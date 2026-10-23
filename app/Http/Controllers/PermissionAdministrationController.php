@@ -78,7 +78,7 @@ class PermissionAdministrationController extends Controller
         DB::transaction(function () use ($permission, $data): void {
             $record = $permission ?? new Permission;
             $record->fill(collect($data)->except('role_ids')->all())->save();
-            $adminIds = Role::query()->whereIn('name', ['ADMIN', 'OWNER'])->pluck('id')->all();
+            $adminIds = Role::query()->where('name', 'ADMIN')->pluck('id')->all();
             $record->roles()->sync(array_unique([...$data['role_ids'], ...$adminIds]));
         });
 

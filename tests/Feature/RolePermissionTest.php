@@ -96,25 +96,48 @@ class RolePermissionTest extends TestCase
         $this->assertFalse($user->hasPermission('view-financial-ledger'));
     }
 
-    public function test_seeder_backfills_legacy_roles_and_preserves_existing_assignments(): void
+    public function test_seeder_consolidates_legacy_roles_and_removes_obsolete_permissions(): void
     {
         $this->insertUser('admin', 'ADMIN');
         $this->insertUser('clerk', 'CLERK');
+        $ownerRole = Role::factory()->create(['name' => 'OWNER']);
+        $this->insertUser('owner', 'OWNER', $ownerRole->id);
         $customRole = Role::factory()->create();
         $this->insertUser('custom', 'ADMIN', $customRole->id);
+        $obsoletePermission = Permission::factory()->create(['name' => 'obsolete.permission']);
+        $customRole->permissions()->attach($obsoletePermission);
         $this->seed(RolePermissionSeeder::class);
         $this->seed(RolePermissionSeeder::class);
 
-        $this->assertDatabaseCount('roles', 6);
+        $this->assertDatabaseCount('roles', 4);
         $this->assertDatabaseCount('permissions', count(AccessPermissions::all()));
-        $this->assertDatabaseCount('permission_role', array_sum(array_map(fn (string $profile): int => count(AccessPermissions::forProfile($profile)), ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'])));
+        $this->assertDatabaseCount('permission_role', array_sum(array_map(fn (string $profile): int => count(AccessPermissions::forProfile($profile)), array_keys(AccessPermissions::roles()))));
         $admin = User::query()->findOrFail('admin');
         $clerk = User::query()->findOrFail('clerk');
         $this->assertSame('ADMIN', $admin->assignedRole->name);
-        $this->assertSame('CLERK', $clerk->assignedRole->name);
+        $this->assertSame('TICKETING', $clerk->assignedRole->name);
+        $this->assertSame('ADMIN', User::query()->findOrFail('owner')->assignedRole->name);
+        $this->assertDatabaseMissing('roles', ['name' => 'OWNER']);
         $this->assertTrue($admin->hasPermission('override-commission'));
-        $this->assertFalse($clerk->hasPermission('override-commission'));
-        $this->assertTrue(User::query()->findOrFail('custom')->assignedRole->is($customRole));
+        $this->assertFalse($clerk->hasPermission('view-financial-ledger'));
+        $this->assertSame('TICKETING', User::query()->findOrFail('custom')->assignedRole->name);
+        $this->assertDatabaseMissing('roles', ['id' => $customRole->id]);
+        $this->assertDatabaseMissing('permissions', ['name' => 'obsolete.permission']);
+    }
+
+    public function test_department_roles_have_only_their_own_module_permissions(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $this->assertEqualsCanonicalizing(['ADMIN', 'TICKETING', 'ACCOUNTANT', 'HR'], Role::query()->pluck('name')->all());
+        foreach (['TICKETING' => 'travel', 'ACCOUNTANT' => 'finance', 'HR' => 'hr'] as $name => $module) {
+            $role = Role::query()->where('name', $name)->sole();
+            $this->assertTrue($role->hasPermission($module.'.view'));
+            $this->assertTrue($role->hasPermission($module.'.manage'));
+            foreach (array_diff(['travel', 'finance', 'hr', 'users', 'settings', 'marketing'], [$module]) as $otherModule) {
+                $this->assertFalse($role->permissions()->whereLike('name', $otherModule.'.%')->exists());
+            }
+        }
+        $this->assertDatabaseMissing('permissions', ['name' => 'settings.team.view']);
     }
 
     public function test_existing_gate_permissions_follow_database_grants_and_company_membership(): void

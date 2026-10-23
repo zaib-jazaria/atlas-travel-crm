@@ -390,7 +390,7 @@ function switchCompany(event: Event) {
                     <span v-else class="grid size-9 place-items-center rounded-full bg-slate-100 text-sm font-semibold">{{ page.props.auth.user?.name?.slice(0, 1) }}</span>
                     <span class="min-w-0">
                         <span class="block truncate text-sm font-medium">{{ page.props.auth.user?.name }}</span>
-                        <span class="block truncate text-xs text-slate-500">{{ page.props.atlas.role }}</span>
+                        <span class="block truncate text-xs text-slate-500">{{ page.props.atlas.roleLabel ?? page.props.atlas.role }}</span>
                     </span>
                 </div>
                 <Link href="/logout" method="post" as="button" class="rounded-lg px-2 py-2 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900">Sign out</Link>

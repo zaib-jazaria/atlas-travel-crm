@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Models\Role;
 use App\Models\User;
+use App\Support\AccessPermissions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -32,11 +33,11 @@ final class AtlasAccessPolicy
         if (array_key_exists('role_id', $user->getAttributes())) {
             $membershipRole = DB::table('AtlasCompanyMembership')->where('userId', $user->id)
                 ->where('accountBookId', $companyId)->where('active', true)->value('role');
-            if ($user->accountBookId === $companyId && ($membershipRole === null || $membershipRole === $user->role)) {
+            if ($user->accountBookId === $companyId) {
                 return $user->hasPermission($ability);
             }
 
-            return is_string($membershipRole) && Role::query()->where('name', $membershipRole)
+            return is_string($membershipRole) && Role::query()->where('name', AccessPermissions::roleName($membershipRole))
                 ->whereHas('permissions', fn (Builder $query) => $query->where('permissions.name', $ability))->exists();
         }
         if ($user->accountBookId === $companyId) {

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Permission;
 use App\Models\Role;
+use App\Support\AccessPermissions;
 use App\Support\AdministrationAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -71,14 +72,14 @@ class RoleAdministrationController extends Controller
             'display_name' => ['required', 'string', 'max:150'], 'description' => ['nullable', 'string', 'max:2000'],
             'permission_ids' => ['present', 'array'], 'permission_ids.*' => ['integer', 'distinct', Rule::exists('permissions', 'id')],
         ]);
-        if ($role && in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true)
+        if ($role && in_array($role->name, array_keys(AccessPermissions::roles()), true)
             && $data['name'] !== $role->name) {
             throw ValidationException::withMessages(['name' => 'The key of a built-in role cannot be changed.']);
         }
         DB::transaction(function () use ($role, $data): void {
             $record = $role ?? new Role;
             $record->fill(collect($data)->except('permission_ids')->all())->save();
-            $permissionIds = in_array($record->name, ['OWNER', 'ADMIN'], true) ? Permission::query()->pluck('id')->all() : $data['permission_ids'];
+            $permissionIds = $record->name === 'ADMIN' ? Permission::query()->pluck('id')->all() : $data['permission_ids'];
             $record->permissions()->sync($permissionIds);
 
         });

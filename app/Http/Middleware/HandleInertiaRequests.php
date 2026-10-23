@@ -29,6 +29,7 @@ class HandleInertiaRequests extends Middleware
                 'company' => fn () => $request->attributes->get('atlas.company'),
                 'companies' => fn () => $request->attributes->get('atlas.companies', []),
                 'role' => fn () => $request->attributes->get('atlas.role'),
+                'roleLabel' => fn () => $request->attributes->get('atlas.role_label'),
                 'branding' => fn () => $this->companyBranding($request),
                 'permissions' => fn () => $request->attributes->get('atlas.permissions'),
                 'canManageUsers' => fn (): bool => AdministrationAccess::allows($request),

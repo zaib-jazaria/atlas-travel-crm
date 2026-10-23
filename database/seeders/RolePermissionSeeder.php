@@ -13,19 +13,25 @@ class RolePermissionSeeder extends Seeder
     public function run(): void
     {
         DB::transaction(function (): void {
-            foreach (AccessPermissions::all() as $name => $label) {
-                Permission::query()->firstOrCreate(['name' => $name], ['display_name' => $label]);
+            $catalogue = AccessPermissions::all();
+            foreach ($catalogue as $name => $label) {
+                Permission::query()->updateOrCreate(['name' => $name], ['display_name' => $label]);
             }
-            foreach (['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'] as $name) {
-                $role = Role::query()->firstOrCreate(['name' => $name], ['display_name' => ucfirst(strtolower($name))]);
-                $permissions = Permission::query();
-                if (! in_array($name, ['OWNER', 'ADMIN'], true)) {
-                    $permissions->whereIn('name', AccessPermissions::forProfile($name));
-                }
-                $role->permissions()->syncWithoutDetaching($permissions->pluck('id'));
-                DB::table('User')->whereNull('role_id')->where('role', $name)->update(['role_id' => $role->id]);
+            $existingRoles = Role::query()->get()->keyBy('id');
+            $roles = [];
+            foreach (AccessPermissions::roles() as $name => $label) {
+                $role = Role::query()->updateOrCreate(['name' => $name], ['display_name' => $label]);
+                $role->permissions()->sync(Permission::query()->whereIn('name', AccessPermissions::forProfile($name))->pluck('id'));
+                $roles[$name] = $role;
             }
+            foreach (DB::table('User')->get(['id', 'role', 'role_id']) as $user) {
+                $oldRole = $existingRoles->get($user->role_id);
+                $name = AccessPermissions::roleName($oldRole?->name ?? $user->role);
+                DB::table('User')->where('id', $user->id)->update(['role_id' => $roles[$name]->id]);
+            }
+            Role::query()->whereNotIn('name', array_keys(AccessPermissions::roles()))->delete();
+            Permission::query()->whereNotIn('name', array_keys($catalogue))->delete();
+            $this->call(AtlasAdministratorSeeder::class);
         });
-        $this->call(AtlasAdministratorSeeder::class);
     }
 }

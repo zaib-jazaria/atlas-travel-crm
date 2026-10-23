@@ -24,6 +24,17 @@ final class AssistantDomainActions
 
     public function authorize(string $name, AssistantActor $actor, array $arguments): void
     {
+        abort_unless($actor->allowsPermission('use-assistant'), 403);
+        $permission = match ($name) {
+            'booking.search.v1', 'booking.details.v1' => 'travel.bookings.view',
+            'booking.create_quote.v1', 'booking.confirm.v1' => 'travel.bookings.manage',
+            'payment.outstanding.v1' => 'travel.payments.view',
+            'payment.record_receipt.v1' => 'travel.payments.manage',
+            'leave.balance.v1', 'leave.pending.v1' => 'hr.leave.view',
+            'leave.apply.v1', 'leave.decide.v1' => 'hr.leave.manage',
+            default => 'use-assistant',
+        };
+        abort_unless($actor->allowsPermission($permission), 403);
         if (in_array($name, ['assistant.help.v1', 'assistant.unsupported.v1', 'booking.search.v1', 'booking.details.v1', 'leave.balance.v1'], true)) {
             return;
         }

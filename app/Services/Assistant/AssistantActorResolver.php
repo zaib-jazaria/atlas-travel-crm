@@ -2,7 +2,9 @@
 
 namespace App\Services\Assistant;
 
+use App\Models\Role;
 use App\Models\User;
+use App\Support\AccessPermissions;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
@@ -25,6 +27,19 @@ final class AssistantActorResolver
             }
         }
 
-        return new AssistantActor($user, $companyId, $role);
+        $permissions = null;
+        if (array_key_exists('role_id', $user->getAttributes())) {
+            $assignedRole = $user->accountBookId === $companyId ? $user->assignedRole
+                : Role::query()->where('name', AccessPermissions::roleName($role))->first();
+            $permissions = $assignedRole?->permissions()->pluck('permissions.name')->all() ?? [];
+            if (in_array($assignedRole?->name, ['TICKETING', 'HR'], true)) {
+                $role = 'ADMIN';
+            }
+            if (! in_array('use-assistant', $permissions, true)) {
+                throw new AccessDeniedHttpException('Assistant access is no longer available.');
+            }
+        }
+
+        return new AssistantActor($user, $companyId, $role, $permissions);
     }
 }

@@ -17,11 +17,12 @@ class EnsureAtlasPermissions
             return $next($request);
         }
         $companyId = $request->attributes->get('atlas.company')->id;
-        $role = $user->accountBookId === $companyId && $request->attributes->get('atlas.role') === $user->role
+        $role = $user->accountBookId === $companyId
             ? $user->assignedRole
-            : Role::query()->where('name', $request->attributes->get('atlas.role'))->first();
+            : Role::query()->where('name', AccessPermissions::roleName((string) $request->attributes->get('atlas.role')))->first();
         $permissions = $role?->permissions()->pluck('permissions.name')->all() ?? [];
         $request->attributes->set('atlas.permissions', $permissions);
+        $request->attributes->set('atlas.role_label', $role?->display_name);
         $permission = $this->permission($request);
         if ($permission !== null) {
             $canManage = str_ends_with($permission, '.view') && in_array(substr($permission, 0, -5).'.manage', $permissions, true);

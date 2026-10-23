@@ -17,7 +17,7 @@ final class AccessPermissions
             'marketing' => ['materials'],
             'hr' => ['employees', 'leave', 'claims', 'attendance', 'payroll', 'settings'],
             'finance' => ['customers', 'suppliers', 'invoices', 'receipts', 'supplier-bills', 'supplier-payments', 'adjustments', 'recurring', 'myinvois', 'journals', 'finance-settings', 'reports', 'inventory', 'orders', 'banks'],
-            'settings' => ['company', 'branches', 'team'],
+            'settings' => ['company', 'branches'],
             'users' => ['users', 'roles', 'permissions'],
         ];
         foreach ($modules as $module => $items) {
@@ -32,28 +32,52 @@ final class AccessPermissions
         return $permissions;
     }
 
+    /** @return array<string, string> */
+    public static function roles(): array
+    {
+        return ['TICKETING' => 'Ticketing', 'ACCOUNTANT' => 'Accountant', 'HR' => 'HR', 'ADMIN' => 'Admin'];
+    }
+
+    public static function roleName(string $name): string
+    {
+        return match ($name) {
+            'OWNER', 'ADMIN' => 'ADMIN',
+            'ACCOUNTANT' => 'ACCOUNTANT',
+            'HR' => 'HR',
+            default => 'TICKETING',
+        };
+    }
+
+    public static function legacyRole(string $name): string
+    {
+        return match ($name) {
+            'ADMIN' => 'ADMIN',
+            'ACCOUNTANT' => 'ACCOUNTANT',
+            'TICKETING' => 'CLERK',
+            default => 'VIEWER',
+        };
+    }
+
     /** @return list<string> */
     public static function forProfile(string $profile): array
     {
-        if (in_array($profile, ['OWNER', 'ADMIN'], true)) {
+        if ($profile === 'ADMIN') {
             return array_keys(self::all());
         }
+        $module = match ($profile) {
+            'TICKETING' => 'travel.',
+            'ACCOUNTANT' => 'finance.',
+            'HR' => 'hr.',
+            default => null,
+        };
+        if ($module === null) {
+            return [];
+        }
 
-        return array_keys(array_filter(self::all(), static function (string $label, string $name) use ($profile): bool {
-            if ($name === 'dashboard.view' || $name === 'use-assistant') {
-                return true;
-            }
-            if ($profile === 'ACCOUNTANT') {
-                return str_starts_with($name, 'travel.') || str_starts_with($name, 'hr.') || str_starts_with($name, 'finance.')
-                    || str_starts_with($name, 'marketing.') || in_array($name, ['settings.view', 'settings.company.view', 'settings.company.manage', 'view-financial-ledger', 'manage-financial-ledger', 'manage-visa-pipeline'], true);
-            }
-            if ($profile === 'CLERK') {
-                return str_starts_with($name, 'travel.') || str_starts_with($name, 'marketing.')
-                    || in_array($name, ['hr.view', 'hr.manage', 'hr.leave.view', 'hr.leave.manage', 'hr.claims.view', 'hr.claims.manage', 'hr.attendance.view', 'hr.attendance.manage', 'manage-visa-pipeline'], true);
-            }
-
-            return str_ends_with($name, '.view') && (str_starts_with($name, 'travel.') || str_starts_with($name, 'marketing.')
-                || in_array($name, ['hr.view', 'hr.leave.view', 'hr.claims.view', 'hr.attendance.view'], true));
+        return array_keys(array_filter(self::all(), static function (string $label, string $name) use ($profile, $module): bool {
+            return str_starts_with($name, $module) || in_array($name, ['dashboard.view', 'use-assistant'], true)
+                || ($profile === 'ACCOUNTANT' && in_array($name, ['view-financial-ledger', 'manage-financial-ledger'], true))
+                || ($profile === 'TICKETING' && in_array($name, ['manage-visa-pipeline', 'override-commission'], true));
         }, ARRAY_FILTER_USE_BOTH));
     }
 }

@@ -28,8 +28,8 @@ final class AtlasAdminUserSeeder extends Seeder
             $values = [
                 'email' => self::EMAIL,
                 'name' => 'Ariff',
-                'role' => 'OWNER',
-                'role_id' => Role::query()->where('name', 'OWNER')->sole()->id,
+                'role' => 'ADMIN',
+                'role_id' => Role::query()->where('name', 'ADMIN')->sole()->id,
                 'accountBookId' => $company->id,
                 'active' => true,
                 'updatedAt' => $now,
@@ -51,14 +51,14 @@ final class AtlasAdminUserSeeder extends Seeder
             if ($membership === null) {
                 DB::table('AtlasCompanyMembership')->insert([
                     'id' => (string) Str::uuid(), 'accountBookId' => $company->id,
-                    'userId' => $userId, 'role' => 'OWNER', 'active' => true, 'createdAt' => $now,
+                    'userId' => $userId, 'role' => 'ADMIN', 'active' => true, 'createdAt' => $now,
                 ]);
             } else {
                 DB::table('AtlasCompanyMembership')->where('id', $membership->id)
-                    ->update(['role' => 'OWNER', 'active' => true]);
+                    ->update(['role' => 'ADMIN', 'active' => true]);
             }
         });
 
-        $this->command?->info('The local Atlas owner login is ready. The password is stored as a hash.');
+        $this->command?->info('The local Atlas admin login is ready. The password is stored as a hash.');
     }
 }

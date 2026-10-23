@@ -5,12 +5,16 @@ namespace Tests\Feature;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Assistant\AssistantActorResolver;
+use App\Services\Assistant\AssistantDomainActions;
+use App\Support\AccessPermissions;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class UserAdministrationTest extends TestCase
@@ -85,7 +89,7 @@ class UserAdministrationTest extends TestCase
 
     public function test_admin_can_create_and_update_user_without_resetting_an_unchanged_password(): void
     {
-        $role = Role::query()->where('name', 'CLERK')->sole();
+        $role = Role::query()->where('name', 'TICKETING')->sole();
         $this->post('/users/users', ['name' => 'Sales User', 'email' => 'SALES@example.test', 'role_id' => $role->id,
             'active' => true, 'password' => 'NewPassword123!', 'password_confirmation' => 'NewPassword123!'])
             ->assertRedirect('/users/users')->assertSessionHasNoErrors();
@@ -110,7 +114,7 @@ class UserAdministrationTest extends TestCase
     {
         $this->post('/users/users', [])->assertSessionHasErrors(['name', 'email', 'role_id', 'password']);
         $this->put('/users/users/admin', ['name' => 'Administrator', 'email' => 'admin@atlascrm.com',
-            'role_id' => Role::query()->where('name', 'VIEWER')->sole()->id, 'active' => false])
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id, 'active' => false])
             ->assertSessionHasErrors('role_id');
         $this->assertTrue(User::query()->findOrFail('admin')->active);
     }
@@ -173,27 +177,62 @@ class UserAdministrationTest extends TestCase
         $this->get('/travel/packages/create')->assertForbidden();
     }
 
+    public function test_department_roles_block_other_module_urls_and_assistant_actions(): void
+    {
+        foreach (['TICKETING' => 'leave.apply.v1', 'ACCOUNTANT' => 'booking.confirm.v1', 'HR' => 'payment.record_receipt.v1'] as $name => $action) {
+            $role = Role::query()->where('name', $name)->sole();
+            DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => AccessPermissions::legacyRole($name)]);
+            $user = User::query()->findOrFail('admin');
+            $this->actingAs($user);
+            foreach (array_diff(['travel', 'finance', 'hr', 'settings'], [match ($name) {
+                'TICKETING' => 'travel', 'ACCOUNTANT' => 'finance', 'HR' => 'hr',
+            }]) as $module) {
+                $this->get('/modules/'.$module)->assertForbidden();
+            }
+            $this->get('/users/users')->assertForbidden();
+            $actor = app(AssistantActorResolver::class)->resolve($user->id, 'company');
+            $this->assertTrue($actor->allowsPermission('use-assistant'));
+            try {
+                app(AssistantDomainActions::class)->authorize($action, $actor, []);
+            } catch (HttpException $exception) {
+                $this->assertSame(403, $exception->getStatusCode());
+
+                continue;
+            }
+            $this->fail($name.' must not execute assistant actions for another department.');
+        }
+    }
+
+    public function test_company_membership_resolves_removed_legacy_role_to_ticketing(): void
+    {
+        DB::table('AtlasCompanyMembership')->insert(['id' => 'other-membership', 'userId' => 'admin',
+            'accountBookId' => 'other', 'role' => 'CLERK', 'active' => true]);
+        $this->withSession(['atlas_account_book_id' => 'other'])->get('/travel/packages/create')->assertOk();
+        $this->get('/modules/finance')->assertForbidden();
+        $this->get('/users/users')->assertForbidden();
+    }
+
     public function test_old_settings_user_listing_redirects_to_users(): void
     {
         $this->get('/modules/settings/team')->assertRedirect('/users/users');
     }
 
-    public function test_new_and_updated_permissions_always_include_admin_and_owner(): void
+    public function test_new_and_updated_permissions_always_include_admin(): void
     {
-        $clerk = Role::query()->where('name', 'CLERK')->sole();
+        $clerk = Role::query()->where('name', 'TICKETING')->sole();
         $this->post('/users/permissions', ['name' => 'travel.special.view', 'display_name' => 'View special travel',
             'description' => '', 'role_ids' => [$clerk->id]])->assertRedirect('/users/permissions');
         $permission = Permission::query()->where('name', 'travel.special.view')->sole();
-        $this->assertEqualsCanonicalizing(['ADMIN', 'OWNER', 'CLERK'], $permission->roles()->pluck('name')->all());
+        $this->assertEqualsCanonicalizing(['ADMIN', 'TICKETING'], $permission->roles()->pluck('name')->all());
         $this->get('/users/permissions/'.$permission->id.'/edit')->assertOk();
         $this->put('/users/permissions/'.$permission->id, ['name' => $permission->name, 'display_name' => 'Updated label',
             'description' => '', 'role_ids' => []])->assertRedirect('/users/permissions');
-        $this->assertEqualsCanonicalizing(['ADMIN', 'OWNER'], $permission->roles()->pluck('name')->all());
+        $this->assertEqualsCanonicalizing(['ADMIN'], $permission->roles()->pluck('name')->all());
     }
 
     public function test_non_admin_and_cross_company_access_is_denied(): void
     {
-        DB::table('User')->where('id', 'admin')->update(['role_id' => Role::query()->where('name', 'CLERK')->sole()->id, 'role' => 'CLERK']);
+        DB::table('User')->where('id', 'admin')->update(['role_id' => Role::query()->where('name', 'TICKETING')->sole()->id, 'role' => 'CLERK']);
         DB::table('AtlasCompanyMembership')->where('userId', 'admin')->update(['role' => 'CLERK']);
         $this->actingAs(User::query()->findOrFail('admin'));
         foreach (['users', 'roles', 'permissions'] as $section) {
@@ -210,7 +249,7 @@ class UserAdministrationTest extends TestCase
 
     public function test_removing_module_permission_blocks_direct_module_urls(): void
     {
-        $role = Role::query()->where('name', 'CLERK')->sole();
+        $role = Role::query()->where('name', 'TICKETING')->sole();
         $role->permissions()->sync([]);
         DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => 'CLERK']);
         DB::table('AtlasCompanyMembership')->where('userId', 'admin')->update(['role' => 'CLERK']);

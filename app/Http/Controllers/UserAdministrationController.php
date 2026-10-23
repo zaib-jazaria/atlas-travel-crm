@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Role;
 use App\Models\User;
+use App\Support\AccessPermissions;
 use App\Support\AdministrationAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -86,7 +87,7 @@ class UserAdministrationController extends Controller
             $user->name = trim($data['name']);
             $user->email = $data['email'];
             $user->role_id = $role->id;
-            $user->role = (in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true) ? $role->name : 'VIEWER');
+            $user->role = AccessPermissions::legacyRole($role->name);
             $user->accountBookId = $companyId;
             $user->active = $data['active'];
             if (! empty($data['password'])) {
@@ -94,7 +95,7 @@ class UserAdministrationController extends Controller
             }
             $user->save();
             $membership = DB::table('AtlasCompanyMembership')->where('userId', $user->id)->where('accountBookId', $companyId)->first(['id']);
-            $values = ['role' => (in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true) ? $role->name : 'VIEWER'), 'active' => $data['active']];
+            $values = ['role' => AccessPermissions::legacyRole($role->name), 'active' => $data['active']];
             if ($membership) {
                 DB::table('AtlasCompanyMembership')->where('id', $membership->id)->update($values);
             } else {
