@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Travel\QuoteLinkIssuer;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -17,6 +17,8 @@ use Throwable;
 
 class QuoteAcceptanceController extends Controller
 {
+    public function __construct(private QuoteLinkIssuer $quoteLinks) {}
+
     public function acceptedPdf(Request $request, string $id): Response
     {
         $role = $request->attributes->get('atlas.role');
@@ -82,6 +84,7 @@ class QuoteAcceptanceController extends Controller
             if ($channel === 'whatsapp') {
                 // WhatsApp click-to-chat requires a staff member to press Send in WhatsApp.
                 $prepared[] = $channel;
+
                 continue;
             }
 
@@ -109,61 +112,10 @@ class QuoteAcceptanceController extends Controller
     /** @param array{customerEmail?: ?string, customerPhone?: ?string}|null $contact */
     public function issue(Request $request, string $id, ?array $contact = null): string
     {
-        abort_if($request->attributes->get('atlas.role') === 'VIEWER', 403);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-        DB::transaction(function () use ($request, $companyId, $id, $token, $contact): void {
-            $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)
-                ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
-                ->lockForUpdate()->first();
-            abort_unless($booking, 404);
-            if ($booking->status !== 'QUOTED') {
-                throw ValidationException::withMessages(['booking' => 'Only an open quotation can be sent for acceptance.']);
-            }
-            $latestQuote = DB::table('TravelQuoteRevision')->where('bookingId', $id)->orderByDesc('version')->first(['status']);
-            if ($latestQuote?->status === 'ACCEPTED') {
-                throw ValidationException::withMessages(['booking' => 'The customer has already accepted this quotation. Confirm the booking instead.']);
-            }
-            $customer = DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $booking->customerId)->first();
-            $package = DB::table('TravelPackage')->where('accountBookId', $companyId)->where('id', $booking->packageId)->first();
-            $departure = $booking->departureId ? DB::table('TravelDeparture')->where('accountBookId', $companyId)->where('id', $booking->departureId)->first() : null;
-            $company = $this->companyDetails($companyId, $request->attributes->get('atlas.company')->name);
-            abort_unless($customer && $package, 404);
-            if ($contact !== null) {
-                $contactUpdate = ['updatedAt' => now()];
-                if (array_key_exists('customerEmail', $contact)) {
-                    $customer->email = $contact['customerEmail'];
-                    $contactUpdate['email'] = $customer->email;
-                }
-                if (array_key_exists('customerPhone', $contact)) {
-                    $customer->phone = $contact['customerPhone'];
-                    $contactUpdate['phone'] = $customer->phone;
-                }
-                DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $customer->id)->update($contactUpdate);
-            }
-            $latest = DB::table('TravelQuoteRevision')->where('bookingId', $id)->max('version') ?? 0;
-            DB::table('TravelQuoteRevision')->where('bookingId', $id)->whereIn('status', ['SENT', 'LINK_READY'])->update(['status' => 'SUPERSEDED']);
-            DB::table('TravelQuoteRevision')->insert([
-                'id' => (string) Str::uuid(), 'bookingId' => $id, 'version' => $latest + 1,
-                'tokenHash' => hash('sha256', $token), 'status' => 'LINK_READY',
-                'snapshot' => json_encode([
-                    'reference' => $booking->reference, 'customerName' => $customer->name,
-                    'customerEmail' => $customer->email, 'customerPhone' => $customer->phone,
-                    'packageName' => $package->name, 'destination' => $package->destination,
-                    'departureDate' => $departure?->departureDate ?? $booking->requestedDepartureDate,
-                    'travelers' => $booking->travelers,
-                    'unitPrice' => round((float) $booking->listUnitPrice - (float) $booking->discountPerTraveler, 2),
-                    'extras' => is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems,
-                    'total' => (float) $booking->total, 'currency' => 'MYR',
-                    'specialRequirements' => $package->specialRequirements,
-                    'issuedAt' => now()->toIso8601String(),
-                    'company' => $company,
-                ], JSON_THROW_ON_ERROR),
-                'expiresAt' => now()->addDays(7), 'createdById' => $request->user()->id, 'createdAt' => now(),
-            ]);
-        });
+        $result = $this->quoteLinks->issue($companyId, $request->attributes->get('atlas.role'), $request->user()->id, $id, $contact);
 
-        return rtrim((string) config('atlas.public_url'), '/').route('quotes.public', ['token' => $token], false);
+        return $result['url'];
     }
 
     public function show(string $token): InertiaResponse

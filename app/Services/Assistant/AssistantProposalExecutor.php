@@ -74,9 +74,14 @@ final class AssistantProposalExecutor
                     'started_at' => $now, 'finished_at' => now(), 'created_at' => $now, 'updated_at' => now(),
                 ]);
                 DB::table('atlas_ai_proposals')->where('id', $proposalId)->update(['status' => $partial ? 'FAILED' : 'SUCCEEDED', 'updated_at' => now()]);
+                $content = $partial
+                    ? 'The booking was confirmed, but its Finance invoice needs attention.'
+                    : ($proposal->action_name === 'booking.share_quote_whatsapp.v1'
+                        ? 'The quotation link is ready. Open WhatsApp below and press Send to deliver it to the customer.'
+                        : 'Approved action completed.');
                 DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $proposal->conversation_id,
-                    'role' => 'assistant', 'content' => $partial ? 'The booking was confirmed, but its Finance invoice needs attention.' : 'Approved action completed.',
-                    'status' => $partial ? 'FAILED' : 'COMPLETED', 'response_metadata' => json_encode(['proposal_id' => $proposalId, 'execution_id' => DB::table('atlas_ai_executions')->where('proposal_id', $proposalId)->value('id'), 'result' => $result]),
+                    'role' => 'assistant', 'content' => $content,
+                    'status' => $partial ? 'FAILED' : 'COMPLETED', 'response_metadata' => json_encode(['proposal_id' => $proposalId, 'action_name' => $proposal->action_name, 'execution_id' => DB::table('atlas_ai_executions')->where('proposal_id', $proposalId)->value('id'), 'result' => $result]),
                     'created_at' => now(), 'updated_at' => now()]);
             }, 3);
         } catch (Throwable $exception) {

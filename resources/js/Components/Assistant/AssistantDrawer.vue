@@ -44,6 +44,7 @@ const editingProposal = ref<string | null>(null);
 const editedArguments = ref<Record<string, unknown>>({});
 const triggerButton = ref<HTMLButtonElement | null>(null);
 const closeButton = ref<HTMLButtonElement | null>(null);
+const whatsappMarkedSent = ref<string[]>([]);
 const busy = computed(() => sending.value || messages.value.some((message) => ['QUEUED', 'PROCESSING'].includes(message.status)));
 
 function csrfToken(): string {
@@ -225,6 +226,25 @@ function dataSections(metadata: Record<string, unknown> | null | undefined): Arr
 
         return { key, title, rows, value };
     });
+}
+
+function quoteWhatsAppResult(message: Message): Record<string, unknown> | null {
+    if (message.metadata?.action_name !== 'booking.share_quote_whatsapp.v1') return null;
+    const result = message.metadata.result;
+    return result && typeof result === 'object' && !Array.isArray(result) ? result as Record<string, unknown> : null;
+}
+
+async function markQuoteWhatsAppSent(message: Message): Promise<void> {
+    const result = quoteWhatsAppResult(message);
+    if (!result || typeof result.booking_id !== 'string' || typeof result.quote_token !== 'string') return;
+    try {
+        await request(`/travel/bookings/${result.booking_id}/quote-link/mark-sent`, {
+            method: 'POST', body: JSON.stringify({ quoteToken: result.quote_token }),
+        });
+        whatsappMarkedSent.value = [...new Set([...whatsappMarkedSent.value, message.id])];
+    } catch (error) {
+        errorMessage.value = (error as Error).message;
+    }
 }
 
 function dataColumns(rows: Array<Record<string, unknown>>): string[] {
@@ -410,6 +430,14 @@ onBeforeUnmount(() => {
                                     </section>
                                 </div>
                             </div>
+                            <section v-if="quoteWhatsAppResult(message)" class="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+                                <p class="text-sm font-semibold text-slate-900">Quotation ready to share</p>
+                                <p class="mt-1 text-xs text-slate-600">Booking {{ quoteWhatsAppResult(message)?.booking_reference }} · Link expires in 7 days. Open WhatsApp and press Send to deliver it.</p>
+                                <a v-if="typeof quoteWhatsAppResult(message)?.whatsapp_url === 'string'" :href="String(quoteWhatsAppResult(message)?.whatsapp_url)" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">Open WhatsApp</a>
+                                <a v-if="typeof quoteWhatsAppResult(message)?.quote_url === 'string'" :href="String(quoteWhatsAppResult(message)?.quote_url)" target="_blank" rel="noopener noreferrer" class="ml-2 mt-3 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Preview customer quote</a>
+                                <button v-if="!whatsappMarkedSent.includes(message.id)" type="button" class="ml-2 mt-3 rounded-lg border border-emerald-300 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50" @click="markQuoteWhatsAppSent(message)">I sent it in WhatsApp</button>
+                                <span v-else class="ml-2 text-sm font-medium text-emerald-800">Marked as sent</span>
+                            </section>
                             <div v-if="message.attachments?.length" class="text-xs text-slate-500">Attached: {{ message.attachments.map((item) => item.original_name).join(', ') }}</div>
                             <section v-if="message.proposal" class="rounded-2xl border border-atlas-200 bg-white p-4 shadow-sm" :aria-label="proposalTitle(message.proposal)">
                                 <div class="flex items-start justify-between gap-3">

@@ -57,6 +57,25 @@ final class AssistantInterpretationService
                 ->map(fn (object $entry): array => ['role' => $entry->role, 'content' => $entry->content])
                 ->values()
                 ->all();
+            $context['recent_successful_actions'] = DB::table('atlas_ai_executions as execution')
+                ->join('atlas_ai_proposals as proposal', 'proposal.id', '=', 'execution.proposal_id')
+                ->where('proposal.conversation_id', $message->conversation_id)
+                ->where('execution.status', 'SUCCEEDED')
+                ->whereIn('proposal.action_name', ['booking.create_quote.v1', 'booking.share_quote_whatsapp.v1'])
+                ->orderByDesc('execution.finished_at')->limit(5)->get(['proposal.action_name', 'execution.result'])
+                ->map(function (object $entry): array {
+                    $result = is_string($entry->result) ? json_decode($entry->result, true) : $entry->result;
+                    if (! is_array($result)) {
+                        return [];
+                    }
+
+                    return [
+                        'action' => $entry->action_name,
+                        'bookingReference' => $result['reference'] ?? $result['booking_reference'] ?? null,
+                        'status' => $result['status'] ?? null,
+                    ];
+                })->filter(fn (array $entry): bool => is_string($entry['bookingReference'] ?? null) && $entry['bookingReference'] !== '')
+                ->values()->all();
             $generated = $this->model->interpret($message->content, $context);
             $this->usageBudget->settle($usageId, $generated['usage']);
             $usageSettled = true;
