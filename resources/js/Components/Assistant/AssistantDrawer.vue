@@ -183,8 +183,27 @@ function proposalTitle(proposal: Proposal): string {
 
 function pretty(value: unknown): string {
     if (value === null || value === undefined || value === '') return '—';
-    if (typeof value === 'object') return JSON.stringify(value);
+    if (Array.isArray(value)) {
+        if (value.length === 0) return 'None';
+
+        return value.map((item, index) => {
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+                const details = Object.entries(item as Record<string, unknown>).map(([key, entry]) => `${humanize(key)}: ${pretty(entry)}`).join(' · ');
+                return `${index + 1}. ${details}`;
+            }
+
+            return String(item);
+        }).join('\n');
+    }
+    if (typeof value === 'object') {
+        return Object.entries(value as Record<string, unknown>).map(([key, entry]) => `${humanize(key)}: ${pretty(entry)}`).join('\n');
+    }
+
     return String(value);
+}
+
+function editValue(value: unknown): string {
+    return value && typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value ?? '');
 }
 
 function humanize(value: string): string {
@@ -197,7 +216,9 @@ function dataSections(metadata: Record<string, unknown> | null | undefined): Arr
     const actionName = String(metadata?.action_name ?? '');
 
     return Object.entries(data as Record<string, unknown>).map(([key, value]) => {
-        const rows = Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => item !== null && typeof item === 'object' && !Array.isArray(item)) : [];
+        const rows = Array.isArray(value)
+            ? value.map((item) => item !== null && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : { value: item })
+            : [];
         const title = actionName === 'payment.outstanding.v1' && key === 'payments'
             ? 'Outstanding invoices'
             : humanize(key);
@@ -230,6 +251,10 @@ function dataCell(value: unknown, key: string, row: Record<string, unknown>, act
         return Number.isFinite(amount)
             ? new Intl.NumberFormat('en-MY', { style: 'currency', currency }).format(amount)
             : String(value);
+    }
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        const date = new Date(`${value}T00:00:00`);
+        if (!Number.isNaN(date.getTime())) return new Intl.DateTimeFormat('en-MY', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
     }
     if (typeof value === 'object') return Array.isArray(value) ? value.join(', ') : '—';
 
@@ -352,7 +377,7 @@ onBeforeUnmount(() => {
                     <header class="flex items-start justify-between border-b border-slate-200 px-5 py-4">
                         <div>
                             <h2 id="assistant-title" class="text-lg font-semibold text-slate-900">Atlas Assistant</h2>
-                            <p class="mt-1 text-xs text-slate-500">Ask about bookings, payments or leave. Changes wait for your review.</p>
+                            <p class="mt-1 text-xs text-slate-500">Ask about any MyAtlas module. Changes wait for your review.</p>
                             <p v-if="usage" class="mt-1 text-xs text-slate-500">Shared company budget · {{ usage.month_label }}: {{ money(usage.company_used_myr) }} of {{ money(usage.budget_myr) }} used ({{ money(usage.company_remaining_myr) }} left) · You: {{ money(usage.user_used_myr) }}</p>
                         </div>
                         <div class="flex items-center gap-2">
@@ -365,7 +390,7 @@ onBeforeUnmount(() => {
                     </header>
                     <div v-if="!enabled" class="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">Assistant unavailable. An administrator must configure the provider, key and company usage budget.</div>
                     <div ref="messageList" class="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-5" aria-live="polite">
-                        <p v-if="messages.length === 0" class="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600">Try “Show leave requests waiting for me” or “Find booking AT-2026-1234”. You can write in English or Bahasa Malaysia.</p>
+                        <p v-if="messages.length === 0" class="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600">Ask about MyAtlas Travel, Finance, Bank, HR, Atlas Marketing, Users or Settings. For example: “Show leave requests waiting for me” or “Find booking AT-2026-1234”. You can write in English or Bahasa Malaysia.</p>
                         <article v-for="message in messages" :key="message.id" class="space-y-3" :class="message.role === 'user' ? 'ml-8' : 'mr-4'">
                             <div class="rounded-2xl px-4 py-3 text-sm leading-6" :class="message.role === 'user' ? 'bg-atlas-700 text-white' : 'border border-slate-200 bg-white text-slate-800'">
                                 <p class="whitespace-pre-wrap">{{ message.content }}</p>
@@ -406,7 +431,7 @@ onBeforeUnmount(() => {
                                 <div v-if="editingProposal === message.proposal.id" class="mt-4 space-y-2 rounded-xl bg-slate-50 p-3">
                                     <label v-for="(value, key) in editedArguments" :key="key" class="block text-xs font-medium capitalize text-slate-600">
                                         {{ String(key).replaceAll('_', ' ') }}
-                                        <textarea v-if="typeof value === 'object'" :value="pretty(value)" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" @input="setEditedArgument(String(key), $event)" />
+                                        <textarea v-if="typeof value === 'object'" :value="editValue(value)" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" @input="setEditedArgument(String(key), $event)" />
                                         <input v-else :value="String(value ?? '')" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" :type="typeof value === 'number' ? 'number' : 'text'" @input="setEditedArgument(String(key), $event)">
                                     </label>
                                     <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs" @click="editingProposal = null">Cancel</button><button type="button" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white" @click="saveEdits(message.proposal)">Update proposal</button></div>

@@ -40,25 +40,30 @@ final class AssistantInterpretationService
             $usageSettled = true;
             $response = $this->validateResponse($generated['response']);
             $actionName = $response['action_name'];
-            if ($actionName === 'assistant.unsupported.v1') {
-                $this->complete($message, 'I can help with MyAtlas bookings, payments, and leave requests. Please ask about one of those areas.', [
-                    'intent' => 'unsupported',
-                    'action_name' => $actionName,
-                ]);
-
-                return;
-            }
             try {
                 $action = $this->actions->get($actionName);
             } catch (\InvalidArgumentException) {
                 $action = $this->actions->get('assistant.unsupported.v1');
                 $actionName = $action->name();
             }
+            if ($actionName === 'assistant.unsupported.v1') {
+                $this->complete($message, 'I can help with the modules available in MyAtlas, including Travel, Finance, Bank, HR, Atlas Marketing, Users and Settings. Please ask a question related to MyAtlas.', [
+                    'intent' => 'unsupported',
+                    'action_name' => $actionName,
+                ]);
+
+                return;
+            }
             if ($response['schema_version'] !== $action->schemaVersion()) {
                 throw new \UnexpectedValueException('The model returned an unsupported action schema version.');
             }
             $action->authorize($actor, $response['arguments']);
             if (! $action->mutates()) {
+                if ($actionName === 'assistant.help.v1') {
+                    $this->complete($message, $response['reply'], ['intent' => $response['intent'], 'action_name' => $actionName]);
+
+                    return;
+                }
                 $data = $action->read($actor, $response['arguments']);
                 $this->complete($message, $response['reply'], ['data' => $data, 'intent' => $response['intent'], 'action_name' => $actionName]);
 
