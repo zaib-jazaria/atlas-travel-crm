@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\InterpretAssistantMessage;
+use App\Services\Assistant\AssistantUsageBudget;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,12 +13,13 @@ use Illuminate\Validation\ValidationException;
 
 final class AssistantConversationController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, AssistantUsageBudget $usageBudget): JsonResponse
     {
         $rows = DB::table('atlas_ai_conversations')->where('account_book_id', $request->attributes->get('atlas.company')->id)
             ->where('user_id', $request->user()->id)->orderByDesc('updated_at')->limit(30)->get(['id', 'title', 'status', 'updated_at']);
 
-        return response()->json(['conversations' => $rows, 'available' => (bool) config('assistant.enabled')]);
+        return response()->json(['conversations' => $rows, 'available' => (bool) config('assistant.enabled'),
+            'usage' => $usageBudget->summary($request->attributes->get('atlas.company')->id, $request->user()->id)]);
     }
 
     public function store(Request $request): JsonResponse

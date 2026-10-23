@@ -13,7 +13,7 @@ final class InterpretAssistantMessage implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 45;
+    public int $timeout = 55;
 
     public int $tries = 2;
 

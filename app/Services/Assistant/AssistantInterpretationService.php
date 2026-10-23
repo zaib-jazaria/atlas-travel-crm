@@ -27,14 +27,17 @@ final class AssistantInterpretationService
             return;
         }
         DB::table('atlas_ai_messages')->where('id', $messageId)->update(['status' => 'PROCESSING', 'updated_at' => now()]);
+        $usageId = null;
+        $usageSettled = false;
         try {
             $actor = $this->actors->resolve($message->user_id, $message->account_book_id);
-            if (! config('assistant.enabled') || config('assistant.provider') !== 'gemini' || ! config('assistant.api_key')) {
+            if (! config('assistant.enabled') || config('assistant.provider') !== 'openai' || ! config('services.openai.api_key')) {
                 throw new \RuntimeException('Atlas Assistant is currently unavailable.');
             }
             $usageId = $this->usageBudget->reserve($actor, $message->conversation_id);
             $generated = $this->model->interpret($message->content, $this->context->build($actor, $message->content));
             $this->usageBudget->settle($usageId, $generated['usage']);
+            $usageSettled = true;
             $response = $this->validateResponse($generated['response']);
             $actionName = $response['action_name'];
             try {
@@ -82,10 +85,15 @@ final class AssistantInterpretationService
             ]);
             $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $response['reply']);
             $this->complete($message, $reply, ['intent' => $response['intent'], 'action_name' => $actionName, 'proposal_id' => $proposalId]);
+        } catch (AssistantBudgetExceededException $exception) {
+            $this->fail($message, $exception->getMessage());
         } catch (ValidationException $exception) {
             $detail = collect($exception->errors())->flatten()->first();
             $this->fail($message, is_string($detail) ? $detail : 'Please check the request details and try again.');
         } catch (Throwable $exception) {
+            if (is_string($usageId) && ! $usageSettled) {
+                $this->usageBudget->release($usageId);
+            }
             report($exception);
             if (app()->environment('testing')) {
                 throw $exception;

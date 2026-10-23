@@ -11,7 +11,8 @@ final class AssistantContextBuilder
     {
         $term = trim(preg_replace('/[^\pL\pN@._ -]/u', ' ', $message) ?? '');
         $like = '%'.mb_substr($term, 0, 80).'%';
-        $context = ['timezone' => 'Asia/Kuala_Lumpur', 'role' => $actor->role, 'actions' => app(AssistantActionRegistry::class)->names()];
+        $context = ['company_id' => $actor->companyId, 'timezone' => 'Asia/Kuala_Lumpur', 'role' => $actor->role,
+            'actions' => app(AssistantActionRegistry::class)->names()];
 
         if (in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true) && $actor->allowsPermission('travel.bookings.view')) {
             $context['booking_candidates'] = DB::table('TravelBooking as booking')

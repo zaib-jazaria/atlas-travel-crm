@@ -4,8 +4,8 @@ namespace App\Providers;
 
 use App\Models\User;
 use App\Policies\AtlasAccessPolicy;
-use App\Services\Assistant\GeminiModelClient;
 use App\Services\Assistant\ModelClient;
+use App\Services\Assistant\OpenAiResponsesModelClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -19,7 +19,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(ModelClient::class, GeminiModelClient::class);
+        $this->app->bind(ModelClient::class, OpenAiResponsesModelClient::class);
     }
 
     /**

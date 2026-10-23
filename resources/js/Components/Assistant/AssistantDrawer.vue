@@ -24,6 +24,7 @@ type Message = {
     attachments?: Array<{ id: string; original_name: string; mime_type: string }>;
 };
 type Conversation = { id: string; title?: string | null; status: string };
+type Usage = { budget_myr: number; company_used_myr: number; company_remaining_myr: number; user_used_myr: number; month_label: string };
 
 const props = defineProps<{ enabled: boolean }>();
 const open = ref(false);
@@ -31,6 +32,7 @@ const loading = ref(false);
 const sending = ref(false);
 const errorMessage = ref('');
 const conversations = ref<Conversation[]>([]);
+const usage = ref<Usage | null>(null);
 const conversationId = ref('');
 const messages = ref<Message[]>([]);
 const draft = ref('');
@@ -62,8 +64,13 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 async function loadConversations(): Promise<void> {
-    const result = await request<{ conversations: Conversation[] }>('/assistant/conversations');
+    const result = await request<{ conversations: Conversation[]; usage: Usage }>('/assistant/conversations');
     conversations.value = result.conversations;
+    usage.value = result.usage;
+}
+
+function money(amount: number): string {
+    return new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR' }).format(amount);
 }
 
 async function openDrawer(): Promise<void> {
@@ -297,6 +304,7 @@ onBeforeUnmount(() => {
                         <div>
                             <h2 id="assistant-title" class="text-lg font-semibold text-slate-900">Atlas Assistant</h2>
                             <p class="mt-1 text-xs text-slate-500">Ask about bookings, payments or leave. Changes wait for your review.</p>
+                            <p v-if="usage" class="mt-1 text-xs text-slate-500">Shared company budget · {{ usage.month_label }}: {{ money(usage.company_used_myr) }} of {{ money(usage.budget_myr) }} used ({{ money(usage.company_remaining_myr) }} left) · You: {{ money(usage.user_used_myr) }}</p>
                         </div>
                         <div class="flex items-center gap-2">
                             <select v-model="conversationId" aria-label="Select conversation" class="max-w-36 rounded-lg border border-slate-200 px-2 py-2 text-xs" @change="selectConversation(conversationId)">
