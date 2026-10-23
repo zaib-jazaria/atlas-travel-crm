@@ -32,7 +32,9 @@ return [
     |
     */
 
-    'lifetime' => (int) env('SESSION_LIFETIME', 10),
+    'lifetime' => (int) env('SESSION_LIFETIME', env('APP_ENV') === 'local' ? 10080 : 10),
+
+    'idle_logout_minutes' => (int) env('SESSION_IDLE_LOGOUT_MINUTES', env('APP_ENV') === 'local' ? 0 : 10),
 
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 

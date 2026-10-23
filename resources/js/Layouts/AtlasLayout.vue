@@ -13,7 +13,7 @@ const searchOpen = ref(false);
 const searchInput = ref<HTMLInputElement | null>(null);
 const mainNavigation = ref<HTMLElement | null>(null);
 let navigationSaveFrame: number | null = null;
-const inactivityTimeoutMs = 10 * 60 * 1000;
+const inactivityTimeoutMs = Math.max(0, page.props.atlas.inactivityTimeoutMinutes ?? 10) * 60 * 1000;
 const activityStorageKey = `atlas.last-activity.${page.props.auth.user?.id ?? 'guest'}`;
 let inactivityTimer: number | null = null;
 let lastActivityAt = Date.now();
@@ -37,6 +37,7 @@ function handleSearchShortcut(event: KeyboardEvent) {
     }
 }
 function scheduleInactivityLogout(activityAt = lastActivityAt) {
+    if (inactivityTimeoutMs === 0) return;
     if (inactivityTimer !== null) {
         window.clearTimeout(inactivityTimer);
     }
@@ -159,7 +160,7 @@ function restoreNavigationState() {
 onMounted(() => {
     window.addEventListener('keydown', handleSearchShortcut);
     restoreNavigationState();
-    if (page.props.auth.user) {
+    if (page.props.auth.user && inactivityTimeoutMs > 0) {
         window.addEventListener('pointerdown', recordUserActivity, { passive: true });
         window.addEventListener('pointermove', handlePointerActivity, { passive: true });
         window.addEventListener('keydown', recordUserActivity, { passive: true });

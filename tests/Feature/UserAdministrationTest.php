@@ -87,6 +87,17 @@ class UserAdministrationTest extends TestCase
         }
     }
 
+    public function test_disabled_inactivity_logout_is_shared_and_explicit_logout_still_works(): void
+    {
+        config(['session.idle_logout_minutes' => 0]);
+        $this->get('/users/users')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('atlas.inactivityTimeoutMinutes', 0));
+        $this->assertAuthenticated();
+        $this->post('/logout')->assertRedirect('/login');
+        $this->assertGuest();
+        $this->get('/users/users')->assertRedirect('/login');
+    }
+
     public function test_admin_can_create_and_update_user_without_resetting_an_unchanged_password(): void
     {
         $role = Role::query()->where('name', 'TICKETING')->sole();

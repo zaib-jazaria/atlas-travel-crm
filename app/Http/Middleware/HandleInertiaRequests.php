@@ -34,6 +34,7 @@ class HandleInertiaRequests extends Middleware
                 'permissions' => fn () => $request->attributes->get('atlas.permissions'),
                 'canManageUsers' => fn (): bool => AdministrationAccess::allows($request),
                 'assistantEnabled' => (bool) config('assistant.enabled'),
+                'inactivityTimeoutMinutes' => max(0, (int) config('session.idle_logout_minutes')),
             ],
             'flash' => [
                 'success' => fn (): ?string => $request->session()->get('success'),
