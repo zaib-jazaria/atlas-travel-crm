@@ -35,8 +35,29 @@ final class AssistantInterpretationService
             if (! config('assistant.enabled') || config('assistant.provider') !== 'openai' || ! config('services.openai.api_key')) {
                 throw new \RuntimeException('Atlas Assistant is currently unavailable.');
             }
+            if ($this->isAmbiguousPendingWork($message->content)) {
+                $reply = $language === 'ms'
+                    ? 'Maksud anda permohonan cuti yang menunggu kelulusan, invois tertunggak, atau tugasan lain dalam MyAtlas? Beritahu saya modul yang ingin disemak.'
+                    : 'Do you mean leave requests awaiting approval, outstanding invoices, or another pending item in MyAtlas? Tell me which module you want checked.';
+                $this->complete($message, $reply, ['intent' => 'pending_scope_clarification', 'action_name' => 'assistant.help.v1']);
+
+                return;
+            }
             $usageId = $this->usageBudget->reserve($actor, $message->conversation_id);
-            $generated = $this->model->interpret($message->content, $this->context->build($actor, $message->content));
+            $context = $this->context->build($actor, $message->content);
+            $context['recent_conversation'] = DB::table('atlas_ai_messages')
+                ->where('conversation_id', $message->conversation_id)
+                ->where('id', '!=', $messageId)
+                ->whereIn('role', ['user', 'assistant'])
+                ->where('status', 'COMPLETED')
+                ->orderByDesc('created_at')
+                ->limit(8)
+                ->get(['role', 'content'])
+                ->reverse()
+                ->map(fn (object $entry): array => ['role' => $entry->role, 'content' => $entry->content])
+                ->values()
+                ->all();
+            $generated = $this->model->interpret($message->content, $context);
             $this->usageBudget->settle($usageId, $generated['usage']);
             $usageSettled = true;
             $response = $this->validateResponse($generated['response']);
@@ -194,6 +215,15 @@ final class AssistantInterpretationService
         $englishCount = count(array_intersect($tokens, $englishMarkers));
 
         return $malayCount > 0 && $malayCount >= $englishCount ? 'ms' : 'en';
+    }
+
+    private function isAmbiguousPendingWork(string $message): bool
+    {
+        $hasPendingTerm = preg_match('/\b(pending|awaiting|waiting|unresolved|tertangguh|menunggu|belum\s+selesai)\b/iu', $message) === 1;
+        $hasGenericWorkTerm = preg_match('/\b(work|task|tasks|item|items|things|kerja|tugasan|perkara)\b/iu', $message) === 1;
+        $hasSpecificModule = preg_match('/\b(leave|cuti|claim|tuntutan|invoice|invois|payment|bayaran|booking|tempahan|quote|quotation|payroll|gaji|attendance|kehadiran|finance|kewangan|bank|travel|perjalanan|marketing|inventory|stok|order|pesanan)\b/iu', $message) === 1;
+
+        return $hasPendingTerm && $hasGenericWorkTerm && ! $hasSpecificModule;
     }
 
     private function requiredPermission(string $action): string
