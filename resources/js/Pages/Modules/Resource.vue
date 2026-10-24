@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import CustomerFeatureTabs from '@/Components/Finance/CustomerFeatureTabs.vue';
 
 const props = defineProps<{
     module: string;
@@ -26,6 +27,11 @@ const props = defineProps<{
 
 const query = ref(props.search);
 const employeeRegister = props.module === 'hr' && props.resource === 'employees';
+const customerFinanceTab = computed<'customers' | 'invoices' | 'receipt-payment' | null>(() => {
+    if (props.module !== 'finance') return null;
+    if (props.resource === 'customers' || props.resource === 'invoices') return props.resource;
+    return props.resource === 'receipts' ? 'receipt-payment' : null;
+});
 const attendanceForm = useForm({ note: '', mode: 'WORK', shiftStart: '', shiftEnd: '' });
 
 function submitAttendance() {
@@ -78,6 +84,7 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
 
 <template>
     <AtlasLayout>
+        <CustomerFeatureTabs v-if="customerFinanceTab" :active="customerFinanceTab" />
         <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
                 <template v-if="employeeRegister">
@@ -100,7 +107,7 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
             <Link v-if="canManageEmployees && !employeeRegister" href="/hr/employees/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Add employee</Link>
             <Link v-if="canManageEmployees && !employeeRegister" href="/hr/employees/import" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700">Import employees</Link>
             <Link v-if="module === 'finance' && ['invoices', 'supplier-bills'].includes(resource)" :href="`/finance/${resource}/create`" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">{{ resource === 'invoices' ? 'New invoice' : 'New supplier bill' }}</Link>
-            <Link v-if="module === 'finance' && resource === 'receipts'" href="/finance/payments/create/customer" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Record customer payment</Link>
+            <Link v-if="module === 'finance' && resource === 'receipts'" href="/finance/payments/create/customer" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Record receipt payment</Link>
             <Link v-if="module === 'finance' && resource === 'supplier-payments'" href="/finance/payments/create/supplier" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Record supplier payment</Link>
             <Link v-if="module === 'hr' && resource === 'leave'" href="/hr/leave/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Apply for leave</Link>
             <Link v-if="module === 'hr' && resource === 'claims'" href="/hr/claims/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Submit claim</Link>

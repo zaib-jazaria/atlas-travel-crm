@@ -187,7 +187,7 @@ const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['bookings', 'Bookings'], ['payments', 'Receipt'], ['passengers', 'Passengers'], ['tour-load', 'Tour Load'], ['commissions', 'Commissions'], ['reminders', 'Reminders'], ['packages', 'Packages'], ['departures', 'Departures'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
-    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['invoices', 'Invoices'], ['receipts', 'Customer payments'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['adjustments', 'Credit & debit notes'], ['recurring', 'Recurring invoices'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
+    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory'], ['orders', 'Sales & purchase orders']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
@@ -212,6 +212,15 @@ function visibleItems(moduleKey: string, items: string[][]): string[][] {
     const role = page.props.atlas.role;
     const permissions = page.props.atlas.permissions;
     if (permissions) {
+        if (moduleKey === 'finance') {
+            const customerFinancePermissions = ['customers', 'invoices', 'receipts', 'adjustments', 'recurring'];
+            const hasCustomerFinanceAccess = customerFinancePermissions.some((resource) => permissions.includes(`finance.${resource}.view`) || permissions.includes(`finance.${resource}.manage`));
+
+            return items.filter(([key]) => key === 'customers'
+                ? hasCustomerFinanceAccess
+                : permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
+        }
+
         return items.filter(([key]) => permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
     }
     if (moduleKey === 'hr' && !['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '')) return items.filter(([key]) => ['leave', 'claims', 'attendance'].includes(key));
@@ -222,6 +231,14 @@ function visibleItems(moduleKey: string, items: string[][]): string[][] {
 
 function moduleHref(moduleKey: string, key: string): string {
     if (moduleKey === 'users') return `/users/${key}`;
+    if (moduleKey === 'finance' && key === 'customers') {
+        const permissions = page.props.atlas.permissions;
+        if (!permissions?.length || permissions.includes('finance.customers.view') || permissions.includes('finance.customers.manage')) return '/modules/finance/customers';
+        if (permissions.includes('finance.invoices.view') || permissions.includes('finance.invoices.manage')) return '/modules/finance/invoices';
+        if (permissions.includes('finance.receipts.view') || permissions.includes('finance.receipts.manage')) return '/modules/finance/receipts';
+        if (permissions.includes('finance.adjustments.view') || permissions.includes('finance.adjustments.manage')) return '/finance/adjustments';
+        return '/finance/recurring-invoices';
+    }
     if (moduleKey === 'hr' && key === 'payroll') return '/hr/payroll';
     if (moduleKey === 'settings' && key === 'company') return '/settings/company-profile';
     const travelPaths: Record<string, string> = {
@@ -239,6 +256,14 @@ function moduleHref(moduleKey: string, key: string): string {
 
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
+    if (moduleKey === 'finance' && key === 'customers') {
+        return [
+            '/modules/finance/customers', '/modules/finance/invoices', '/modules/finance/receipts',
+            '/finance/parties/customers', '/finance/invoices/', '/finance/receipts/',
+            '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/adjustments', '/finance/recurring-invoices',
+        ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`));
+    }
+
     if (moduleKey === 'users') return currentPath.value === href || currentPath.value.startsWith(`${href}/`);
     if (moduleKey === 'travel') {
         if (key === 'packages') {

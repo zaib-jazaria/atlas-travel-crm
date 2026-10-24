@@ -15,7 +15,7 @@ class FinanceDocumentController extends Controller
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         $definitions = [
             'invoices' => ['title' => 'Customer invoice', 'table' => 'CustomerInvoice', 'partyTable' => 'Customer', 'partyKey' => 'customerId', 'lineTable' => 'CustomerInvoiceLine', 'applicationTable' => 'CustomerPaymentApplication', 'relatedTable' => 'CustomerPayment', 'relatedKey' => 'paymentId'],
-            'receipts' => ['title' => 'Customer payment', 'table' => 'CustomerPayment', 'partyTable' => 'Customer', 'partyKey' => 'customerId', 'lineTable' => null, 'applicationTable' => 'CustomerPaymentApplication', 'relatedTable' => 'CustomerInvoice', 'relatedKey' => 'invoiceId'],
+            'receipts' => ['title' => 'Receipt payment', 'table' => 'CustomerPayment', 'partyTable' => 'Customer', 'partyKey' => 'customerId', 'lineTable' => null, 'applicationTable' => 'CustomerPaymentApplication', 'relatedTable' => 'CustomerInvoice', 'relatedKey' => 'invoiceId'],
             'supplier-bills' => ['title' => 'Supplier bill', 'table' => 'SupplierInvoice', 'partyTable' => 'Supplier', 'partyKey' => 'supplierId', 'lineTable' => 'SupplierInvoiceLine', 'applicationTable' => 'SupplierPaymentApplication', 'relatedTable' => 'SupplierPayment', 'relatedKey' => 'paymentId'],
             'supplier-payments' => ['title' => 'Supplier payment', 'table' => 'SupplierPayment', 'partyTable' => 'Supplier', 'partyKey' => 'supplierId', 'lineTable' => null, 'applicationTable' => 'SupplierPaymentApplication', 'relatedTable' => 'SupplierInvoice', 'relatedKey' => 'invoiceId'],
         ];

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import CustomerFeatureTabs from '@/Components/Finance/CustomerFeatureTabs.vue';
 
 const props = defineProps<{
     kind: string;
@@ -34,6 +35,8 @@ function voidInvoice() {
 <template>
     <AtlasLayout>
         <div class="mx-auto max-w-5xl">
+            <CustomerFeatureTabs v-if="kind === 'invoices'" active="invoices" />
+            <CustomerFeatureTabs v-else-if="kind === 'receipts'" active="receipt-payment" />
             <Link :href="`/modules/finance/${kind}`" class="text-sm font-medium text-atlas-600">← {{ title }}s</Link>
             <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <div><p class="text-sm font-medium text-atlas-600">{{ title }}</p><h1 class="mt-1 text-3xl font-semibold text-slate-950">{{ document.number }}</h1></div>
