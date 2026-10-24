@@ -161,7 +161,7 @@ final class AssistantInterpretationService
                 'expires_at' => Carbon::now()->addMinutes((int) config('assistant.proposal_expiry_minutes')),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
-            $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $response['reply'], $language);
+            $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $language);
             $this->complete($message, $reply, ['intent' => $response['intent'], 'action_name' => $actionName, 'proposal_id' => $proposalId]);
         } catch (AssistantBudgetExceededException $exception) {
             $reply = $language === 'ms'
@@ -224,7 +224,7 @@ final class AssistantInterpretationService
         DB::table('atlas_ai_conversations')->where('id', $message->conversation_id)->update(['updated_at' => $now]);
     }
 
-    private function missingFieldsReply(array $missing, string $reply, string $language): string
+    private function missingFieldsReply(array $missing, string $language): string
     {
         $labels = $language === 'ms' ? [
             'customerName' => 'nama pelanggan', 'customerEmail' => 'e-mel pelanggan', 'customerPhone' => 'nombor telefon pelanggan',
@@ -243,20 +243,13 @@ final class AssistantInterpretationService
             'endDate' => 'leave end date', 'reason' => 'reason', 'decision' => 'decision', 'requestId' => 'leave request',
             'attachmentId' => 'receipt attachment',
         ];
-        foreach ($labels as $field => $label) {
-            $reply = preg_replace('/(?<![A-Za-z0-9_])'.preg_quote($field, '/').'(?![A-Za-z0-9_])/iu', $label, $reply) ?? $reply;
-        }
         $missingLabels = array_map(fn (string $field): string => $labels[$field] ?? $this->humanizeField($field), $missing);
 
         if ($language === 'ms') {
-            $followUp = 'Maklumat yang diperlukan: '.implode(', ', $missingLabels).'.';
-
-            return trim($reply) !== '' ? $reply.' '.$followUp : $followUp;
+            return 'Untuk meneruskan, saya perlukan maklumat berikut: '.implode(', ', $missingLabels).'.';
         }
 
-        $followUp = 'I still need: '.implode(', ', $missingLabels).'.';
-
-        return trim($reply) !== '' ? $reply.' '.$followUp : $followUp;
+        return 'To continue, I still need: '.implode(', ', $missingLabels).'.';
     }
 
     private function humanizeField(string $field): string
