@@ -120,12 +120,17 @@ final class AssistantInterpretationService
                     return;
                 }
                 $data = $action->read($actor, $response['arguments']);
+                $reply = $this->hasEmptyReadResults($data)
+                    ? ($language === 'ms'
+                        ? 'Tiada rekod sepadan dalam modul yang boleh saya akses sekarang. Mahu saya semak status atau modul lain?'
+                        : 'I could not find matching records in the modules I can access right now. Would you like me to check another status or module?')
+                    : $response['reply'];
                 $metadata = ['data' => $data, 'intent' => $response['intent'], 'action_name' => $actionName];
                 $followUps = $this->readFollowUps($actionName, $data, $language);
                 if ($followUps !== []) {
                     $metadata['follow_up'] = $followUps;
                 }
-                $this->complete($message, $response['reply'], $metadata);
+                $this->complete($message, $reply, $metadata);
 
                 return;
             }
@@ -221,24 +226,50 @@ final class AssistantInterpretationService
 
     private function missingFieldsReply(array $missing, string $reply, string $language): string
     {
+        $labels = $language === 'ms' ? [
+            'customerName' => 'nama pelanggan', 'customerEmail' => 'e-mel pelanggan', 'customerPhone' => 'nombor telefon pelanggan',
+            'packageName' => 'nama pakej', 'departureDate' => 'tarikh berlepas', 'travelers' => 'bilangan pengembara',
+            'sellUnitPrice' => 'harga jualan seunit', 'bookingReference' => 'nombor rujukan tempahan', 'amount' => 'jumlah',
+            'date' => 'tarikh', 'method' => 'kaedah bayaran', 'reference' => 'nombor rujukan', 'notes' => 'catatan',
+            'employeeName' => 'nama pekerja', 'leaveType' => 'jenis cuti', 'startDate' => 'tarikh mula',
+            'endDate' => 'tarikh tamat', 'reason' => 'sebab', 'decision' => 'keputusan', 'requestId' => 'nombor permohonan',
+            'attachmentId' => 'lampiran resit',
+        ] : [
+            'customerName' => 'customer name', 'customerEmail' => 'customer email address', 'customerPhone' => 'customer phone number',
+            'packageName' => 'travel package', 'departureDate' => 'departure date', 'travelers' => 'number of travellers',
+            'sellUnitPrice' => 'selling price per traveller', 'bookingReference' => 'booking reference', 'amount' => 'amount',
+            'date' => 'date', 'method' => 'payment method', 'reference' => 'reference', 'notes' => 'notes',
+            'employeeName' => 'employee name', 'leaveType' => 'leave type', 'startDate' => 'leave start date',
+            'endDate' => 'leave end date', 'reason' => 'reason', 'decision' => 'decision', 'requestId' => 'leave request',
+            'attachmentId' => 'receipt attachment',
+        ];
+        foreach ($labels as $field => $label) {
+            $reply = preg_replace('/(?<![A-Za-z0-9_])'.preg_quote($field, '/').'(?![A-Za-z0-9_])/iu', $label, $reply) ?? $reply;
+        }
+        $missingLabels = array_map(fn (string $field): string => $labels[$field] ?? $this->humanizeField($field), $missing);
+
         if ($language === 'ms') {
-            $labels = [
-                'customerName' => 'nama pelanggan', 'customerEmail' => 'e-mel pelanggan', 'customerPhone' => 'nombor telefon pelanggan',
-                'packageName' => 'nama pakej', 'departureDate' => 'tarikh berlepas', 'travelers' => 'bilangan pengembara',
-                'sellUnitPrice' => 'harga jualan seunit', 'bookingReference' => 'nombor rujukan tempahan', 'amount' => 'jumlah',
-                'date' => 'tarikh', 'method' => 'kaedah bayaran', 'reference' => 'nombor rujukan', 'notes' => 'catatan',
-                'employeeName' => 'nama pekerja', 'leaveType' => 'jenis cuti', 'startDate' => 'tarikh mula',
-                'endDate' => 'tarikh tamat', 'reason' => 'sebab', 'decision' => 'keputusan', 'requestId' => 'nombor permohonan',
-            ];
-            $labels = array_map(fn (string $field): string => $labels[$field] ?? str_replace('_', ' ', $field), $missing);
-            $followUp = 'Maklumat yang diperlukan: '.implode(', ', $labels).'.';
+            $followUp = 'Maklumat yang diperlukan: '.implode(', ', $missingLabels).'.';
 
             return trim($reply) !== '' ? $reply.' '.$followUp : $followUp;
         }
 
-        $followUp = 'I still need: '.implode(', ', $missing).'.';
+        $followUp = 'I still need: '.implode(', ', $missingLabels).'.';
 
         return trim($reply) !== '' ? $reply.' '.$followUp : $followUp;
+    }
+
+    private function humanizeField(string $field): string
+    {
+        return mb_strtolower(str_replace('_', ' ', preg_replace('/(?<!^)[A-Z]/', ' $0', $field) ?? $field));
+    }
+
+    /** @param array<string, mixed> $data */
+    private function hasEmptyReadResults(array $data): bool
+    {
+        $collections = array_filter($data, fn (mixed $value): bool => is_array($value) && array_is_list($value));
+
+        return $collections !== [] && collect($collections)->every(fn (array $rows): bool => $rows === []);
     }
 
     private function detectLanguage(string $message): string
