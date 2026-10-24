@@ -15,13 +15,14 @@ const tabs: Array<{ key: CustomerFeature; label: string; href: string; permissio
     { key: 'sales-order', label: 'Sales Order', href: '/finance/orders', permission: 'finance.orders' },
 ];
 const active = computed<CustomerFeature | null>(() => {
-    const path = page.url.split('?')[0];
+    const [path, query = ''] = page.url.split('?');
+    const orderKind = new URLSearchParams(query).get('kind') ?? 'sales';
     if (path.startsWith('/modules/finance/customers') || path.startsWith('/finance/parties/customers')) return 'customers';
     if (path.startsWith('/modules/finance/invoices') || path.startsWith('/finance/invoices/')) return 'invoices';
     if (path.startsWith('/modules/finance/receipts') || path.startsWith('/finance/receipts/') || path.startsWith('/finance/payments/create/customer') || path.startsWith('/finance/payments/customer/')) return 'receipt-payment';
     if (path === '/finance/adjustments' || path.startsWith('/finance/adjustments/')) return 'credit-note';
     if (path === '/finance/recurring-invoices' || path.startsWith('/finance/recurring-invoices/')) return 'recurring';
-    if (path === '/finance/orders' || path.startsWith('/finance/orders/')) return 'sales-order';
+    if ((path === '/finance/orders' || path.startsWith('/finance/orders/')) && orderKind !== 'purchases') return 'sales-order';
     return null;
 });
 

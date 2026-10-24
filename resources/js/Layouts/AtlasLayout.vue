@@ -4,6 +4,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import AssistantDrawer from '../Components/Assistant/AssistantDrawer.vue';
 import BrandLogo from '../Components/BrandLogo.vue';
 import CustomerFeatureTabs from '../Components/Finance/CustomerFeatureTabs.vue';
+import SupplierFeatureTabs from '../Components/Finance/SupplierFeatureTabs.vue';
 import type { SharedPageProps } from '../types';
 
 const page = usePage<SharedPageProps>();
@@ -188,7 +189,7 @@ const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['bookings', 'Bookings'], ['payments', 'Receipt'], ['passengers', 'Passengers'], ['tour-load', 'Tour Load'], ['commissions', 'Commissions'], ['reminders', 'Reminders'], ['packages', 'Packages'], ['departures', 'Departures'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
-    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['supplier-bills', 'Supplier bills'], ['supplier-payments', 'Supplier payments'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
+    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
@@ -216,10 +217,14 @@ function visibleItems(moduleKey: string, items: string[][]): string[][] {
         if (moduleKey === 'finance') {
             const customerFinancePermissions = ['customers', 'invoices', 'receipts', 'adjustments', 'recurring', 'orders'];
             const hasCustomerFinanceAccess = customerFinancePermissions.some((resource) => permissions.includes(`finance.${resource}.view`) || permissions.includes(`finance.${resource}.manage`));
+            const supplierFinancePermissions = ['suppliers', 'supplier-bills', 'supplier-payments', 'orders'];
+            const hasSupplierFinanceAccess = supplierFinancePermissions.some((resource) => permissions.includes(`finance.${resource}.view`) || permissions.includes(`finance.${resource}.manage`));
 
-            return items.filter(([key]) => key === 'customers'
-                ? hasCustomerFinanceAccess
-                : permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
+            return items.filter(([key]) => {
+                if (key === 'customers') return hasCustomerFinanceAccess;
+                if (key === 'suppliers') return hasSupplierFinanceAccess;
+                return permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`);
+            });
         }
 
         return items.filter(([key]) => permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
@@ -240,6 +245,13 @@ function moduleHref(moduleKey: string, key: string): string {
         if (permissions.includes('finance.adjustments.view') || permissions.includes('finance.adjustments.manage')) return '/finance/adjustments';
         if (permissions.includes('finance.orders.view') || permissions.includes('finance.orders.manage')) return '/finance/orders';
         return '/finance/recurring-invoices';
+    }
+    if (moduleKey === 'finance' && key === 'suppliers') {
+        const permissions = page.props.atlas.permissions;
+        if (!permissions?.length || permissions.includes('finance.suppliers.view') || permissions.includes('finance.suppliers.manage')) return '/finance/parties/suppliers';
+        if (permissions.includes('finance.supplier-bills.view') || permissions.includes('finance.supplier-bills.manage')) return '/modules/finance/supplier-bills';
+        if (permissions.includes('finance.supplier-payments.view') || permissions.includes('finance.supplier-payments.manage')) return '/modules/finance/supplier-payments';
+        return '/finance/orders?kind=purchases';
     }
     if (moduleKey === 'hr' && key === 'payroll') return '/hr/payroll';
     if (moduleKey === 'settings' && key === 'company') return '/settings/company-profile';
@@ -264,6 +276,14 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
             '/finance/parties/customers', '/finance/invoices/', '/finance/receipts/',
             '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/adjustments', '/finance/recurring-invoices', '/finance/orders',
         ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`));
+    }
+    if (moduleKey === 'finance' && key === 'suppliers') {
+        return [
+            '/modules/finance/suppliers', '/modules/finance/supplier-bills', '/modules/finance/supplier-payments',
+            '/finance/parties/suppliers', '/finance/supplier-bills/', '/finance/supplier-payments/',
+            '/finance/payments/create/supplier', '/finance/payments/supplier/',
+        ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
+            || (currentPath.value === '/finance/orders' && new URLSearchParams(page.url.split('?')[1] ?? '').get('kind') === 'purchases');
     }
 
     if (moduleKey === 'users') return currentPath.value === href || currentPath.value.startsWith(`${href}/`);
@@ -414,7 +434,7 @@ function switchCompany(event: Event) {
             <div v-if="page.props.flash.success" class="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 {{ page.props.flash.success }}
             </div>
-            <div class="p-5 sm:p-7 xl:px-10 xl:py-8"><CustomerFeatureTabs /><slot /></div>
+            <div class="p-5 sm:p-7 xl:px-10 xl:py-8"><CustomerFeatureTabs /><SupplierFeatureTabs /><slot /></div>
         </main>
         <AssistantDrawer :enabled="page.props.atlas.assistantEnabled" />
     </div>
