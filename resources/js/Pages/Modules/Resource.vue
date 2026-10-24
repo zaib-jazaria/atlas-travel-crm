@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
-import CustomerFeatureTabs from '@/Components/Finance/CustomerFeatureTabs.vue';
 
 const props = defineProps<{
     module: string;
@@ -27,11 +26,6 @@ const props = defineProps<{
 
 const query = ref(props.search);
 const employeeRegister = props.module === 'hr' && props.resource === 'employees';
-const customerFinanceTab = computed<'customers' | 'invoices' | 'receipt-payment' | null>(() => {
-    if (props.module !== 'finance') return null;
-    if (props.resource === 'customers' || props.resource === 'invoices') return props.resource;
-    return props.resource === 'receipts' ? 'receipt-payment' : null;
-});
 const attendanceForm = useForm({ note: '', mode: 'WORK', shiftStart: '', shiftEnd: '' });
 
 function submitAttendance() {
@@ -84,7 +78,6 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
 
 <template>
     <AtlasLayout>
-        <CustomerFeatureTabs v-if="customerFinanceTab" :active="customerFinanceTab" />
         <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
                 <template v-if="employeeRegister">
