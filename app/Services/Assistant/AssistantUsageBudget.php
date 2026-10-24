@@ -55,7 +55,12 @@ final class AssistantUsageBudget
             'input_tokens' => $inputTokens, 'output_tokens' => $outputTokens, 'estimated_cost_myr' => $actual,
             'provider' => substr((string) ($usage['provider'] ?? config('assistant.provider')), 0, 40),
             'model' => substr((string) ($usage['model'] ?? config('assistant.model')), 0, 100),
-            'metadata' => json_encode(['reservation' => false, 'state' => 'SETTLED', 'cached_input_tokens' => $cachedInputTokens]),
+            'metadata' => json_encode([
+                'reservation' => false,
+                'state' => 'SETTLED',
+                'cached_input_tokens' => $cachedInputTokens,
+                'decision_input_tokens' => max(0, (int) ($usage['decision_input_tokens'] ?? 0)),
+            ]),
             'updated_at' => now(),
         ]);
     }

@@ -14,12 +14,39 @@ final class OpenAiResponsesModelClient implements ModelClient
         'payment.record_receipt.v1', 'leave.apply.v1', 'leave.decide.v1',
     ];
 
+    public function __construct(private OpenAiDecisionScopeClient $decisions) {}
+
     /** @throws JsonException */
     public function interpret(string $message, array $context): array
     {
         $apiKey = config('services.openai.api_key');
         if (! is_string($apiKey) || trim($apiKey) === '') {
             throw new RuntimeException('Atlas Assistant is not configured with an OpenAI API key.');
+        }
+
+        $decision = $this->decisions->classify($message);
+        if ($decision['off_topic'] ?? false) {
+            return [
+                'response' => [
+                    'reply' => '',
+                    'intent' => 'unsupported',
+                    'action_name' => 'assistant.unsupported.v1',
+                    'schema_version' => 1,
+                    'arguments' => [],
+                    'missing_fields' => [],
+                    'candidate_selections' => [],
+                    'warnings' => [],
+                    'requires_confirmation' => false,
+                ],
+                'usage' => [
+                    'input_tokens' => $decision['input_tokens'],
+                    'cached_input_tokens' => $decision['cached_input_tokens'],
+                    'decision_input_tokens' => $decision['input_tokens'],
+                    'output_tokens' => 0,
+                    'provider' => 'openai',
+                    'model' => $decision['model'].' (Decisions)',
+                ],
+            ];
         }
 
         $instruction = <<<'PROMPT'
@@ -119,14 +146,18 @@ PROMPT;
             throw new RuntimeException('The assistant provider returned an invalid response shape.');
         }
 
+        $decisionInputTokens = (int) ($decision['input_tokens'] ?? 0);
+        $decisionCachedInputTokens = (int) ($decision['cached_input_tokens'] ?? 0);
+
         return [
             'response' => $structured,
             'usage' => [
-                'input_tokens' => max(0, (int) data_get($body, 'usage.input_tokens', 0)),
-                'cached_input_tokens' => max(0, (int) data_get($body, 'usage.input_tokens_details.cached_tokens', 0)),
+                'input_tokens' => $decisionInputTokens + max(0, (int) data_get($body, 'usage.input_tokens', 0)),
+                'cached_input_tokens' => $decisionCachedInputTokens + max(0, (int) data_get($body, 'usage.input_tokens_details.cached_tokens', 0)),
+                'decision_input_tokens' => $decisionInputTokens,
                 'output_tokens' => max(0, (int) data_get($body, 'usage.output_tokens', 0)),
                 'provider' => 'openai',
-                'model' => (string) ($body['model'] ?? config('assistant.model')),
+                'model' => (string) ($body['model'] ?? config('assistant.model')).($decision !== null ? ' (Decisions + Responses)' : ' (Responses)'),
             ],
         ];
     }

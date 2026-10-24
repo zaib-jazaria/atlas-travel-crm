@@ -20,4 +20,11 @@ return [
         'usd_myr_rate' => (float) env('ATLAS_AI_USD_MYR_RATE', 5),
         'budget_buffer_percent' => max(0, (int) env('ATLAS_AI_BUDGET_BUFFER_PERCENT', 20)),
     ],
+    'decisions' => [
+        'enabled' => (bool) env('ATLAS_AI_DECISIONS_ENABLED', true),
+        'endpoint' => 'https://api.openai.com/v1/decisions',
+        'model' => 'gpt-6-luna',
+        'timeout_seconds' => max(5, min(20, (int) env('ATLAS_AI_DECISIONS_TIMEOUT_SECONDS', 10))),
+        'off_topic_confidence' => max(0.90, min(1, (float) env('ATLAS_AI_OFF_TOPIC_CONFIDENCE', 0.95))),
+    ],
 ];
