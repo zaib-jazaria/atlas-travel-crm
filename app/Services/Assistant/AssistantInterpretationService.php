@@ -86,13 +86,21 @@ final class AssistantInterpretationService
                 $actionName = $action->name();
             }
             if ($actionName === 'assistant.unsupported.v1') {
-                $reply = $language === 'ms'
-                    ? 'Saya boleh membantu dengan modul MyAtlas seperti Travel, Finance, Bank, HR, Atlas Marketing, Users dan Settings. Sila tanya soalan berkaitan MyAtlas.'
-                    : 'I can help with MyAtlas modules such as Travel, Finance, Bank, HR, Atlas Marketing, Users and Settings. Please ask a question related to MyAtlas.';
-                $this->complete($message, $reply, [
+                $isMyAtlasRequest = $this->isMyAtlasRequest($message->content);
+                $reply = $isMyAtlasRequest
+                    ? $response['reply']
+                    : ($language === 'ms'
+                        ? 'Saya boleh membantu dengan modul MyAtlas seperti Travel, Finance, Bank, HR, Atlas Marketing, Users dan Settings. Sila tanya soalan berkaitan MyAtlas.'
+                        : 'I can help with MyAtlas modules such as Travel, Finance, Bank, HR, Atlas Marketing, Users and Settings. Please ask a question related to MyAtlas.');
+                $metadata = [
                     'intent' => 'unsupported',
                     'action_name' => $actionName,
-                ]);
+                ];
+                $followUps = $this->workflowFollowUps($message->content, $context, $language);
+                if ($followUps !== []) {
+                    $metadata['follow_up'] = $followUps;
+                }
+                $this->complete($message, $reply, $metadata);
 
                 return;
             }
@@ -102,7 +110,12 @@ final class AssistantInterpretationService
             $action->authorize($actor, $response['arguments']);
             if (! $action->mutates()) {
                 if ($actionName === 'assistant.help.v1') {
-                    $this->complete($message, $response['reply'], ['intent' => $response['intent'], 'action_name' => $actionName]);
+                    $metadata = ['intent' => $response['intent'], 'action_name' => $actionName];
+                    $followUps = $this->workflowFollowUps($message->content, $context, $language);
+                    if ($followUps !== []) {
+                        $metadata['follow_up'] = $followUps;
+                    }
+                    $this->complete($message, $response['reply'], $metadata);
 
                     return;
                 }
@@ -242,6 +255,17 @@ final class AssistantInterpretationService
     /** @return list<array{label: string, prompt?: string}> */
     private function readFollowUps(string $action, array $data, string $language): array
     {
+        if ($action === 'module.records.v1') {
+            foreach ($data as $resource => $rows) {
+                if (is_array($rows) && isset($rows[0]['open']) && is_string($rows[0]['open'])) {
+                    return [[
+                        'label' => ($language === 'ms' ? 'Buka ' : 'Open ').str_replace('-', ' ', (string) $resource),
+                        'url' => $rows[0]['open'],
+                    ]];
+                }
+            }
+        }
+
         if ($action === 'booking.details.v1' && is_array($data['booking'] ?? null)) {
             $booking = $data['booking'];
             $reference = (string) ($booking['reference'] ?? '');
@@ -300,6 +324,26 @@ final class AssistantInterpretationService
                 'en' => ['Review unpaid invoices', 'Show outstanding invoices'],
                 'ms' => ['Semak invois belum dibayar', 'Tunjukkan invois tertunggak'],
             ],
+            'supplier_bills' => [
+                'en' => ['Review supplier bills', 'Show outstanding supplier bills'],
+                'ms' => ['Semak bil pembekal', 'Tunjukkan bil pembekal tertunggak'],
+            ],
+            'payroll' => [
+                'en' => ['Review draft payroll', 'Show draft payroll periods'],
+                'ms' => ['Semak draf gaji', 'Tunjukkan tempoh gaji berstatus draf'],
+            ],
+            'bank_reconciliation' => [
+                'en' => ['Review bank reconciliations', 'Show draft bank reconciliations'],
+                'ms' => ['Semak penyata bank', 'Tunjukkan penyesuaian bank berstatus draf'],
+            ],
+            'commissions' => [
+                'en' => ['Review pending commissions', 'Show commissions awaiting review'],
+                'ms' => ['Semak komisen tertangguh', 'Tunjukkan komisen yang menunggu semakan'],
+            ],
+            'attendance' => [
+                'en' => ['Review open attendance records', 'Show employees still clocked in'],
+                'ms' => ['Semak rekod kehadiran terbuka', 'Tunjukkan pekerja yang masih belum daftar keluar'],
+            ],
         ];
 
         foreach ($options as $key => $translations) {
@@ -312,6 +356,42 @@ final class AssistantInterpretationService
         $followUps[] = ['label' => $language === 'ms' ? 'Selesai buat masa ini' : 'Finish for now'];
 
         return $followUps;
+    }
+
+    /** @return list<array{label: string, url: string}> */
+    private function workflowFollowUps(string $message, array $context, string $language): array
+    {
+        $text = mb_strtolower($message);
+        $keywords = [
+            'Dashboard' => '/\b(dashboard|ringkasan)\b/iu',
+            'Travel' => '/\b(travel|booking|quotation|quote|enquiry|departure|passenger|tour\s*load|commission|tempahan|sebut\s*harga|pertanyaan|berlepas|penumpang|komisen)\b/iu',
+            'Finance' => '/\b(finance|invoice|supplier|journal|inventory|myinvois|accounts?|invois|pembekal|jurnal|stok|kewangan)\b/iu',
+            'Bank' => '/\b(bank|cash|reconciliation|transfer|banking|tunai|penyesuaian|pindahan|resit)\b/iu',
+            'HR' => '/\b(hr|leave|claim|employee|payroll|attendance|overtime|statutory|cuti|tuntutan|pekerja|gaji|kehadiran|lebih\s*masa|berkanun)\b/iu',
+            'Atlas Marketing' => '/\b(marketing|campaign|material|pemasaran|kempen|bahan)\b/iu',
+            'Users' => '/\b(user|users|role|permission|access|pengguna|peranan|kebenaran|akses)\b/iu',
+            'Settings' => '/\b(setting|settings|company|branch|profile|tetapan|syarikat|cawangan|profil)\b/iu',
+        ];
+        $choices = [];
+        foreach ($keywords as $module => $pattern) {
+            if (preg_match($pattern, $text) !== 1) {
+                continue;
+            }
+            foreach ($context['workflow_guides'] ?? [] as $guide) {
+                if (($guide['module'] ?? null) !== $module || ! is_string($guide['url'] ?? null)) {
+                    continue;
+                }
+                $choices[] = ['label' => ($language === 'ms' ? 'Buka aliran kerja ' : 'Open ').$module, 'url' => $guide['url']];
+                break;
+            }
+        }
+
+        return array_slice($choices, 0, 2);
+    }
+
+    private function isMyAtlasRequest(string $message): bool
+    {
+        return preg_match('/\b(myatlas|atlas|dashboard|overview|ringkasan|travel|booking|quotation|quote|enquiry|departure|passenger|tour\s*load|commission|finance|invoice|supplier|journal|inventory|myinvois|bank|cash|reconciliation|transfer|hr|leave|claim|employee|payroll|attendance|overtime|statutory|marketing|campaign|material|user|role|permission|access|setting|company|branch|tempahan|sebut\s*harga|pertanyaan|berlepas|penumpang|komisen|invois|pembekal|jurnal|stok|kewangan|tunai|penyesuaian|pindahan|cuti|tuntutan|pekerja|gaji|kehadiran|lebih\s*masa|berkanun|pemasaran|kempen|bahan|pengguna|peranan|kebenaran|akses|tetapan|syarikat|cawangan)\b/iu', $message) === 1;
     }
 
     private function requiredPermission(string $action): string

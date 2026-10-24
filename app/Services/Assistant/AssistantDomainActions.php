@@ -7,6 +7,7 @@ use App\Services\Hr\LeaveWorkflowService;
 use App\Services\Travel\BookingConfirmationService;
 use App\Services\Travel\BookingQuotationService;
 use App\Services\Travel\QuoteLinkIssuer;
+use App\Support\AtlasResources;
 use App\Support\TravelReceiptPosting;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -42,15 +43,22 @@ final class AssistantDomainActions
         }
         if ($name === 'work.attention.v1') {
             $scope = (string) ($arguments['scope'] ?? 'all');
-            abort_unless(in_array($scope, ['all', 'travel_reminders', 'leave_requests', 'claims', 'unpaid_invoices'], true), 422);
+            abort_unless(in_array($scope, ['all', 'travel_reminders', 'leave_requests', 'claims', 'unpaid_invoices', 'supplier_bills', 'payroll', 'bank_reconciliation', 'commissions', 'attendance'], true), 422);
             $permission = match ($scope) {
                 'travel_reminders' => 'travel.reminders.view', 'leave_requests' => 'hr.leave.view',
-                'claims' => 'hr.claims.view', 'unpaid_invoices' => 'finance.invoices.view', default => null,
+                'claims' => 'hr.claims.view', 'unpaid_invoices' => 'finance.invoices.view', 'supplier_bills' => 'finance.supplier-bills.view', 'payroll' => 'hr.payroll.view',
+                'bank_reconciliation' => 'finance.banks.view', 'commissions' => 'travel.commissions.view', 'attendance' => 'hr.attendance.view', default => null,
             };
-            abort_unless($permission
-                ? $actor->allowsPermission($permission)
-                : collect(['travel.reminders.view', 'hr.leave.view', 'hr.claims.view', 'finance.invoices.view'])
-                    ->contains(fn (string $candidate): bool => $actor->allowsPermission($candidate)), 403);
+            abort_unless($permission === null || $actor->allowsPermission($permission), 403);
+
+            return;
+        }
+        if ($name === 'module.records.v1') {
+            $module = (string) ($arguments['module'] ?? '');
+            $resource = (string) ($arguments['resource'] ?? '');
+            $definition = AtlasResources::definition($module, $resource);
+            abort_unless($definition && in_array($actor->role, $definition['roles'], true), 403);
+            abort_unless($actor->allowsPermission($this->resourceViewPermission($module, $resource)), 403);
 
             return;
         }
@@ -82,6 +90,7 @@ final class AssistantDomainActions
         $arguments = array_intersect_key($arguments, array_flip(match ($name) {
             'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1' => ['query', 'bookingReference'],
             'work.attention.v1' => ['scope'],
+            'module.records.v1' => ['module', 'resource', 'query', 'status'],
             'leave.balance.v1' => ['employeeName'], 'booking.create_quote.v1' => ['customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId'],
             'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => ['bookingReference', 'bookingId'],
             'payment.record_receipt.v1' => ['bookingReference', 'amount', 'date', 'method', 'reference', 'notes', 'attachmentId'],
@@ -169,6 +178,13 @@ final class AssistantDomainActions
             'leave.balance.v1' => $this->leave->balance($actor->companyId, $actor->user->id, $actor->role, $arguments['employeeName'] ?? null),
             'leave.pending.v1' => ['requests' => $this->leave->pending($actor->companyId, $actor->user->id, $actor->role)],
             'work.attention.v1' => $this->attention($actor, (string) ($arguments['scope'] ?? 'all')),
+            'module.records.v1' => $this->moduleRecords(
+                $actor,
+                (string) ($arguments['module'] ?? ''),
+                (string) ($arguments['resource'] ?? ''),
+                (string) ($arguments['query'] ?? ''),
+                (string) ($arguments['status'] ?? ''),
+            ),
             'assistant.help.v1' => ['help' => 'Try: search a booking, show its outstanding balance, prepare a quotation, apply for leave, or show leave awaiting your review. Changes are prepared for review and require approval before they are saved.'],
             default => ['unsupported' => true, 'help' => 'I can help with bookings, booking payments and leave requests. Please restate the request using one of those workflows.'],
         };
@@ -662,6 +678,54 @@ final class AssistantDomainActions
                     'open' => route('finance.documents.show', ['kind' => 'invoices', 'id' => $row->id], false),
                 ])->all();
         }
+        if (in_array($scope, ['all', 'supplier_bills'], true) && $actor->allowsPermission('finance.supplier-bills.view')) {
+            $sections['supplier_bills'] = DB::table('SupplierInvoice as invoice')->join('Supplier as supplier', 'supplier.id', '=', 'invoice.supplierId')
+                ->where('invoice.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)
+                ->where('invoice.status', '<>', 'VOID')->where('invoice.balance', '>', 0)
+                ->orderBy('invoice.dueDate')->limit(25)->get(['invoice.id', 'invoice.number', 'invoice.dueDate', 'invoice.balance', 'invoice.currency', 'supplier.name'])
+                ->map(fn (object $row): array => [
+                    'bill' => $row->number, 'supplier' => $row->name, 'dueDate' => $row->dueDate,
+                    'balance' => $row->currency.' '.number_format((float) $row->balance, 2), 'status' => 'Outstanding',
+                    'open' => route('finance.documents.show', ['kind' => 'supplier-bills', 'id' => $row->id], false),
+                ])->all();
+        }
+        if (in_array($scope, ['all', 'payroll'], true) && $actor->allowsPermission('hr.payroll.view')) {
+            $sections['payroll'] = DB::table('AtlasPayrollRun')->where('accountBookId', $companyId)->where('status', 'DRAFT')
+                ->orderByDesc('year')->orderByDesc('month')->limit(12)->get(['id', 'year', 'month', 'status', 'createdAt'])
+                ->map(fn (object $row): array => [
+                    'period' => sprintf('%04d-%02d', $row->year, $row->month), 'status' => $row->status,
+                    'createdAt' => $row->createdAt, 'open' => route('payroll.index', ['run' => $row->id, 'year' => $row->year], false),
+                ])->all();
+        }
+        if (in_array($scope, ['all', 'bank_reconciliation'], true) && $actor->allowsPermission('finance.banks.view')) {
+            $sections['bank_reconciliation'] = DB::table('BankReconciliation as reconciliation')->join('BankAccount as bank', 'bank.id', '=', 'reconciliation.bankAccountId')
+                ->where('reconciliation.accountBookId', $companyId)->where('bank.accountBookId', $companyId)->where('reconciliation.status', 'DRAFT')
+                ->orderBy('reconciliation.statementDate')->limit(20)->get(['reconciliation.id', 'reconciliation.statementDate', 'reconciliation.statementBalance', 'bank.name as bankName', 'bank.id as bankId'])
+                ->map(fn (object $row): array => [
+                    'bank' => $row->bankName, 'statementDate' => $row->statementDate, 'statementBalance' => number_format((float) $row->statementBalance, 2),
+                    'status' => 'DRAFT', 'open' => route('finance.banks.reconcile', ['id' => $row->bankId, 'reconciliation' => $row->id], false),
+                ])->all();
+        }
+        if (in_array($scope, ['all', 'commissions'], true) && $actor->allowsPermission('travel.commissions.view')) {
+            $sections['commissions'] = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+                ->where('booking.accountBookId', $companyId)->where('booking.commissionStatus', 'PENDING')->where('booking.status', '<>', 'CANCELLED')
+                ->when($actor->role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $actor->user->id))
+                ->orderByDesc('booking.createdAt')->limit(25)->get(['booking.id', 'booking.reference', 'booking.commissionAmount', 'customer.name as customer'])
+                ->map(fn (object $row): array => [
+                    'booking' => $row->reference, 'customer' => $row->customer, 'commissionAmount' => number_format((float) $row->commissionAmount, 2),
+                    'status' => 'PENDING', 'open' => route('travel.commissions', [], false),
+                ])->all();
+        }
+        if (in_array($scope, ['all', 'attendance'], true) && $actor->allowsPermission('hr.attendance.view')) {
+            $sections['attendance'] = DB::table('AtlasHrAttendance as attendance')->join('AtlasEmployee as employee', 'employee.id', '=', 'attendance.employeeId')
+                ->where('attendance.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->whereNull('attendance.clockOut')
+                ->when(in_array($actor->role, ['CLERK', 'VIEWER'], true), fn ($query) => $query->where('employee.userId', $actor->user->id))
+                ->orderBy('attendance.clockIn')->limit(25)->get(['attendance.clockIn', 'employee.fullName'])
+                ->map(fn (object $row): array => [
+                    'employee' => $row->fullName, 'clockIn' => $row->clockIn, 'status' => 'CLOCKED IN',
+                    'open' => route('resources.index', ['module' => 'hr', 'resource' => 'attendance'], false),
+                ])->all();
+        }
 
         return $sections;
     }
@@ -674,6 +738,94 @@ final class AssistantDomainActions
             'DEPARTURE' => route('departures.edit', ['id' => $targetId], false),
             default => route('travel.reminders', [], false),
         };
+    }
+
+    /** @return array<string, list<array<string, mixed>>> */
+    private function moduleRecords(AssistantActor $actor, string $module, string $resource, string $term, string $status): array
+    {
+        $definition = AtlasResources::definition($module, $resource);
+        abort_unless($definition && in_array($actor->role, $definition['roles'], true), 403);
+        abort_unless($actor->allowsPermission($this->resourceViewPermission($module, $resource)), 403);
+
+        $query = DB::table($definition['table'])->where('accountBookId', $actor->companyId);
+        if ($module === 'finance' && in_array($resource, ['cash-payments', 'cash-receipts'], true)) {
+            $query->where('kind', $resource === 'cash-payments' ? 'PAYMENT' : 'RECEIPT');
+        }
+        $term = mb_substr(trim($term), 0, 100);
+        if ($term !== '' && $definition['search'] !== []) {
+            $query->where(function ($filter) use ($definition, $term): void {
+                foreach ($definition['search'] as $column) {
+                    $filter->orWhere($column, 'ILIKE', '%'.addcslashes($term, '%_\\').'%');
+                }
+            });
+        }
+        $status = mb_substr(trim($status), 0, 40);
+        if ($status !== '' && in_array('status', $definition['columns'], true)) {
+            $query->where('status', mb_strtoupper($status));
+        }
+
+        if ($actor->role === 'CLERK') {
+            if ($module === 'travel' && $resource === 'enquiries') {
+                $query->where('assignedToUserId', $actor->user->id);
+            } elseif ($module === 'travel' && $resource === 'bookings') {
+                $query->where('salesUserId', $actor->user->id);
+            } elseif ($module === 'travel' && $resource === 'travellers') {
+                $query->whereIn('id', DB::table('TravelBooking')->where('accountBookId', $actor->companyId)
+                    ->where('salesUserId', $actor->user->id)->select('customerId'));
+            }
+        }
+
+        if ($module === 'hr' && in_array($actor->role, ['CLERK', 'VIEWER'], true)) {
+            $employeeScope = DB::table('AtlasEmployee')->where('accountBookId', $actor->companyId);
+            if (in_array($resource, ['leave', 'claims'], true)) {
+                $employeeScope->where(fn ($scope) => $scope->where('userId', $actor->user->id)->orWhere('managerUserId', $actor->user->id));
+            } else {
+                $employeeScope->where('userId', $actor->user->id);
+            }
+            $query->whereIn('employeeId', $employeeScope->select('id'));
+        }
+
+        $rows = $query->select($definition['columns'])->orderBy(
+            $definition['order'],
+            in_array($definition['order'], ['fullName', 'name'], true) ? 'asc' : 'desc',
+        )->limit(30)->get();
+        $routeParameters = ['module' => $module, 'resource' => $resource];
+        if ($term !== '') {
+            $routeParameters['search'] = $term;
+        }
+        $openUrl = match ($resource) {
+            'customers', 'suppliers' => route('finance.parties.index', ['kind' => $resource], false),
+            'banks' => route('finance.reconciliations.index', [], false),
+            'cash-payments' => route('finance.cash-payments', [], false),
+            'cash-receipts' => route('finance.cash-receipts', [], false),
+            'transfers' => route('finance.transfers', [], false),
+            'credit-notes', 'debit-notes' => route('finance.adjustments', [], false),
+            'recurring' => route('finance.recurring', [], false),
+            'inventory' => route('finance.inventory', [], false),
+            'sales-orders', 'purchase-orders' => route('finance.orders', [], false),
+            default => route('resources.index', $routeParameters, false),
+        };
+        $records = $rows->map(fn (object $row): array => [...(array) $row, 'open' => $openUrl])->all();
+
+        return [$resource => $records];
+    }
+
+    private function resourceViewPermission(string $module, string $resource): string
+    {
+        if ($module === 'finance') {
+            return match ($resource) {
+                'banks', 'cash-payments', 'cash-receipts', 'transfers' => 'finance.banks.view',
+                'credit-notes', 'debit-notes' => 'finance.adjustments.view',
+                'sales-orders', 'purchase-orders' => 'finance.orders.view',
+                default => $module.'.'.$resource.'.view',
+            };
+        }
+
+        if ($module === 'settings' && $resource === 'whatsapp') {
+            return 'settings.view';
+        }
+
+        return $module.'.'.$resource.'.view';
     }
 
     private function bookingDetails(AssistantActor $actor, string $reference): array
