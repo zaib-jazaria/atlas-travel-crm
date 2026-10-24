@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AtlasLayout from '@/Layouts/AtlasLayout.vue';
+import BankFeatureTabs from '@/Components/Finance/BankFeatureTabs.vue';
 import { computed, ref, watch } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 
@@ -32,6 +33,7 @@ function printListing() { window.print(); }
 <template>
     <AtlasLayout>
         <main class="mx-auto max-w-7xl">
+            <BankFeatureTabs active="transfer-fund" />
             <header class="mb-5 flex flex-wrap items-end justify-between gap-3 print:hidden"><div><Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link><h1 class="mt-1 text-3xl font-semibold text-slate-950">List of Transfer Funds</h1><p class="mt-1 text-sm text-slate-600">Move funds between your cash and bank accounts.</p></div><button class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-atlas-800" @click="showForm = !showForm">{{ showForm ? 'Close entry' : 'New Fund Transfer' }}</button></header>
             <section class="mb-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm print:hidden"><div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
                 <label class="text-xs font-medium text-slate-600">Bank account<select v-model="accountFilter" class="mt-1 block h-10 w-full rounded-lg border-slate-300 bg-white text-sm"><option value="ALL">All accounts</option><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option></select></label>

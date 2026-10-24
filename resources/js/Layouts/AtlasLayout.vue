@@ -109,7 +109,6 @@ function moduleForPath(path: string): string | null {
     return null;
 }
 const openModule = ref<string | null>(moduleForPath(currentPath.value));
-const bankGroupOpen = ref(currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/finance/cash-payments') || currentPath.value.startsWith('/finance/cash-receipts'));
 const navigationStorageKey = computed(() => `atlas.sidebar.${page.props.auth.user?.id ?? 'user'}.${company.value?.id ?? 'company'}`);
 
 function saveNavigationState() {
@@ -120,7 +119,6 @@ function saveNavigationState() {
         sessionStorage.setItem(navigationStorageKey.value, JSON.stringify({
             scrollTop: navigation.scrollTop,
             scrollLeft: navigation.scrollLeft,
-            bankGroupOpen: bankGroupOpen.value,
         }));
     } catch {
         // Keep navigation working when browser storage is unavailable.
@@ -140,11 +138,7 @@ function restoreNavigationState() {
         const saved = sessionStorage.getItem(navigationStorageKey.value);
         if (!saved) return;
 
-        const state = JSON.parse(saved) as { scrollTop?: number; scrollLeft?: number; bankGroupOpen?: boolean };
-        if (typeof state.bankGroupOpen === 'boolean') bankGroupOpen.value = state.bankGroupOpen;
-
-        // The route is authoritative when it is inside one of these nested groups.
-        if (currentPath.value.startsWith('/finance/payments/') || currentPath.value.startsWith('/finance/banks') || currentPath.value.startsWith('/finance/transfers') || currentPath.value.startsWith('/finance/bank-reconciliation') || currentPath.value.startsWith('/finance/cash-payments') || currentPath.value.startsWith('/finance/cash-receipts')) bankGroupOpen.value = true;
+        const state = JSON.parse(saved) as { scrollTop?: number; scrollLeft?: number };
 
         nextTick(() => {
             const navigation = mainNavigation.value;
@@ -277,20 +271,9 @@ function hrSettingsHref(section: string): string {
     return `/hr/settings/${section}/${hrSettingsGroups.find((group) => group.key === section)?.tabs[0]?.[0] ?? 'general'}`;
 }
 
-function isBankRouteActive(key: string): boolean {
-    const paths: Record<string, string[]> = {
-        'cash-payment': ['/finance/cash-payments'],
-        'cash-receipt': ['/finance/cash-receipts'],
-        'transfer-fund': ['/finance/transfers'],
-        reconciliation: ['/finance/bank-reconciliation', '/finance/banks/'],
-        'cash-bank-details': ['/finance/banks'],
-    };
-    return (paths[key] ?? []).some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`));
-}
-
-function toggleBankGroup() {
-    bankGroupOpen.value = !bankGroupOpen.value;
-    nextTick(saveNavigationState);
+function isBankSectionActive(): boolean {
+    return ['/finance/cash-payments', '/finance/cash-receipts', '/finance/transfers', '/finance/bank-reconciliation', '/finance/banks']
+        .some((path) => currentPath.value === path || currentPath.value.startsWith(`${path}/`));
 }
 
 function switchCompany(event: Event) {
@@ -354,18 +337,7 @@ function switchCompany(event: Event) {
                             </span>
                         </Link>
                         <template v-if="item.key === 'finance' && (!page.props.atlas.permissions || page.props.atlas.permissions.includes('finance.banks.view') || page.props.atlas.permissions.includes('finance.banks.manage'))">
-                            <button type="button" class="mt-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition" :class="bankGroupOpen ? 'bg-slate-100 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" :aria-expanded="bankGroupOpen" @click="toggleBankGroup">
-                                <span>Bank</span><span aria-hidden="true">{{ bankGroupOpen ? '⌃' : '⌄' }}</span>
-                            </button>
-                            <Transition name="nav-dropdown">
-                                <div v-if="bankGroupOpen" class="ml-2 border-l border-slate-200 pl-2">
-                                    <Link href="/finance/cash-payments" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-payment') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Cash Payment</Link>
-                                    <Link href="/finance/cash-receipts" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-receipt') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Cash Receipt</Link>
-                                    <Link href="/finance/transfers" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('transfer-fund') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Transfer Fund</Link>
-                                    <Link href="/finance/bank-reconciliation" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath.startsWith('/finance/bank-reconciliation') || (currentPath.startsWith('/finance/banks/') && currentPath.endsWith('/reconcile')) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Bank Reconciliation</Link>
-                                    <Link href="/finance/banks" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isBankRouteActive('cash-bank-details') && !currentPath.includes('/reconcile') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Cash and Bank Details</Link>
-                                </div>
-                            </Transition>
+                            <Link href="/finance/banks" prefetch="hover" cache-for="30s" class="mt-1 block rounded-lg px-3 py-2 text-sm font-medium transition" :class="isBankSectionActive() ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Bank</Link>
                         </template>
                         <template v-if="item.key === 'hr' && ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(page.props.atlas.role ?? '') && (!page.props.atlas.permissions || page.props.atlas.permissions.includes('hr.settings.view') || page.props.atlas.permissions.includes('hr.settings.manage'))">
                             <p class="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-atlas-700">HR Settings</p>

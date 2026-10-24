@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AtlasLayout from '@/Layouts/AtlasLayout.vue';
+import BankFeatureTabs from '@/Components/Finance/BankFeatureTabs.vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 
@@ -25,6 +26,7 @@ function printListing() { window.print(); }
 <template>
     <AtlasLayout>
         <main class="mx-auto max-w-7xl">
+            <BankFeatureTabs active="cash-bank-details" />
             <header class="mb-5 print:hidden"><Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link><h1 class="mt-1 text-3xl font-semibold text-slate-950">Cash and Bank Details</h1><p class="mt-1 text-sm text-slate-600">Review the activity and balances for your company cash and bank accounts.</p></header>
             <div class="mb-4 flex gap-2 border-b border-slate-200 print:hidden"><button class="border-b-2 px-4 py-2.5 text-sm font-semibold" :class="tab === 'activity' ? 'border-atlas-700 text-atlas-800' : 'border-transparent text-slate-500 hover:text-slate-800'" @click="tab = 'activity'">Account activity</button><button class="border-b-2 px-4 py-2.5 text-sm font-semibold" :class="tab === 'accounts' ? 'border-atlas-700 text-atlas-800' : 'border-transparent text-slate-500 hover:text-slate-800'" @click="tab = 'accounts'">Cash and bank accounts</button></div>
 
