@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
 import FinanceSettingsTabs from '../../Components/FinanceSettingsTabs.vue';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 type Branch = { id: string; code: string; name: string; isHeadOffice: boolean };
 type Profile = Record<string, string | boolean | null>;
@@ -74,10 +74,10 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
 
 <template>
     <Head title="Company profile" />
-    <AtlasLayout>
+    <AtlasLayout :busy="form.processing">
         <main class="mx-auto max-w-7xl space-y-5 text-slate-900">
             <header>
-                <h1 class="font-serif text-3xl font-medium tracking-tight text-slate-950">Company settings</h1>
+
                 <p class="mt-1 text-sm text-slate-500">Manage your legal, statutory and workspace details for Atlas.</p>
             </header>
 

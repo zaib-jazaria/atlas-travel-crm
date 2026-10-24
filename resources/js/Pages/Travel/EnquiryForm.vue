@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Link, router, useForm } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { router, useForm } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 import type { SharedPageProps } from '../../types';
 import { usePage } from '@inertiajs/vue3';
 
@@ -47,10 +47,8 @@ function remove() {
 </script>
 
 <template>
-    <AtlasLayout>
+    <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-4xl">
-            <Link href="/modules/travel/enquiries" class="text-sm font-medium text-atlas-600">← Enquiries</Link>
-            <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ editing ? `Edit ${enquiry?.reference}` : 'New enquiry' }}</h1>
             <p class="mt-2 text-sm text-slate-500">Record the customer request and assign follow-up to a team member.</p>
 
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">

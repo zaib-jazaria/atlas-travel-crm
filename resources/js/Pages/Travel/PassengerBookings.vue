@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionIcon from '../../Components/ActionIcon.vue';
 import { Link } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
@@ -54,7 +55,7 @@ function displayDate(value: string | null): string {
                             <td class="px-4 py-3 text-slate-700">{{ booking.customerName }}</td>
                             <td class="px-4 py-3"><span class="block font-medium text-slate-700">{{ booking.packageName }}</span><span class="mt-1 block text-xs text-slate-500">{{ booking.destination || '—' }} · {{ displayDate(booking.departureDate) }}</span></td>
                             <td class="px-4 py-3"><span class="font-medium text-slate-700">{{ booking.passengerCount }} / {{ booking.travelers }}</span><span class="mt-1 block text-xs text-slate-500">passenger details recorded</span></td>
-                            <td class="px-5 py-3"><Link :href="`/travel/bookings/${booking.id}/passengers`" class="font-medium text-atlas-700 hover:text-atlas-950 hover:underline">Manage passengers</Link></td>
+                            <td class="px-5 py-3"><Link :href="`/travel/bookings/${booking.id}/passengers`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Manage passengers" title="Manage passengers"><ActionIcon name="people" /></Link></td>
                         </tr>
                         <tr v-if="bookings.data.length === 0"><td colspan="5" class="px-5 py-14 text-center text-sm text-slate-500">No confirmed bookings are ready for passenger management.</td></tr>
                     </tbody>

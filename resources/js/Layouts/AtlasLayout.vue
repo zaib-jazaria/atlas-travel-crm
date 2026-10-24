@@ -310,9 +310,23 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
         || (key === 'myinvois' && currentPath.value.startsWith('/finance/myinvois'));
 }
 
-function toggleModule(key: string) {
+function openModuleOverview(key: string) {
     openModule.value = openModule.value === key ? null : key;
     nextTick(saveNavigationState);
+
+    if (openModule.value === null) {
+        return;
+    }
+
+    const permissions = page.props.atlas.permissions;
+    if (key !== 'users' && permissions && !permissions.includes(`${key}.view`) && !permissions.includes(`${key}.manage`)) {
+        return;
+    }
+
+    const href = key === 'users' ? '/users/users' : `/modules/${key}`;
+    if (currentPath.value !== href) {
+        router.get(href);
+    }
 }
 
 function hrSettingsHref(section: string): string {
@@ -361,7 +375,7 @@ function switchCompany(event: Event) {
                         </span>
                         <span>Atlas Marketing</span>
                     </Link>
-                    <button v-else type="button" :aria-expanded="openModule === item.key" :aria-controls="`atlas-nav-${item.key}`" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" @click="toggleModule(item.key)">
+                    <button v-else type="button" :aria-expanded="openModule === item.key" :aria-controls="`atlas-nav-${item.key}`" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" @click="openModuleOverview(item.key)">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
                             <svg v-if="item.key === 'travel'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m17.8 19.2-1.8-8.2 3.5-3.5a2.12 2.12 0 0 0-3-3L13 8l-8.2-1.8a.5.5 0 0 0-.5.8l3.5 3.5-3.1 3.1-2.2-.4a.5.5 0 0 0-.5.8l2 2 2 2a.5.5 0 0 0 .8-.5l-.4-2.2 3.1-3.1 3.5 3.5a.5.5 0 0 0 .8-.5Z"/></svg>
                             <svg v-else-if="item.key === 'hr' || item.key === 'users'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -371,7 +385,6 @@ function switchCompany(event: Event) {
                     </button>
                     <Transition name="nav-dropdown">
                     <div v-if="openModule === item.key && item.key !== 'marketing'" :id="`atlas-nav-${item.key}`" class="ml-5 border-l border-slate-200 pl-3">
-                        <Link v-if="item.key !== 'users' && (!page.props.atlas.permissions || page.props.atlas.permissions.includes(`${item.key}.view`) || page.props.atlas.permissions.includes(`${item.key}.manage`))" :href="`/modules/${item.key}`" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="currentPath === `/modules/${item.key}` ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Overview</Link>
                         <Link v-for="[key, label] in visibleItems(item.key, item.items)" :key="key" :href="moduleHref(item.key, key)" prefetch="hover" cache-for="30s" class="block rounded-lg px-3 py-2 text-sm" :class="isModuleItemActive(item.key, key) ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
                             <span class="flex items-center gap-2.5">
                                 <svg v-if="item.key === 'users' && key === 'users'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2m2-17a3 3 0 0 1 0 6m4 11v-2a6 6 0 0 0-4-5.65"/></svg>

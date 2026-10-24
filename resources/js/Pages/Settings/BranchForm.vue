@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 interface Branch { id: string; code: string; name: string; isHeadOffice: boolean; active: boolean; phone: string | null; email: string | null; address: string | null }
 const props = defineProps<{ branch: Branch | null }>();
@@ -20,10 +20,10 @@ function archive() {
 </script>
 
 <template>
-    <AtlasLayout>
+    <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-3xl">
             <Link href="/modules/settings/branches" class="text-sm font-medium text-atlas-600">← Branches</Link>
-            <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ editing ? 'Edit branch' : 'New branch' }}</h1>
+
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
                     <label class="text-sm font-medium text-slate-700">Code *<input v-model="form.code" maxlength="32" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.code" class="mt-1 block text-red-600">{{ form.errors.code }}</span></label>

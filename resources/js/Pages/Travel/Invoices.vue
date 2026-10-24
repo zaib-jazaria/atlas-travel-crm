@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionIcon from '../../Components/ActionIcon.vue';
 import { ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
@@ -30,7 +31,7 @@ const date = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`).toLoc
                         <tr v-for="invoice in invoices.data" :key="invoice.id" class="hover:bg-slate-50/60">
                             <td class="whitespace-nowrap px-5 py-4 font-semibold text-slate-900">{{ invoice.number }}</td><td class="px-5 py-4 text-slate-600">{{ invoice.bookingReference }}</td><td class="whitespace-nowrap px-5 py-4">{{ date(invoice.date) }}</td><td class="whitespace-nowrap px-5 py-4">{{ date(invoice.dueDate) }}</td>
                             <td class="px-5 py-4"><span class="rounded-full px-2.5 py-1 text-xs font-semibold" :class="invoice.status === 'VOID' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'">{{ invoice.status }}</span></td><td class="whitespace-nowrap px-5 py-4 text-right">{{ money(invoice.total, invoice.currency) }}</td><td class="whitespace-nowrap px-5 py-4 text-right font-semibold">{{ money(invoice.balance, invoice.currency) }}</td>
-                            <td class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/invoices/${invoice.id}`" class="font-semibold text-atlas-700 hover:underline">View</Link><a :href="`/travel/invoices/${invoice.id}/pdf`" class="ml-4 font-medium text-slate-600 hover:text-atlas-700">PDF</a></td>
+                            <td class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/invoices/${invoice.id}`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="View" title="View"><ActionIcon name="view" /></Link><a :href="`/travel/invoices/${invoice.id}/pdf`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="PDF" title="PDF"><ActionIcon name="download" /></a></td>
                         </tr>
                         <tr v-if="!invoices.data.length"><td colspan="8" class="px-5 py-12 text-center text-slate-500">No booking invoices found.</td></tr>
                     </tbody>

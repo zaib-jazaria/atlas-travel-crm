@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionIcon from '../../Components/ActionIcon.vue';
 import { Link } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import TourLoadWorkspace from '../../Components/Travel/TourLoadWorkspace.vue';
@@ -81,7 +82,7 @@ const departureHref = (id: string) => `/travel/tour-load?departure=${encodeURICo
                                     <td class="px-3 py-3 text-slate-600">{{ formatDate(departure.releaseDeadlineDate) }}</td>
                                     <td class="px-3 py-3 font-semibold" :class="departure.liveMargin !== null && departure.liveMargin < 0 ? 'text-rose-700' : 'text-slate-800'">{{ formatMoney(departure.liveMargin) }}</td>
                                     <td class="px-3 py-3" :class="departure.fxExposure !== null && departure.fxExposure > 0 ? 'text-amber-700' : 'text-slate-500'">{{ formatMoney(departure.fxExposure) }}</td>
-                                    <td class="px-4 py-3 text-right"><Link :href="departureHref(departure.id)" preserve-scroll class="whitespace-nowrap font-semibold text-teal-700 hover:text-teal-900">{{ selected?.departure.id === departure.id ? 'Selected' : 'View' }} <span aria-hidden="true">›</span></Link></td>
+                                    <td class="px-4 py-3 text-right"><Link :href="departureHref(departure.id)" preserve-scroll class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="selected?.departure.id === departure.id ? 'Selected' : 'View'" :title="selected?.departure.id === departure.id ? 'Selected' : 'View'"><ActionIcon name="view" /></Link></td>
                                 </tr>
                             </tbody>
                         </table>

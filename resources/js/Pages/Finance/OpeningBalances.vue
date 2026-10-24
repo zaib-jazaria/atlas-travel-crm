@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FormPopup from '../../Components/FormPopup.vue';
+import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import FinanceSettingsTabs from '../../Components/FinanceSettingsTabs.vue';
@@ -95,7 +97,7 @@ function submit() {
 
             <FinanceSettingsTabs active="opening-balances" />
 
-            <form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
+            <FormPopup title="Edit opening balances" :busy="form.processing"><form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
                 <section class="grid gap-4 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-4">
                     <label class="text-sm font-medium text-slate-700">As Of *
                         <input v-model="form.date" required type="date" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
@@ -144,9 +146,7 @@ function submit() {
                                     <td class="px-3 py-2"><input v-model="line.debit" inputmode="decimal" aria-label="Debit amount" placeholder="0.00" class="w-full min-w-32 rounded-md border border-slate-300 px-2.5 py-2 text-right tabular-nums focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100" @input="line.credit = line.debit ? '' : line.credit"></td>
                                     <td class="px-3 py-2"><input v-model="line.credit" inputmode="decimal" aria-label="Credit amount" placeholder="0.00" class="w-full min-w-32 rounded-md border border-slate-300 px-2.5 py-2 text-right tabular-nums focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100" @input="line.debit = line.credit ? '' : line.debit"></td>
                                     <td class="px-2 py-2 text-center">
-                                        <button v-if="line.removable" type="button" class="rounded-md p-2 text-rose-700 transition hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500" :aria-label="`Remove account line ${index + 1}`" title="Remove line" @click="removeAccountLine(index)">
-                                            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4" /></svg>
-                                        </button>
+                                        <button v-if="line.removable" type="button"  :aria-label="`Remove account line ${index + 1}`" title="Remove line" @click="removeAccountLine(index)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="delete" /></button>
                                     </td>
                                 </tr>
                                 <tr v-if="!form.accounts.length"><td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">No active ledger accounts are available.</td></tr>
@@ -194,7 +194,7 @@ function submit() {
                     <p v-else class="text-sm font-medium text-emerald-700">Debits and credits are balanced.</p>
                     <button type="submit" :disabled="form.processing || !props.fiscalYears.length || !isBalanced" class="ml-auto rounded-lg bg-atlas-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-atlas-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save opening balance' }}</button>
                 </footer>
-            </form>
+            </form></FormPopup>
         </main>
     </AtlasLayout>
 </template>

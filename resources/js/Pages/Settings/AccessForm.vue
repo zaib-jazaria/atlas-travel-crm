@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 interface Choice { id: number; name: string; display_name: string }
 interface AccessRecord { id: number | string; name: string; email?: string; role_id?: number; active?: boolean; display_name?: string; description?: string | null; permission_ids?: number[]; role_ids?: number[] }
@@ -39,8 +39,8 @@ function selectGroup(permissions: Choice[], selected: boolean) {
 </script>
 
 <template>
-    <AtlasLayout>
-        <div class="mx-auto max-w-4xl"><Link :href="`/users/${section}`" class="text-sm font-semibold capitalize text-atlas-700">← {{ section }}</Link><h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ record ? 'Edit' : 'Add' }} {{ singular }}</h1>
+    <AtlasLayout :busy="form.processing">
+        <div class="mx-auto max-w-4xl"><Link :href="`/users/${section}`" class="text-sm font-semibold capitalize text-atlas-700">← {{ section }}</Link>
             <form novalidate class="mt-7 space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8" @submit.prevent="save">
                 <div v-if="form.hasErrors" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">Please check the highlighted fields below.<p v-for="(message, field) in form.errors" :key="field" class="mt-1">{{ message }}</p></div>
                 <div class="grid gap-5 sm:grid-cols-2">

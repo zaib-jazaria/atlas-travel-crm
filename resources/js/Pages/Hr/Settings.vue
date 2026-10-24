@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FormPopup from '../../Components/FormPopup.vue';
+import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
@@ -49,7 +51,7 @@ function removeRow(key: string, index: number) {
                 <Link v-for="item in tabs" :key="item.key" :href="`/hr/settings/${section}/${item.key}`" class="border-b-2 px-4 py-3 text-sm transition" :class="item.key === tab ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'">{{ item.label }}</Link>
             </nav>
 
-            <form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
+            <FormPopup title="Edit settings" :busy="form.processing"><form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
                 <div class="border-b border-slate-200 px-6 py-5">
                     <h2 class="text-lg font-semibold text-slate-900">{{ tabLabel }}</h2>
                     <p class="mt-1 text-sm text-slate-500">Changes are saved to this company’s HR settings.</p>
@@ -101,7 +103,7 @@ function removeRow(key: string, index: number) {
                     <template v-else-if="section === 'leave' && tab === 'policies'">
                         <section class="space-y-3">
                             <div class="flex items-center justify-between"><div><h3 class="font-semibold text-slate-900">Leave policies</h3><p class="text-sm text-slate-500">Define the leave types available to employees.</p></div><button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="addRow('policies', { name: '', entitlementDays: 0, attachmentRequired: false, enabled: true })">+ Add policy</button></div>
-                            <div class="overflow-x-auto rounded-lg border border-slate-200"><table class="w-full min-w-[650px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-600"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Entitlement (days)</th><th class="px-4 py-3">Attachment</th><th class="px-4 py-3">Enabled</th><th class="px-4 py-3">Actions</th></tr></thead><tbody><tr v-for="(policy, index) in form.policies" :key="index" class="border-t border-slate-100"><td class="px-4 py-3"><input v-model="policy.name" class="field-input !mt-0" /></td><td class="px-4 py-3"><input v-model.number="policy.entitlementDays" type="number" min="0" step="0.5" class="field-input !mt-0 max-w-36" /></td><td class="px-4 py-3"><input v-model="policy.attachmentRequired" type="checkbox" class="check-box"></td><td class="px-4 py-3"><input v-model="policy.enabled" type="checkbox" class="check-box"></td><td class="px-4 py-3"><button v-if="form.policies.length > 1" type="button" class="text-atlas-700 hover:underline" @click="removeRow('policies', index)" aria-label="Remove item" title="Remove item"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button></td></tr></tbody></table></div>
+                            <div class="overflow-x-auto rounded-lg border border-slate-200"><table class="w-full min-w-[650px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-600"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Entitlement (days)</th><th class="px-4 py-3">Attachment</th><th class="px-4 py-3">Enabled</th><th class="px-4 py-3">Actions</th></tr></thead><tbody><tr v-for="(policy, index) in form.policies" :key="index" class="border-t border-slate-100"><td class="px-4 py-3"><input v-model="policy.name" class="field-input !mt-0" /></td><td class="px-4 py-3"><input v-model.number="policy.entitlementDays" type="number" min="0" step="0.5" class="field-input !mt-0 max-w-36" /></td><td class="px-4 py-3"><input v-model="policy.attachmentRequired" type="checkbox" class="check-box"></td><td class="px-4 py-3"><input v-model="policy.enabled" type="checkbox" class="check-box"></td><td class="px-4 py-3"><button v-if="form.policies.length > 1" type="button" @click="removeRow('policies', index)" aria-label="Remove item" title="Remove item" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="delete" /></button></td></tr></tbody></table></div>
                         </section>
                         <section class="grid gap-5 border-t border-slate-200 pt-5 md:grid-cols-2">
                             <label class="field-label">Entitlement calculation<select v-model="form.accrualBasis" class="field-input"><option value="accrual">Accrual on pro-rata basis</option><option value="full">Full entitlement on pro-rata basis</option><option value="first-year-accrual">Pro-rata first year, full entitlement following year</option></select></label>
@@ -164,7 +166,7 @@ function removeRow(key: string, index: number) {
 
                 <div v-if="Object.keys(form.errors).length" class="mx-6 mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">Please review the highlighted values and try saving again.<ul class="mt-1 list-inside list-disc"><li v-for="(message, key) in form.errors" :key="key">{{ message }}</li></ul></div>
                 <footer class="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4"><span class="text-xs text-slate-500">Changes apply to this company only.</span><button type="submit" :disabled="form.processing" class="rounded-lg bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-700 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60">{{ form.processing ? 'Saving…' : 'Save' }}</button></footer>
-            </form>
+            </form></FormPopup>
         </div>
     </AtlasLayout>
 </template>

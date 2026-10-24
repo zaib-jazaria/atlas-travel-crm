@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormPopup from '../../Components/FormPopup.vue';
 import { useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
@@ -21,7 +22,7 @@ const forms = Object.fromEntries(envs.map((environment) => {
                 <section v-for="environment in envs" :key="environment" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <h2 class="text-lg font-semibold">{{ environment === 'SANDBOX' ? 'Sandbox' : 'Production' }}</h2>
                     <p class="mt-1 text-sm text-slate-500">{{ configs.find((item) => item.environment === environment)?.active ? 'Configured and active' : 'Not configured' }}</p>
-                    <form class="mt-4 space-y-3" @submit.prevent="forms[environment].post('/finance/myinvois/settings')">
+                    <FormPopup title="Edit MyInvois credentials" :busy="forms[environment].processing"><form class="mt-4 space-y-3" @submit.prevent="forms[environment].post('/finance/myinvois/settings')">
                         <input v-model="forms[environment].environment" type="hidden">
                         <label class="block text-sm font-medium">Client ID<input v-model="forms[environment].clientId" required maxlength="255" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
                         <label class="block text-sm font-medium">Client secret<input v-model="forms[environment].clientSecret" type="password" autocomplete="new-password" :required="!configs.some((item) => item.environment === environment)" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" :placeholder="configs.some((item) => item.environment === environment) ? 'Leave blank to retain saved secret' : 'Enter environment client secret'"></label>
@@ -31,7 +32,7 @@ const forms = Object.fromEntries(envs.map((environment) => {
                         <label class="flex items-center gap-2 text-sm"><input v-model="forms[environment].active" type="checkbox" class="rounded border-slate-300 text-atlas-600 focus:ring-atlas-500">Active for submissions</label>
                         <p v-for="(error, key) in forms[environment].errors" :key="key" class="text-sm text-rose-700">{{ error }}</p>
                         <button :disabled="forms[environment].processing" class="rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700">Save {{ environment.toLowerCase() }} setup</button>
-                    </form>
+                    </form></FormPopup>
                 </section>
             </div>
             <p class="mt-5 text-sm text-slate-500">Production submissions require your own registered ERP client credentials and correct taxpayer authorization. The API response and later status are stored against the invoice.</p>

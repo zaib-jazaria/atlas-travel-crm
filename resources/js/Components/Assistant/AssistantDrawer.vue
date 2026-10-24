@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ActionIcon from '../ActionIcon.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 type Proposal = {
@@ -454,7 +455,7 @@ onBeforeUnmount(() => {
                                         <div v-if="section.rows.length" class="max-h-64 overflow-auto">
                                             <table class="w-full min-w-[520px] border-collapse text-left">
                                                 <thead class="sticky top-0 bg-white text-[11px] uppercase tracking-wide text-slate-500"><tr><th v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-200 px-3 py-2 font-medium">{{ dataColumnLabel(column, String(message.metadata?.action_name ?? '')) }}</th></tr></thead>
-                                                <tbody><tr v-for="(row, index) in section.rows" :key="index" class="odd:bg-white even:bg-slate-50"><td v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-100 px-3 py-2 align-top" :class="column === 'balance' ? 'whitespace-nowrap font-medium text-slate-900' : ''"><a v-if="['open', 'url'].includes(column) && safeInternalUrl(row[column])" :href="safeInternalUrl(row[column])!" class="font-semibold text-atlas-700 underline decoration-atlas-300 underline-offset-2 hover:text-atlas-900">Open</a><span v-else>{{ dataCell(row[column], column, row, String(message.metadata?.action_name ?? '')) }}</span></td></tr></tbody>
+                                                <tbody><tr v-for="(row, index) in section.rows" :key="index" class="odd:bg-white even:bg-slate-50"><td v-for="column in dataColumns(section.rows)" :key="column" class="border-b border-slate-100 px-3 py-2 align-top" :class="column === 'balance' ? 'whitespace-nowrap font-medium text-slate-900' : ''"><a v-if="['open', 'url'].includes(column) && safeInternalUrl(row[column])" :href="safeInternalUrl(row[column])!" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Open" title="Open"><ActionIcon name="open" /></a><span v-else>{{ dataCell(row[column], column, row, String(message.metadata?.action_name ?? '')) }}</span></td></tr></tbody>
                                             </table>
                                         </div>
                                         <p v-else-if="Array.isArray(section.value) && section.value.length === 0" class="px-3 py-3 text-slate-500">No matching records found.</p>

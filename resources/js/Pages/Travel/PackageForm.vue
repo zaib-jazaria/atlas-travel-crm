@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Link, router, useForm } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { router, useForm } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 interface Package {
     id: string; code: string; name: string; destination: string; region: string | null;
@@ -29,10 +29,8 @@ function archive() {
 </script>
 
 <template>
-    <AtlasLayout>
+    <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-4xl">
-            <Link href="/modules/travel/packages" class="text-sm font-medium text-atlas-600">← Packages</Link>
-            <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ editing ? 'Edit package' : 'New package' }}</h1>
             <form novalidate class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <p v-if="form.hasErrors" role="alert" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">Please check the highlighted fields below and try again.</p>
                 <div class="grid gap-5 sm:grid-cols-2">

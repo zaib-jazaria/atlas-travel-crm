@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormPopup from '../../Components/FormPopup.vue';
 import { computed, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
@@ -128,7 +129,7 @@ function updateActivities(day: ItineraryDay, value: string): void {
 
             <div class="grid items-start gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(420px,0.95fr)]">
                 <div class="space-y-5">
-                    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="package-brief-heading">
+                    <FormPopup title="Create marketing package" :busy="parsing"><section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="package-brief-heading">
                         <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
                             <div>
                                 <div class="flex items-center gap-2.5">
@@ -169,7 +170,7 @@ function updateActivities(day: ItineraryDay, value: string): void {
                                 </button>
                             </div>
                         </div>
-                    </section>
+                    </section></FormPopup>
 
                     <section v-if="packageData" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="marketing-copy-heading">
                         <div class="border-b border-slate-100 px-5 py-4 sm:px-6">
@@ -208,7 +209,7 @@ function updateActivities(day: ItineraryDay, value: string): void {
                         </div>
                     </section>
 
-                    <section v-if="packageData" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="package-review-heading">
+                    <FormPopup v-if="packageData" title="Edit package details" :busy="parsing"><section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="package-review-heading">
                         <div class="border-b border-slate-100 px-5 py-4 sm:px-6">
                             <h2 id="package-review-heading" class="text-base font-semibold text-slate-900">Review and edit extracted details</h2>
                             <p class="mt-1 text-sm text-slate-500">Check each field before the package is used in a customer document.</p>
@@ -244,7 +245,7 @@ function updateActivities(day: ItineraryDay, value: string): void {
                                 <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-900"><li v-for="(detail, index) in packageData.details_to_confirm" :key="index">{{ detail }}</li></ul>
                             </div>
                         </div>
-                    </section>
+                    </section></FormPopup>
                 </div>
 
                 <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="package-preview-heading">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Link, router, useForm } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { router, useForm } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 interface Departure { id: string; packageId: string; departureDate: string; returnDate: string; minimumPax: number; maximumPax: number | null; status: string; instructions: string | null }
 const props = defineProps<{ departure: Departure | null; packages: Array<{ id: string; name: string; code: string }> }>();
@@ -25,10 +25,8 @@ function remove() {
 </script>
 
 <template>
-    <AtlasLayout>
+    <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-3xl">
-            <Link href="/modules/travel/departures" class="text-sm font-medium text-atlas-600">← Departures</Link>
-            <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ editing ? 'Edit departure' : 'New departure' }}</h1>
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
                     <label class="text-sm font-medium text-slate-700 sm:col-span-2">Package *<select v-model="form.packageId" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5"><option v-for="item in packages" :key="item.id" :value="item.id">{{ item.name }} · {{ item.code }}</option></select><span v-if="form.errors.packageId" class="mt-1 block text-red-600">{{ form.errors.packageId }}</span></label>

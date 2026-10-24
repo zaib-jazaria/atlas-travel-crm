@@ -2,7 +2,7 @@
 import { ref } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import { readXlsxRows } from '@/spreadsheet';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 type Tab = { key: string; label: string };
 type PayrollRun = { id: string; year: number; month: number; status: string };
@@ -87,12 +87,12 @@ function saveBatch() {
 </script>
 
 <template>
-    <AtlasLayout>
+    <AtlasLayout :busy="batchForm.processing">
         <Head :title="`${title} · ${tabLabel}`" />
         <div class="mx-auto max-w-6xl space-y-6">
             <header>
                 <p class="text-sm font-medium text-slate-500">HR Settings</p>
-                <h1 class="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{{ title }}</h1>
+
                 <p class="mt-1 text-sm text-slate-500">Configure payroll imports for {{ $page.props.atlas.company?.name }}.</p>
             </header>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormPopup from '../../Components/FormPopup.vue';
 import AtlasLayout from '@/Layouts/AtlasLayout.vue';
 import BankFeatureTabs from '@/Components/Finance/BankFeatureTabs.vue';
 import { computed, ref, watch } from 'vue';
@@ -103,7 +104,7 @@ function printSelected() { printTransactions(true); }
                 </div>
             </section>
 
-            <section v-if="showForm" class="mb-4 rounded-xl border border-slate-200 bg-white shadow-sm print:hidden">
+            <FormPopup v-if="showForm" initially-open @close="showForm = false" title="Record cash transaction" :busy="form.processing"><section class="mb-4 rounded-xl border border-slate-200 bg-white shadow-sm print:hidden">
                 <div class="border-b border-slate-200 px-5 py-4"><h2 class="font-semibold text-slate-900">{{ actionName }}</h2><p class="mt-1 text-sm text-slate-500">Post a direct transaction and its balanced journal entry.</p></div>
                 <form class="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3" @submit.prevent="submit">
                     <label class="text-sm font-medium text-slate-700">{{ payment ? 'Pay from' : 'Deposit to' }} *<select v-model="form.cashBankAccountId" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"><option value="">Choose account</option><option v-for="account in cashAccounts" :key="account.id" :value="account.id">{{ account.name }} · {{ account.currency }}{{ account.bankName ? ` · ${account.bankName}` : '' }}</option></select></label>
@@ -115,7 +116,7 @@ function printSelected() { printTransactions(true); }
                     <label class="text-sm font-medium text-slate-700 sm:col-span-2 xl:col-span-3">{{ payment ? 'Pay to' : 'Receive from' }} / Description *<input v-model="form.description" maxlength="500" required class="mt-1 block w-full rounded-lg border-slate-300 px-3 py-2.5"></label>
                     <div class="sm:col-span-2 xl:col-span-3"><p v-if="!cashAccounts.length" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Add an active account in Cash and Bank Details before recording this transaction.</p><p v-for="(error, field) in form.errors" :key="field" class="mt-1 text-sm text-rose-700">{{ error }}</p><div class="mt-2 flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700" @click="showForm = false">Cancel</button><button :disabled="form.processing || !cashAccounts.length || !availableAccounts.length" class="rounded-lg bg-atlas-700 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ form.processing ? 'Posting…' : `Save ${payment ? 'payment' : 'receipt'}` }}</button></div></div>
                 </form>
-            </section>
+            </section></FormPopup>
 
             <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div class="overflow-x-auto"><table class="min-w-[980px] w-full text-left text-sm">

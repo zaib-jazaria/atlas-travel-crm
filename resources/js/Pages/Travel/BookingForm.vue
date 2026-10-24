@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 type Extra = { name: string; quantity: number; unitPrice: number; perTraveler: boolean };
 type Package = { id: string; code: string; name: string; destination: string; region: string | null; durationDays: number; durationNights: number; listPrice: number | string; promoPrice: number | string | null; defaultMinPax: number | null; specialRequirements: string | null };
@@ -19,6 +19,7 @@ const props = defineProps<{
 }>();
 
 const page = usePage();
+const closeTravelForm = inject<() => void>('closeTravelForm');
 const quoteUrl = computed(() => (page.props.flash as { quoteUrl?: string } | undefined)?.quoteUrl ?? '');
 const steps = ['Customer', 'Departure', 'Pax & pricing', 'Review'];
 const activeStep = ref(0);
@@ -193,6 +194,13 @@ function save(): void {
 }
 
 function closeWizard(): void {
+    if (form.processing || confirmationForm.processing) {
+        return;
+    }
+    if (closeTravelForm) {
+        closeTravelForm();
+        return;
+    }
     router.visit('/modules/travel/bookings');
 }
 
@@ -227,7 +235,7 @@ function submitConfirmation(): void {
                         <h1 id="journey-title" class="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">{{ booking ? `Update quotation ${booking.reference}` : 'Create a new journey' }}</h1>
                         <p id="journey-description" class="mt-1 text-sm leading-5 text-slate-500">Prepare a connected package quote, then convert it to a booking when the customer confirms.</p>
                     </div>
-                    <button type="button" aria-label="Close booking creation" class="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="closeWizard">×</button>
+                    <button type="button" aria-label="Close booking creation" class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl bg-slate-100 text-slate-700 transition hover:bg-slate-200 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 disabled:cursor-default disabled:opacity-40" @click="closeWizard"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" class="size-6"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
                 </header>
 
                 <nav class="shrink-0 border-y border-slate-100 px-5 py-3 sm:px-7" aria-label="Booking creation steps">

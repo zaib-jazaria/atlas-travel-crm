@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
-import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 interface Claim {
     id: string;
@@ -64,10 +64,10 @@ function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
 </script>
 
 <template>
-    <AtlasLayout>
+    <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-4xl">
             <Link href="/modules/hr/claims" class="text-sm font-medium text-atlas-600">← Claims</Link>
-            <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ claim ? 'Claim' : 'Submit a claim' }}</h1>
+
             <p v-if="claim" class="mt-2 text-sm text-slate-600">Status: <strong>{{ claim.status }}</strong></p>
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
