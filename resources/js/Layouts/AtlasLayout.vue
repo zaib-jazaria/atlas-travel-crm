@@ -189,7 +189,7 @@ const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['bookings', 'Bookings'], ['payments', 'Receipt'], ['passengers', 'Passengers'], ['tour-load', 'Tour Load'], ['commissions', 'Commissions'], ['reminders', 'Reminders'], ['packages', 'Packages'], ['departures', 'Departures'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
-    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
+    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['banks', 'Bank'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
@@ -262,6 +262,7 @@ function moduleHref(moduleKey: string, key: string): string {
     };
     if (moduleKey === 'travel' && travelPaths[key]) return travelPaths[key];
     if (moduleKey === 'finance' && key === 'myinvois') return '/finance/myinvois';
+    if (moduleKey === 'finance' && key === 'banks') return '/finance/banks';
     if (moduleKey === 'finance' && ['customers', 'suppliers'].includes(key)) return `/finance/parties/${key}`;
     const financePaths: Record<string, string> = { journals: '/finance/journals', 'finance-settings': '/finance/settings', reports: '/finance/reports', inventory: '/finance/inventory', orders: '/finance/orders', adjustments: '/finance/adjustments', recurring: '/finance/recurring-invoices' };
     if (moduleKey === 'finance' && financePaths[key]) return financePaths[key];
@@ -270,6 +271,7 @@ function moduleHref(moduleKey: string, key: string): string {
 
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
+    if (moduleKey === 'finance' && key === 'banks') return isBankSectionActive();
     if (moduleKey === 'finance' && key === 'customers') {
         return [
             '/modules/finance/customers', '/modules/finance/invoices', '/modules/finance/receipts',
@@ -383,9 +385,6 @@ function switchCompany(event: Event) {
                                 <span>{{ label }}</span>
                             </span>
                         </Link>
-                        <template v-if="item.key === 'finance' && (!page.props.atlas.permissions || page.props.atlas.permissions.includes('finance.banks.view') || page.props.atlas.permissions.includes('finance.banks.manage'))">
-                            <Link href="/finance/banks" prefetch="hover" cache-for="30s" class="mt-1 block rounded-lg px-3 py-2 text-sm font-medium transition" :class="isBankSectionActive() ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">Bank</Link>
-                        </template>
                         <template v-if="item.key === 'hr' && ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(page.props.atlas.role ?? '') && (!page.props.atlas.permissions || page.props.atlas.permissions.includes('hr.settings.view') || page.props.atlas.permissions.includes('hr.settings.manage'))">
                             <p class="px-3 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-atlas-700">HR Settings</p>
                             <div v-for="group in hrSettingsGroups" :key="group.key" class="mb-1">
