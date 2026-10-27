@@ -7,7 +7,7 @@ type CustomerFeature = 'customers' | 'invoices' | 'receipt-payment' | 'credit-no
 
 const page = usePage<SharedPageProps>();
 const tabs: Array<{ key: CustomerFeature; label: string; href: string; permission: string }> = [
-    { key: 'customers', label: 'Customers', href: '/finance/parties/customers', permission: 'finance.customers' },
+    { key: 'customers', label: 'Manage Customer', href: '/finance/parties/customers', permission: 'finance.customers' },
     { key: 'invoices', label: 'Invoices', href: '/modules/finance/invoices', permission: 'finance.invoices' },
     { key: 'receipt-payment', label: 'Receipt Payment', href: '/modules/finance/receipts', permission: 'finance.receipts' },
     { key: 'credit-note', label: 'Credit Note', href: '/finance/adjustments', permission: 'finance.adjustments' },

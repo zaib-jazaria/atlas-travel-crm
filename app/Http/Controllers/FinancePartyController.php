@@ -21,7 +21,7 @@ class FinancePartyController extends Controller
         $search = trim((string) $request->query('search', ''));
         $status = (string) $request->query('status', $kind === 'customers' ? 'active' : 'all');
         $customerType = (string) $request->query('customerType', 'all');
-        $taxRegisteredOnly = $kind === 'customers' && $request->boolean('taxRegistered');
+        $taxRegisteredOnly = in_array($kind, ['customers', 'suppliers'], true) && $request->boolean('taxRegistered');
 
         $query = DB::table($definition['table'])->where('accountBookId', $companyId);
         if ($status === 'active') {
@@ -42,9 +42,9 @@ class FinancePartyController extends Controller
             } elseif ($customerType === 'individual') {
                 $query->where('customerType', 'INDIVIDUAL');
             }
-            if ($taxRegisteredOnly) {
-                $query->whereNotNull('taxId')->where('taxId', '!=', '');
-            }
+        }
+        if ($taxRegisteredOnly) {
+            $query->whereNotNull('taxId')->where('taxId', '!=', '');
         }
 
         $rows = $query->orderBy('name')->paginate(25)->withQueryString();

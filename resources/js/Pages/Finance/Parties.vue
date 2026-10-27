@@ -3,7 +3,7 @@ import ActionIcon from '../../Components/ActionIcon.vue';
 import FormPopup from '../../Components/FormPopup.vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 
 type Party = { id: string; code: string; name: string; email: string | null; phone: string | null; taxId: string | null; currency: string; outstanding: string; active: boolean; city?: string | null; state?: string | null; country?: string | null; identificationType?: string | null };
 type Filters = { search: string; status: string; customerType: string; taxRegistered: boolean };
@@ -17,6 +17,11 @@ type CustomerForm = {
     externalReference: string; governmentExempt: boolean; requiresEinvoice: boolean; salesTaxExemptionCertNo: string;
     sstRegistrationNo: string; sstCommenceDate: string; sstCeaseDate: string; active: boolean; contacts: CustomerContact[];
 };
+type SupplierForm = {
+    code: string; name: string; email: string; phone: string; taxId: string; brn: string;
+    addressLine1: string; addressLine2: string; city: string; state: string; postalCode: string;
+    country: string; currency: string; active: boolean;
+};
 const props = defineProps<{ kind: 'customers' | 'suppliers'; title: string; rows: { data: Party[]; prev_page_url: string | null; next_page_url: string | null; total: number }; filters: Filters }>();
 const filters = reactive<Filters>({ ...props.filters });
 const customerForm = useForm<CustomerForm>({
@@ -28,7 +33,12 @@ const customerForm = useForm<CustomerForm>({
     requiresEinvoice: false, salesTaxExemptionCertNo: '', sstRegistrationNo: '', sstCommenceDate: '', sstCeaseDate: '',
     active: true, contacts: [],
 });
+const supplierForm = useForm<SupplierForm>({
+    code: '', name: '', email: '', phone: '', taxId: '', brn: '', addressLine1: '', addressLine2: '',
+    city: '', state: '', postalCode: '', country: 'MY', currency: 'MYR', active: true,
+});
 const sameDeliveryAddress = ref(true);
+const pageTitle = computed(() => props.kind === 'customers' ? 'Manage Customer' : 'Manage Supplier');
 
 function retrieve(): void {
     router.get(`/finance/parties/${props.kind}`, filters, { preserveState: true, replace: true });
@@ -54,6 +64,10 @@ function createCustomer(): void {
     });
 }
 
+function createSupplier(): void {
+    supplierForm.post('/finance/parties/suppliers', { onSuccess: () => supplierForm.reset() });
+}
+
 function addContact(): void {
     customerForm.contacts.push({ name: '', phone: '', email: '', jobTitle: '' });
 }
@@ -69,7 +83,7 @@ function money(amount: string): string {
             <header class="flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link>
-                    <h1 class="mt-2 text-3xl font-semibold text-slate-950">{{ title }}</h1>
+                    <h1 class="mt-2 text-3xl font-semibold text-slate-950">{{ pageTitle }}</h1>
                     <p class="mt-1 text-sm text-slate-500">{{ rows.total.toLocaleString() }} records in this company</p>
                 </div>
                 <FormPopup v-if="kind === 'customers'" title="New Customer" :busy="customerForm.processing">
@@ -158,37 +172,71 @@ function money(amount: string): string {
                         <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm" @click="customerForm.reset()">Clear</button><button :disabled="customerForm.processing" class="rounded-lg bg-atlas-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ customerForm.processing ? 'Saving…' : 'Save customer' }}</button></div>
                     </form>
                 </FormPopup>
-                <Link v-else :href="`/finance/parties/${kind}/create`" class="rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white">New supplier</Link>
+                <FormPopup v-else title="New Supplier" :busy="supplierForm.processing">
+                    <form class="space-y-5" @submit.prevent="createSupplier">
+                        <section class="rounded-xl border border-slate-200 p-4">
+                            <h2 class="text-sm font-semibold text-slate-900">Supplier details</h2>
+                            <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                                <label class="text-sm font-medium">Name <span class="text-rose-600">*</span><input v-model="supplierForm.name" required maxlength="180" autocomplete="organization" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Code <span class="text-rose-600">*</span><input v-model="supplierForm.code" required maxlength="50" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Default currency <span class="text-rose-600">*</span><input v-model="supplierForm.currency" required minlength="3" maxlength="3" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Email<input v-model="supplierForm.email" type="email" maxlength="180" autocomplete="email" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Phone number<input v-model="supplierForm.phone" maxlength="40" autocomplete="tel" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                            </div>
+                        </section>
+                        <section class="rounded-xl border border-slate-200 p-4">
+                            <h2 class="text-sm font-semibold text-slate-900">Tax information</h2>
+                            <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                                <label class="text-sm font-medium">Tax Identification Number (TIN)<input v-model="supplierForm.taxId" maxlength="50" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Business registration number (BRN)<input v-model="supplierForm.brn" maxlength="50" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                            </div>
+                        </section>
+                        <section class="rounded-xl border border-slate-200 p-4">
+                            <h2 class="text-sm font-semibold text-slate-900">Address</h2>
+                            <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                                <label class="text-sm font-medium sm:col-span-2">Address line 1<input v-model="supplierForm.addressLine1" maxlength="180" autocomplete="address-line1" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium sm:col-span-2">Address line 2<input v-model="supplierForm.addressLine2" maxlength="180" autocomplete="address-line2" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">City<input v-model="supplierForm.city" maxlength="100" autocomplete="address-level2" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">State<input v-model="supplierForm.state" maxlength="100" autocomplete="address-level1" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Postcode<input v-model="supplierForm.postalCode" maxlength="20" autocomplete="postal-code" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                                <label class="text-sm font-medium">Country code<input v-model="supplierForm.country" required minlength="2" maxlength="2" autocomplete="country" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"></label>
+                            </div>
+                        </section>
+                        <section class="rounded-xl border border-slate-200 p-4">
+                            <h2 class="text-sm font-semibold text-slate-900">Account status</h2>
+                            <label class="mt-3 inline-flex items-center gap-2 text-sm font-medium"><input v-model="supplierForm.active" type="checkbox" class="size-4 rounded border-slate-300 text-atlas-600"> Active supplier</label>
+                        </section>
+                        <p v-for="(error, key) in supplierForm.errors" :key="key" class="text-sm text-rose-700">{{ error }}</p>
+                        <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm" @click="supplierForm.reset()">Clear</button><button :disabled="supplierForm.processing" class="rounded-lg bg-atlas-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ supplierForm.processing ? 'Saving…' : 'Save supplier' }}</button></div>
+                    </form>
+                </FormPopup>
             </header>
 
-            <section v-if="kind === 'customers'" class="rounded-xl border border-atlas-100 bg-atlas-50 p-4">
+            <section class="rounded-xl border border-atlas-100 bg-atlas-50 p-4">
                 <form class="grid gap-3 md:grid-cols-12" @submit.prevent="retrieve">
-                    <label class="text-xs font-medium text-slate-700 md:col-span-3">Customer type<select v-model="filters.customerType" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="all">All types</option><option value="business">Business</option><option value="individual">Individual</option></select></label>
-                    <label class="text-xs font-medium text-slate-700 md:col-span-2">Status<select v-model="filters.status" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="active">Active</option><option value="all">All statuses</option><option value="archived">Archived</option></select></label>
-                    <label class="text-xs font-medium text-slate-700 md:col-span-5">Search<input v-model="filters.search" placeholder="Search code, name, phone, email, city…" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                    <label v-if="kind === 'customers'" class="text-xs font-medium text-slate-700 md:col-span-3">Customer type<select v-model="filters.customerType" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="all">All types</option><option value="business">Business</option><option value="individual">Individual</option></select></label>
+                    <label class="text-xs font-medium text-slate-700" :class="kind === 'customers' ? 'md:col-span-2' : 'md:col-span-3'">Status<select v-model="filters.status" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="active">Active</option><option value="all">All statuses</option><option value="archived">Archived</option></select></label>
+                    <label class="text-xs font-medium text-slate-700" :class="kind === 'customers' ? 'md:col-span-5' : 'md:col-span-7'">Search<input v-model="filters.search" placeholder="Search code, name, phone, email, city…" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"></label>
                     <button class="self-end rounded-md bg-atlas-600 px-5 py-2 text-sm font-semibold text-white hover:bg-atlas-700 md:col-span-2">Search</button>
                     <label class="inline-flex items-center gap-2 text-xs text-slate-700 md:col-span-12"><input v-model="filters.taxRegistered" type="checkbox" class="size-4 rounded border-slate-300 text-atlas-600" @change="retrieve">Tax registered only</label>
                 </form>
-            </section>
-            <section v-else class="rounded-xl border border-slate-200 bg-white p-4">
-                <form class="flex flex-wrap items-end gap-3" @submit.prevent="retrieve"><label class="text-sm">Search<input v-model="filters.search" class="mt-1 block w-72 rounded-lg border border-slate-300 px-3 py-2"></label><label class="text-sm">Status<select v-model="filters.status" class="mt-1 block rounded-lg border border-slate-300 bg-white px-3 py-2"><option value="active">Active</option><option value="all">All</option><option value="archived">Archived</option></select></label><button class="rounded-lg bg-atlas-600 px-4 py-2 text-sm font-semibold text-white">Search</button></form>
             </section>
 
             <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div class="overflow-x-auto">
                     <table class="min-w-full text-left text-sm">
-                        <thead class="bg-slate-50 text-xs font-semibold text-slate-700"><tr><th class="px-3 py-3">Code</th><th class="px-3 py-3">Name</th><th class="px-3 py-3">Phone</th><th class="px-3 py-3">Email</th><th v-if="kind === 'customers'" class="px-3 py-3">City</th><th v-if="kind === 'customers'" class="px-3 py-3">State</th><th class="px-3 py-3">Country / Currency</th><th class="px-3 py-3">Outstanding</th><th class="px-3 py-3">Status</th><th class="px-3 py-3">Actions</th></tr></thead>
+                        <thead class="bg-slate-50 text-xs font-semibold text-slate-700"><tr><th class="px-3 py-3">Code</th><th class="px-3 py-3">Name</th><th class="px-3 py-3">Phone</th><th class="px-3 py-3">Email</th><th class="px-3 py-3">City</th><th class="px-3 py-3">State</th><th class="px-3 py-3">Country / Currency</th><th class="px-3 py-3">Outstanding</th><th class="px-3 py-3">Status</th><th class="px-3 py-3">Actions</th></tr></thead>
                         <tbody class="divide-y divide-slate-100">
                             <tr v-for="party in rows.data" :key="party.id" class="even:bg-slate-50/50 hover:bg-atlas-50/50">
                                 <td class="whitespace-nowrap px-3 py-2.5"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="font-medium text-sky-700 underline-offset-2 hover:underline">{{ party.code }}</Link></td>
                                 <td class="min-w-56 px-3 py-2.5 font-medium text-slate-800">{{ party.name }}<span v-if="party.taxId" class="block text-xs font-normal text-slate-500">TIN {{ party.taxId }}</span></td>
                                 <td class="whitespace-nowrap px-3 py-2.5">{{ party.phone || '—' }}</td><td class="px-3 py-2.5">{{ party.email || '—' }}</td>
-                                <td v-if="kind === 'customers'" class="px-3 py-2.5">{{ party.city || '—' }}</td><td v-if="kind === 'customers'" class="px-3 py-2.5">{{ party.state || '—' }}</td>
+                                <td class="px-3 py-2.5">{{ party.city || '—' }}</td><td class="px-3 py-2.5">{{ party.state || '—' }}</td>
                                 <td class="whitespace-nowrap px-3 py-2.5">{{ party.country || '—' }} · {{ party.currency }}</td><td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{{ money(party.outstanding) }}</td>
                                 <td class="px-3 py-2.5"><span :class="party.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'" class="rounded-full px-2.5 py-1 text-xs font-medium">{{ party.active ? 'Active' : 'Archived' }}</span></td>
-                                <td class="whitespace-nowrap px-3 py-2.5"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit customer" title="Edit"><ActionIcon name="edit" /></Link><button v-if="party.active" type="button" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Archive" title="Archive" @click="archive(party.id)"><ActionIcon name="archive" /></button></td>
+                                <td class="whitespace-nowrap px-3 py-2.5"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="`Edit ${kind === 'customers' ? 'customer' : 'supplier'}`" title="Edit"><ActionIcon name="edit" /></Link><button v-if="party.active" type="button" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Archive" title="Archive" @click="archive(party.id)"><ActionIcon name="archive" /></button></td>
                             </tr>
-                            <tr v-if="!rows.data.length"><td :colspan="kind === 'customers' ? 10 : 7" class="px-5 py-12 text-center text-slate-500">No {{ kind === 'customers' ? 'customers' : 'suppliers' }} match these filters.</td></tr>
+                            <tr v-if="!rows.data.length"><td colspan="10" class="px-5 py-12 text-center text-slate-500">No {{ kind === 'customers' ? 'customers' : 'suppliers' }} match these filters.</td></tr>
                         </tbody>
                     </table>
                 </div>

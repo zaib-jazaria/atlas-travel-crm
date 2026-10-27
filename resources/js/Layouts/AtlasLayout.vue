@@ -287,7 +287,8 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
             '/finance/parties/suppliers', '/finance/supplier-bills/', '/finance/supplier-payments/',
             '/finance/payments/create/supplier', '/finance/payments/supplier/',
         ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
-            || (currentPath.value === '/finance/orders' && new URLSearchParams(page.url.split('?')[1] ?? '').get('kind') === 'purchases');
+            || (currentPath.value === '/finance/orders' && new URLSearchParams(page.url.split('?')[1] ?? '').get('kind') === 'purchases')
+            || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('report') === 'ap-aging');
     }
 
     if (moduleKey === 'users') return currentPath.value === href || currentPath.value.startsWith(`${href}/`);

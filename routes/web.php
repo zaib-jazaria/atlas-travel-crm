@@ -116,6 +116,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/marketing/materials/{material}/image', [MarketingMaterialController::class, 'image'])->whereUuid('material')->name('marketing.materials.image');
         Route::get('/modules/finance', FinanceDashboardController::class)->name('finance.overview');
         Route::redirect('/modules/finance/customers', '/finance/parties/customers')->name('finance.customers.redirect');
+        Route::redirect('/modules/finance/suppliers', '/finance/parties/suppliers')->name('finance.suppliers.redirect');
         Route::get('/modules/{module}', ModuleController::class)->name('modules.show');
         Route::get('/modules/{module}/{resource}', [ResourceController::class, 'index'])->name('resources.index');
         Route::get('/travel/enquiries/create', [EnquiryController::class, 'create'])->name('enquiries.create');
