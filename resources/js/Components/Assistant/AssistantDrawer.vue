@@ -643,23 +643,16 @@ onMounted(() => {
         <Transition name="assistant-panel">
             <div v-if="open" class="flex justify-end" :class="props.workspaceMode ? 'h-full min-h-0 w-full bg-white text-slate-900' : 'fixed inset-0 z-50 bg-slate-950/30'" @click.self="!props.workspaceMode && (open = false)">
                 <section class="flex w-full flex-col bg-white" :class="props.workspaceMode ? 'relative h-full min-h-0' : 'h-full max-w-xl shadow-2xl'" role="dialog" :aria-modal="!props.workspaceMode" :aria-labelledby="props.workspaceMode ? undefined : 'assistant-title'" :aria-label="props.workspaceMode ? 'MyAtlas chat' : undefined" @click="chatsOpen = false">
-                    <header class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-5 px-5 py-5 sm:px-8 sm:py-6" :class="props.workspaceMode ? '' : 'border-b border-slate-200 px-5 py-4 sm:px-7'">
-                        <div v-if="props.workspaceMode" class="min-w-0 flex-1">
-                            <div class="mb-6 flex items-center gap-3" aria-label="Company AI usage limit">
-                                <div class="relative grid size-16 shrink-0 place-items-center" :aria-label="`${usagePercent}% of company usage limit used`" role="img">
-                                    <svg viewBox="0 0 40 40" class="size-16 -rotate-90" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="none" stroke="#e2e8f0" stroke-width="3.5"/><circle cx="20" cy="20" r="16" fill="none" :stroke="usageColor" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="100.53" :stroke-dashoffset="usageOffset"/></svg>
-                                    <span class="absolute text-xs font-semibold text-slate-700">{{ usagePercent }}%</span>
-                                </div>
-                                <div class="text-sm leading-5 text-slate-600">
-                                    <p class="text-base font-semibold text-slate-800">Usage limit</p>
-                                </div>
-                            </div>
-                        </div>
-                        <div v-else>
+                    <div v-if="props.workspaceMode" class="absolute right-8 top-4 z-20 grid size-12 place-items-center rounded-full bg-white" :aria-label="`Usage limit: ${usagePercent}% used`" :title="`Usage limit: ${usagePercent}% used · ${money(usage?.company_used_myr ?? 0)} of ${money(usage?.budget_myr ?? 0)}`" role="img">
+                        <svg viewBox="0 0 40 40" class="size-12 -rotate-90" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="none" stroke="#e2e8f0" stroke-width="3.5"/><circle cx="20" cy="20" r="16" fill="none" :stroke="usageColor" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="100.53" :stroke-dashoffset="usageOffset"/></svg>
+                        <span class="absolute text-[11px] font-semibold text-slate-700">{{ usagePercent }}%</span>
+                    </div>
+                    <header class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-5 px-5 py-5 sm:px-8 sm:py-6" :class="props.workspaceMode ? 'pr-16 sm:pr-20' : 'border-b border-slate-200 px-5 py-4 sm:px-7'">
+                        <div v-if="!props.workspaceMode">
                             <h1 id="assistant-title" class="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">{{ props.workspaceTitle || 'myAtlas Assistant' }}</h1>
                             <p class="mt-1 text-xs leading-5 text-slate-500">{{ props.workspaceSubtitle || 'Ask about bookings, payments or leave. Changes wait for your review.' }}</p>
                         </div>
-                        <div class="flex items-center gap-2" :class="props.workspaceMode ? 'self-start' : ''">
+                        <div class="ml-auto flex items-center gap-2" :class="props.workspaceMode ? 'self-start' : ''">
                             <label v-if="props.workspaceMode" for="assistant-chats" class="text-sm font-medium text-slate-700">Chats</label>
                             <div class="relative" @click.stop>
                                 <button id="assistant-chats" type="button" aria-label="Chats" :aria-expanded="chatsOpen" aria-haspopup="menu" class="flex max-w-52 items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="props.workspaceMode ? 'border-slate-200 bg-white text-slate-700' : 'border-slate-200 text-slate-700'" @click="chatsOpen = !chatsOpen">
