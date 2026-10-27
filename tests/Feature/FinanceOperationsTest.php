@@ -129,6 +129,86 @@ class FinanceOperationsTest extends TestCase
         $this->assertStringContainsString("'=1+1", $export->streamedContent());
     }
 
+    public function test_customer_and_supplier_report_lists_load_the_expected_reports(): void
+    {
+        $owner = $this->seedFinance();
+        $this->seedPartyReportingData();
+        $reportTitles = [
+            'customers' => [
+                'ar-aging' => 'Customer aging summary', 'customer-ledger' => 'Customer ledger',
+                'customer-statement' => 'Customer statement', 'customer-invoices-due' => 'Customer invoices due',
+                'customer-invoices-due-installment' => 'Customer invoices due (installment balances)',
+                'customer-invoice-detail' => 'Customer invoice listing with detail', 'sales-by-customer' => 'Sales report by customer',
+                'sales-by-item' => 'Sales report by item', 'sales-by-salesperson' => 'Sales report by salesperson',
+                'collection-by-salesperson' => 'Monthly collection by salesperson', 'commission-by-sales' => 'Commission report by sales',
+            ],
+            'suppliers' => [
+                'supplier-invoices-due' => 'Supplier invoices due', 'ap-aging' => 'Supplier aging summary',
+                'supplier-ledger' => 'Supplier ledger', 'supplier-statement' => 'Supplier statement',
+                'supplier-invoice-detail' => 'Supplier invoice listing with detail', 'purchases-by-supplier' => 'Purchase report by supplier',
+                'purchases-by-item' => 'Purchase report by item', 'purchases-by-salesperson' => 'Purchase report by salesperson',
+                'purchase-orders-by-customer' => 'Purchase order report by customer',
+            ],
+        ];
+
+        foreach ($reportTitles as $scope => $reports) {
+            foreach ($reports as $report => $title) {
+                $this->actingAs($owner)->get('/finance/reports?scope='.$scope.'&report='.$report.'&from=2026-01-01&to=2026-12-31&asOf=2026-10-31')
+                    ->assertOk()->assertInertia(fn (Assert $page) => $page
+                        ->component('Finance/Reports')->where('scope', $scope)->where('report', $report)->where('title', $title)
+                        ->has('reportOptions.'.$report));
+            }
+        }
+    }
+
+    public function test_customer_reports_reconcile_invoice_receipt_credit_note_and_sales_totals(): void
+    {
+        $owner = $this->seedFinance();
+        $this->seedPartyReportingData();
+
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=ar-aging&asOf=2026-10-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.balance', '70.00')->where('totals.balance', '70.00'));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=customer-ledger&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 3)->where('rows.2.runningBalance', '70.00'));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=sales-by-customer&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.invoiceCount', 1)->where('rows.0.salesAmount', 100));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=customer-invoices-due-installment&asOf=2026-10-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.installmentDue', '70.00'));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=customer-invoice-detail&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 2)->where('rows.0.itemCode', 'ITEM-1')->where('rows.0.lineTotal', 60));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=sales-by-item&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.1.itemName', 'Report item')->where('rows.1.salesAmount', 60));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=sales-by-salesperson&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.salesperson', 'Alya Sales')->where('rows.0.salesAmount', 100));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=collection-by-salesperson&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.salesperson', 'Alya Sales')->where('rows.0.collectionAmount', 25));
+        $this->actingAs($owner)->get('/finance/reports?scope=customers&report=commission-by-sales&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.salesperson', 'Owner')->where('rows.0.commissionAmount', 15));
+    }
+
+    public function test_supplier_reports_reconcile_bill_payment_debit_note_and_purchase_order_totals(): void
+    {
+        $owner = $this->seedFinance();
+        $this->seedPartyReportingData();
+
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=ap-aging&asOf=2026-10-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.balance', '140.00')->where('totals.balance', '140.00'));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=supplier-ledger&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 3)->where('rows.2.runningBalance', '140.00'));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=purchases-by-supplier&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.invoiceCount', 1)->where('rows.0.purchaseAmount', 200));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=supplier-invoices-due&asOf=2026-10-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.balance', '140.00'));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=supplier-invoice-detail&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->has('rows', 1)->where('rows.0.itemCode', 'ITEM-1')->where('rows.0.lineTotal', 200));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=purchases-by-item&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.itemName', 'Report item')->where('rows.0.purchaseAmount', 200));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=purchases-by-salesperson&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.salesperson', 'Not recorded on supplier invoices')->where('rows.0.purchaseAmount', 200));
+        $this->actingAs($owner)->get('/finance/reports?scope=suppliers&report=purchase-orders-by-customer&from=2026-01-01&to=2026-12-31')
+            ->assertInertia(fn (Assert $page) => $page->where('rows.0.orderCount', 1)->where('rows.0.orderAmount', 300));
+    }
+
     public function test_bank_accounts_are_company_scoped_and_reconciliation_uses_posted_ledger(): void
     {
         $owner = $this->seedFinance();
@@ -282,6 +362,61 @@ class FinanceOperationsTest extends TestCase
         $this->assertSame('2026-11-01', DB::table('RecurringInvoice')->where('id', $templateId)->value('nextRunDate'));
         $this->assertSame($invoice->number, DB::table('JournalEntry')->where('reference', $invoice->number)->value('reference'));
         $this->assertEquals(120, DB::table('Customer')->where('id', $customerId)->value('outstanding'));
+    }
+
+    private function seedPartyReportingData(): void
+    {
+        Schema::table('Customer', function (Blueprint $table): void {
+            $table->string('salesperson')->nullable();
+        });
+        Schema::create('SupplierInvoice', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('supplierId'); $table->string('number');
+            $table->date('date'); $table->date('dueDate'); $table->decimal('subtotal', 18, 2); $table->decimal('taxTotal', 18, 2);
+            $table->decimal('total', 18, 2); $table->decimal('paid', 18, 2); $table->decimal('balance', 18, 2);
+            $table->string('currency'); $table->string('status');
+        });
+        Schema::create('SupplierInvoiceLine', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('invoiceId'); $table->string('itemId')->nullable(); $table->string('description');
+            $table->decimal('quantity', 18, 4); $table->decimal('unitPrice', 18, 4); $table->decimal('subtotal', 18, 2);
+            $table->decimal('taxAmount', 18, 2); $table->decimal('total', 18, 2); $table->integer('lineNo');
+        });
+        foreach (['CustomerPayment' => 'customerId', 'SupplierPayment' => 'supplierId'] as $tableName => $partyKey) {
+            Schema::create($tableName, function (Blueprint $table) use ($partyKey): void {
+                $table->string('id')->primary(); $table->string('accountBookId'); $table->string($partyKey); $table->string('number');
+                $table->date('date'); $table->decimal('amount', 18, 2); $table->string('status');
+            });
+            $applicationTable = $tableName.'Application';
+            Schema::create($applicationTable, function (Blueprint $table): void {
+                $table->string('id')->primary(); $table->string('paymentId'); $table->string('invoiceId')->nullable(); $table->decimal('amount', 18, 2);
+            });
+        }
+        Schema::create('DebitNote', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('supplierId'); $table->string('invoiceId')->nullable();
+            $table->string('number'); $table->date('date'); $table->decimal('total', 18, 2); $table->string('status');
+        });
+        Schema::create('TravelBooking', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('salesUserId'); $table->string('status');
+            $table->string('commissionStatus'); $table->decimal('commissionAmount', 18, 2); $table->dateTime('createdAt');
+        });
+
+        DB::table('Customer')->insert(['id' => 'customer-report', 'accountBookId' => 'company', 'code' => 'C-REPORT', 'name' => 'Report Customer', 'salesperson' => 'Alya Sales', 'country' => 'MY', 'currency' => 'MYR', 'active' => true]);
+        DB::table('Supplier')->insert(['id' => 'supplier-report', 'accountBookId' => 'company', 'code' => 'S-REPORT', 'name' => 'Report Supplier', 'country' => 'MY', 'currency' => 'MYR', 'active' => true]);
+        DB::table('Item')->insert(['id' => 'item-report', 'accountBookId' => 'company', 'code' => 'ITEM-1', 'name' => 'Report item', 'uom' => 'PCS', 'cost' => 0, 'price' => 0, 'onHand' => 0, 'reorderLevel' => 0, 'active' => true]);
+        DB::table('CustomerInvoice')->insert(['id' => 'customer-invoice-report', 'accountBookId' => 'company', 'customerId' => 'customer-report', 'number' => 'INV-REPORT', 'date' => '2026-10-01', 'dueDate' => '2026-10-10', 'exchangeRate' => 1, 'subtotal' => 100, 'taxTotal' => 0, 'total' => 100, 'paid' => 25, 'balance' => 70, 'currency' => 'MYR', 'status' => 'PARTIAL']);
+        DB::table('CustomerInvoiceLine')->insert([
+            ['id' => 'customer-line-1', 'invoiceId' => 'customer-invoice-report', 'itemId' => 'item-report', 'description' => 'Report item', 'quantity' => 1, 'unitPrice' => 60, 'discount' => 0, 'taxCodeId' => null, 'subtotal' => 60, 'taxAmount' => 0, 'total' => 60, 'lineNo' => 1],
+            ['id' => 'customer-line-2', 'invoiceId' => 'customer-invoice-report', 'itemId' => null, 'description' => 'Other service', 'quantity' => 1, 'unitPrice' => 40, 'discount' => 0, 'taxCodeId' => null, 'subtotal' => 40, 'taxAmount' => 0, 'total' => 40, 'lineNo' => 2],
+        ]);
+        DB::table('CustomerPayment')->insert(['id' => 'customer-payment-report', 'accountBookId' => 'company', 'customerId' => 'customer-report', 'number' => 'RCP-REPORT', 'date' => '2026-10-05', 'amount' => 25, 'status' => 'POSTED']);
+        DB::table('CustomerPaymentApplication')->insert(['id' => 'customer-application-report', 'paymentId' => 'customer-payment-report', 'invoiceId' => 'customer-invoice-report', 'amount' => 25]);
+        DB::table('CreditNote')->insert(['id' => 'credit-note-report', 'accountBookId' => 'company', 'customerId' => 'customer-report', 'invoiceId' => 'customer-invoice-report', 'number' => 'CN-REPORT', 'date' => '2026-10-06', 'currency' => 'MYR', 'subtotal' => 5, 'taxTotal' => 0, 'total' => 5, 'status' => 'APPLIED']);
+        DB::table('SupplierInvoice')->insert(['id' => 'supplier-invoice-report', 'accountBookId' => 'company', 'supplierId' => 'supplier-report', 'number' => 'BILL-REPORT', 'date' => '2026-10-01', 'dueDate' => '2026-10-10', 'subtotal' => 200, 'taxTotal' => 0, 'total' => 200, 'paid' => 50, 'balance' => 140, 'currency' => 'MYR', 'status' => 'PARTIAL']);
+        DB::table('SupplierInvoiceLine')->insert(['id' => 'supplier-line-report', 'invoiceId' => 'supplier-invoice-report', 'itemId' => 'item-report', 'description' => 'Report item', 'quantity' => 2, 'unitPrice' => 100, 'subtotal' => 200, 'taxAmount' => 0, 'total' => 200, 'lineNo' => 1]);
+        DB::table('SupplierPayment')->insert(['id' => 'supplier-payment-report', 'accountBookId' => 'company', 'supplierId' => 'supplier-report', 'number' => 'PAY-REPORT', 'date' => '2026-10-05', 'amount' => 50, 'status' => 'POSTED']);
+        DB::table('SupplierPaymentApplication')->insert(['id' => 'supplier-application-report', 'paymentId' => 'supplier-payment-report', 'invoiceId' => 'supplier-invoice-report', 'amount' => 50]);
+        DB::table('DebitNote')->insert(['id' => 'debit-note-report', 'accountBookId' => 'company', 'supplierId' => 'supplier-report', 'invoiceId' => 'supplier-invoice-report', 'number' => 'DN-REPORT', 'date' => '2026-10-06', 'total' => 10, 'status' => 'APPLIED']);
+        DB::table('PurchaseOrder')->insert(['id' => 'purchase-order-report', 'accountBookId' => 'company', 'supplierId' => 'supplier-report', 'number' => 'PO-REPORT', 'date' => '2026-10-02', 'subtotal' => 300, 'taxTotal' => 0, 'total' => 300, 'status' => 'OPEN']);
+        DB::table('TravelBooking')->insert(['id' => 'travel-booking-report', 'accountBookId' => 'company', 'salesUserId' => 'owner', 'status' => 'CONFIRMED', 'commissionStatus' => 'APPROVED', 'commissionAmount' => 15, 'createdAt' => '2026-10-02 10:00:00']);
     }
 
     private function seedFinance(): User

@@ -17,7 +17,11 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'general-ledger-summary', 'cash-flow'], true), 404);
+        abort_unless($this->supportsReport($report), 404);
+        $scope = (string) $request->query('scope', $this->scopeForReport($report));
+        abort_unless(in_array($scope, ['all', 'customers', 'suppliers'], true), 422, 'Choose a valid report group.');
+        $reportOptions = $this->reportOptions($scope);
+        abort_unless(isset($reportOptions[$report]) || $scope === 'all', 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
@@ -27,6 +31,8 @@ class FinanceReportsController extends Controller
 
         return Inertia::render('Finance/Reports', [
             'report' => $report,
+            'scope' => $scope,
+            'reportOptions' => $reportOptions,
             'title' => $title,
             'rows' => $rows,
             'from' => $from,
@@ -44,7 +50,10 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'general-ledger-summary', 'cash-flow'], true), 404);
+        abort_unless($this->supportsReport($report), 404);
+        $scope = (string) $request->query('scope', $this->scopeForReport($report));
+        abort_unless(in_array($scope, ['all', 'customers', 'suppliers'], true), 422, 'Choose a valid report group.');
+        abort_unless(isset($this->reportOptions($scope)[$report]) || $scope === 'all', 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
@@ -72,7 +81,10 @@ class FinanceReportsController extends Controller
         $this->authorizeFinance($request);
         $company = $request->attributes->get('atlas.company');
         $report = (string) $request->query('report', 'profit-loss');
-        abort_unless(in_array($report, ['profit-loss', 'balance-sheet', 'trial-balance', 'ar-aging', 'ap-aging', 'general-ledger', 'general-ledger-summary', 'cash-flow'], true), 404);
+        abort_unless($this->supportsReport($report), 404);
+        $scope = (string) $request->query('scope', $this->scopeForReport($report));
+        abort_unless(in_array($scope, ['all', 'customers', 'suppliers'], true), 422, 'Choose a valid report group.');
+        abort_unless(isset($this->reportOptions($scope)[$report]) || $scope === 'all', 404);
         $from = (string) $request->query('from', now()->startOfYear()->toDateString());
         $to = (string) $request->query('to', now()->toDateString());
         $asOf = (string) $request->query('asOf', $to);
@@ -88,6 +100,65 @@ class FinanceReportsController extends Controller
             'currency' => (string) ($company->baseCurrency ?? 'MYR'),
             'companyName' => (string) ($company->name ?? 'Atlas'),
         ])->setPaper('a4', 'landscape')->download(str_replace(' ', '-', strtolower($title)).'.pdf');
+    }
+
+    private function reportOptions(string $scope): array
+    {
+        $general = [
+            'general-ledger-summary' => 'General ledger summary',
+            'general-ledger' => 'General ledger listing',
+            'trial-balance' => 'Trial balance',
+            'profit-loss' => 'Profit & Loss',
+            'balance-sheet' => 'Balance sheet',
+            'cash-flow' => 'Cash flow statement',
+        ];
+        $customers = [
+            'ar-aging' => 'Customer Aging Summary',
+            'customer-ledger' => 'Customer Ledger',
+            'customer-statement' => 'Customer Statement',
+            'customer-invoices-due' => 'Customer Invoices Due',
+            'customer-invoices-due-installment' => 'Customer Invoices Due (Instalment)',
+            'customer-invoice-detail' => 'Customer Invoice Listing With Detail',
+            'sales-by-customer' => 'Sales Report By Customer',
+            'sales-by-item' => 'Sales Report By Item',
+            'sales-by-salesperson' => 'Sales Report By Salesperson',
+            'collection-by-salesperson' => 'Monthly Collection By Salesperson',
+            'commission-by-sales' => 'Commission Report by Sales',
+        ];
+        $suppliers = [
+            'supplier-invoices-due' => 'Supplier Invoices Due',
+            'ap-aging' => 'Supplier Aging Summary',
+            'supplier-ledger' => 'Supplier Ledger',
+            'supplier-statement' => 'Supplier Statement',
+            'supplier-invoice-detail' => 'Supplier Invoice Listing With Detail',
+            'purchases-by-supplier' => 'Purchase Report by Supplier',
+            'purchases-by-item' => 'Purchase Report by Item',
+            'purchases-by-salesperson' => 'Purchase Report by Salesperson',
+            'purchase-orders-by-customer' => 'Purchase Order Report By Customer',
+        ];
+
+        return match ($scope) {
+            'customers' => $customers,
+            'suppliers' => $suppliers,
+            default => [...$general, ...$customers, ...$suppliers],
+        };
+    }
+
+    private function scopeForReport(string $report): string
+    {
+        if (in_array($report, array_keys($this->reportOptions('customers')), true)) {
+            return 'customers';
+        }
+        if (in_array($report, array_keys($this->reportOptions('suppliers')), true)) {
+            return 'suppliers';
+        }
+
+        return 'all';
+    }
+
+    private function supportsReport(string $report): bool
+    {
+        return in_array($report, array_keys($this->reportOptions('all')), true);
     }
 
     private function buildRows(string $companyId, string $report, array $filters): array
@@ -110,10 +181,265 @@ class FinanceReportsController extends Controller
         if ($report === 'ar-aging' || $report === 'ap-aging') {
             return $this->buildAgingRows($companyId, $report, $filters);
         }
+        if (str_starts_with($report, 'customer-') || str_starts_with($report, 'sales-') || str_starts_with($report, 'collection-') || str_starts_with($report, 'commission-')) {
+            return $this->buildCustomerReportRows($companyId, $report, $filters);
+        }
+        if (str_starts_with($report, 'supplier-') || str_starts_with($report, 'purchases-') || str_starts_with($report, 'purchase-orders-')) {
+            return $this->buildSupplierReportRows($companyId, $report, $filters);
+        }
         $query = DB::table('JournalLine as l')->join('JournalEntry as j', 'j.id', '=', 'l.journalId')->join('Account as a', 'a.id', '=', 'l.accountId')->where('j.accountBookId', $companyId)->where('a.accountBookId', $companyId)->where('j.status', 'POSTED')->whereBetween('j.date', [$from, $to]);
         $this->applyAccountRange($query, $filters);
 
         return ['General ledger listing', $query->orderBy('a.code')->orderBy('j.date')->orderBy('j.number')->get(['a.code as accountCode', 'a.name as accountName', 'j.date', 'j.number as journalNumber', 'j.description as journalDescription', 'l.description as lineDescription', 'l.debit', 'l.credit'])];
+    }
+
+    private function buildCustomerReportRows(string $companyId, string $report, array $filters): array
+    {
+        if (in_array($report, ['customer-ledger', 'customer-statement'], true)) {
+            return $this->buildPartyLedgerRows($companyId, 'customer', $report === 'customer-statement', $filters);
+        }
+        if ($report === 'customer-invoices-due' || $report === 'customer-invoices-due-installment') {
+            [, $agedRows] = $this->buildAgingRows($companyId, 'ar-aging', $filters);
+            $rows = $agedRows->filter(static fn (object $row): bool => substr((string) $row->dueDate, 0, 10) <= $filters['asOf'])
+                ->sortBy([['dueDate', 'asc'], ['partyName', 'asc']])->values()
+                ->map(function (object $row) use ($report): object {
+                    if ($report === 'customer-invoices-due-installment') {
+                        $row->installmentDue = $row->balance;
+                    }
+
+                    return $row;
+                });
+
+            return [$report === 'customer-invoices-due' ? 'Customer invoices due' : 'Customer invoices due (installment balances)', $rows];
+        }
+        if ($report === 'customer-invoice-detail') {
+            return $this->buildInvoiceDetailRows($companyId, 'customer', $filters);
+        }
+        if ($report === 'sales-by-customer') {
+            $rows = DB::table('CustomerInvoice as i')->join('Customer as c', 'c.id', '=', 'i.customerId')
+                ->where('i.accountBookId', $companyId)->where('c.accountBookId', $companyId)->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])
+                ->whereBetween('i.date', [$filters['from'], $filters['to']])->groupBy('c.id', 'c.code', 'c.name')
+                ->orderBy('c.name')->get(['c.code as partyCode', 'c.name as partyName', DB::raw('COUNT(i.id) as invoiceCount'), DB::raw('SUM(i.subtotal) as subtotal'), DB::raw('SUM(i.taxTotal) as taxTotal'), DB::raw('SUM(i.total) as salesAmount')]);
+
+            return ['Sales report by customer', $rows];
+        }
+        if ($report === 'sales-by-item') {
+            $rows = DB::table('CustomerInvoiceLine as line')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'line.invoiceId')
+                ->join('Customer as customer', 'customer.id', '=', 'invoice.customerId')->leftJoin('Item as item', function ($join) use ($companyId): void {
+                    $join->on('item.id', '=', 'line.itemId')->where('item.accountBookId', '=', $companyId);
+                })
+                ->where('invoice.accountBookId', $companyId)->where('customer.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
+                ->whereBetween('invoice.date', [$filters['from'], $filters['to']])->groupBy('item.code', 'item.name', 'line.description')
+                ->orderBy('item.code')->orderBy('line.description')->get([DB::raw('COALESCE(item.code, \'\') as itemCode'), DB::raw('COALESCE(item.name, line.description) as itemName'), DB::raw('SUM(line.quantity) as quantity'), DB::raw('SUM(line.subtotal) as subtotal'), DB::raw('SUM(line.taxAmount) as taxTotal'), DB::raw('SUM(line.total) as salesAmount')]);
+
+            return ['Sales report by item', $rows];
+        }
+        if ($report === 'sales-by-salesperson') {
+            $rows = DB::table('CustomerInvoice as i')->join('Customer as c', 'c.id', '=', 'i.customerId')
+                ->where('i.accountBookId', $companyId)->where('c.accountBookId', $companyId)->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])
+                ->whereBetween('i.date', [$filters['from'], $filters['to']])->groupBy('c.salesperson')
+                ->orderBy('c.salesperson')->get([DB::raw("COALESCE(NULLIF(TRIM(c.salesperson), ''), 'Not assigned') as salesperson"), DB::raw('COUNT(i.id) as invoiceCount'), DB::raw('SUM(i.subtotal) as subtotal'), DB::raw('SUM(i.taxTotal) as taxTotal'), DB::raw('SUM(i.total) as salesAmount')]);
+
+            return ['Sales report by salesperson', $rows];
+        }
+        if ($report === 'collection-by-salesperson') {
+            $monthExpression = DB::getDriverName() === 'sqlite' ? "strftime('%Y-%m', payment.date)" : "TO_CHAR(payment.date, 'YYYY-MM')";
+            $rows = DB::table('CustomerPayment as payment')->join('Customer as customer', 'customer.id', '=', 'payment.customerId')
+                ->where('payment.accountBookId', $companyId)->where('customer.accountBookId', $companyId)->where('payment.status', 'POSTED')
+                ->whereBetween('payment.date', [$filters['from'], $filters['to']])->groupBy('customer.salesperson')
+                ->groupByRaw($monthExpression)->orderByRaw($monthExpression)->orderBy('customer.salesperson')
+                ->get([DB::raw($monthExpression.' as month'), DB::raw("COALESCE(NULLIF(TRIM(customer.salesperson), ''), 'Not assigned') as salesperson"), DB::raw('COUNT(payment.id) as receiptCount'), DB::raw('SUM(payment.amount) as collectionAmount')]);
+
+            return ['Monthly collection by salesperson', $rows];
+        }
+        if ($report === 'commission-by-sales') {
+            $rows = DB::table('TravelBooking as booking')->join('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
+                ->where('booking.accountBookId', $companyId)->where('salesperson.accountBookId', $companyId)
+                ->whereDate('booking.createdAt', '>=', $filters['from'])->whereDate('booking.createdAt', '<=', $filters['to'])
+                ->where('booking.status', 'CONFIRMED')->groupBy('salesperson.id', 'salesperson.name', 'booking.commissionStatus')
+                ->orderBy('salesperson.name')->get(['salesperson.name as salesperson', 'booking.commissionStatus as status', DB::raw('COUNT(booking.id) as bookingCount'), DB::raw('SUM(booking.commissionAmount) as commissionAmount')]);
+
+            return ['Commission report by sales', $rows];
+        }
+
+        return ['Customer report', collect()];
+    }
+
+    private function buildSupplierReportRows(string $companyId, string $report, array $filters): array
+    {
+        if (in_array($report, ['supplier-ledger', 'supplier-statement'], true)) {
+            return $this->buildPartyLedgerRows($companyId, 'supplier', $report === 'supplier-statement', $filters);
+        }
+        if ($report === 'supplier-invoices-due') {
+            [, $agedRows] = $this->buildAgingRows($companyId, 'ap-aging', $filters);
+            $rows = $agedRows->filter(static fn (object $row): bool => substr((string) $row->dueDate, 0, 10) <= $filters['asOf'])
+                ->sortBy([['dueDate', 'asc'], ['partyName', 'asc']])->values();
+
+            return ['Supplier invoices due', $rows];
+        }
+        if ($report === 'supplier-invoice-detail') {
+            return $this->buildInvoiceDetailRows($companyId, 'supplier', $filters);
+        }
+        if ($report === 'purchases-by-supplier') {
+            $rows = DB::table('SupplierInvoice as i')->join('Supplier as s', 's.id', '=', 'i.supplierId')
+                ->where('i.accountBookId', $companyId)->where('s.accountBookId', $companyId)->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])
+                ->whereBetween('i.date', [$filters['from'], $filters['to']])->groupBy('s.id', 's.code', 's.name')
+                ->orderBy('s.name')->get(['s.code as partyCode', 's.name as partyName', DB::raw('COUNT(i.id) as invoiceCount'), DB::raw('SUM(i.subtotal) as subtotal'), DB::raw('SUM(i.taxTotal) as taxTotal'), DB::raw('SUM(i.total) as purchaseAmount')]);
+
+            return ['Purchase report by supplier', $rows];
+        }
+        if ($report === 'purchases-by-item') {
+            $rows = DB::table('SupplierInvoiceLine as line')->join('SupplierInvoice as invoice', 'invoice.id', '=', 'line.invoiceId')
+                ->join('Supplier as supplier', 'supplier.id', '=', 'invoice.supplierId')->leftJoin('Item as item', function ($join) use ($companyId): void {
+                    $join->on('item.id', '=', 'line.itemId')->where('item.accountBookId', '=', $companyId);
+                })
+                ->where('invoice.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
+                ->whereBetween('invoice.date', [$filters['from'], $filters['to']])->groupBy('item.code', 'item.name', 'line.description')
+                ->orderBy('item.code')->orderBy('line.description')->get([DB::raw('COALESCE(item.code, \'\') as itemCode'), DB::raw('COALESCE(item.name, line.description) as itemName'), DB::raw('SUM(line.quantity) as quantity'), DB::raw('SUM(line.subtotal) as subtotal'), DB::raw('SUM(line.taxAmount) as taxTotal'), DB::raw('SUM(line.total) as purchaseAmount')]);
+
+            return ['Purchase report by item', $rows];
+        }
+        if ($report === 'purchases-by-salesperson') {
+            $totals = DB::table('SupplierInvoice as invoice')->join('Supplier as supplier', 'supplier.id', '=', 'invoice.supplierId')
+                ->where('invoice.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
+                ->whereBetween('invoice.date', [$filters['from'], $filters['to']])
+                ->selectRaw('COUNT(invoice.id) as invoiceCount, SUM(invoice.subtotal) as subtotal, SUM(invoice.taxTotal) as taxTotal, SUM(invoice.total) as purchaseAmount')->first();
+            $rows = (int) $totals->invoiceCount === 0 ? collect() : collect([(object) [
+                'salesperson' => 'Not recorded on supplier invoices', 'invoiceCount' => (int) $totals->invoiceCount,
+                'subtotal' => $totals->subtotal, 'taxTotal' => $totals->taxTotal, 'purchaseAmount' => $totals->purchaseAmount,
+            ]]);
+
+            return ['Purchase report by salesperson', $rows];
+        }
+        if ($report === 'purchase-orders-by-customer') {
+            $totals = DB::table('PurchaseOrder as po')->join('Supplier as supplier', 'supplier.id', '=', 'po.supplierId')
+                ->where('po.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)->where('po.status', '!=', 'CANCELLED')
+                ->whereBetween('po.date', [$filters['from'], $filters['to']])
+                ->selectRaw('COUNT(po.id) as orderCount, SUM(po.total) as orderAmount')->first();
+            $rows = (int) $totals->orderCount === 0 ? collect() : collect([(object) [
+                'customer' => 'Not linked: purchase orders are supplier-based', 'orderCount' => (int) $totals->orderCount,
+                'orderAmount' => $totals->orderAmount,
+            ]]);
+
+            return ['Purchase order report by customer', $rows];
+        }
+
+        return ['Supplier report', collect()];
+    }
+
+    private function buildPartyLedgerRows(string $companyId, string $partyKind, bool $statement, array $filters): array
+    {
+        $isCustomer = $partyKind === 'customer';
+        $invoiceTable = $isCustomer ? 'CustomerInvoice' : 'SupplierInvoice';
+        $partyTable = $isCustomer ? 'Customer' : 'Supplier';
+        $partyKey = $isCustomer ? 'customerId' : 'supplierId';
+        $paymentTable = $isCustomer ? 'CustomerPayment' : 'SupplierPayment';
+        $noteTable = $isCustomer ? 'CreditNote' : 'DebitNote';
+        $openingBalances = [];
+        $openingInvoices = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)
+            ->where('invoice.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
+            ->where('invoice.date', '<', $filters['from'])->groupBy('party.code', 'party.name')->get(['party.code as partyCode', 'party.name as partyName', DB::raw('SUM(invoice.total) as amount')]);
+        $openingPayments = DB::table($paymentTable.' as payment')->join($partyTable.' as party', 'party.id', '=', 'payment.'.$partyKey)
+            ->where('payment.accountBookId', $companyId)->where('party.accountBookId', $companyId)->where('payment.status', 'POSTED')
+            ->where('payment.date', '<', $filters['from'])->groupBy('party.code', 'party.name')->get(['party.code as partyCode', 'party.name as partyName', DB::raw('SUM(payment.amount) as amount')]);
+        $openingNotes = DB::table($noteTable.' as note')->join($partyTable.' as party', 'party.id', '=', 'note.'.$partyKey)
+            ->where('note.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('note.status', ['ISSUED', 'APPLIED'])
+            ->where('note.date', '<', $filters['from'])->groupBy('party.code', 'party.name')->get(['party.code as partyCode', 'party.name as partyName', DB::raw('SUM(note.total) as amount')]);
+        foreach ($openingInvoices as $row) {
+            $openingBalances[$row->partyCode] = ['name' => $row->partyName, 'amount' => GeneralLedgerService::toCents((string) $row->amount)];
+        }
+        foreach ($openingPayments as $row) {
+            $openingBalances[$row->partyCode]['name'] = $row->partyName;
+            $openingBalances[$row->partyCode]['amount'] = ($openingBalances[$row->partyCode]['amount'] ?? 0)
+                - GeneralLedgerService::toCents((string) $row->amount);
+        }
+        foreach ($openingNotes as $row) {
+            $openingBalances[$row->partyCode]['name'] = $row->partyName;
+            $openingBalances[$row->partyCode]['amount'] = ($openingBalances[$row->partyCode]['amount'] ?? 0)
+                - GeneralLedgerService::toCents((string) $row->amount);
+        }
+        $openingRows = collect($openingBalances)->filter(static fn (array $entry): bool => $entry['amount'] !== 0)
+            ->map(function (array $entry, string $partyCode) use ($filters, $isCustomer): object {
+                $amount = GeneralLedgerService::fromCents(abs($entry['amount']));
+
+                return (object) [
+                    'partyCode' => $partyCode, 'partyName' => $entry['name'], 'transactionDate' => $filters['from'],
+                    'reference' => 'OPENING', 'transactionType' => 'Opening balance',
+                    'debit' => ($entry['amount'] > 0) === $isCustomer ? $amount : '0.00',
+                    'credit' => ($entry['amount'] > 0) === $isCustomer ? '0.00' : $amount,
+                    'sortKey' => 0,
+                ];
+            })->values();
+        $invoiceRows = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)
+            ->where('invoice.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
+            ->whereBetween('invoice.date', [$filters['from'], $filters['to']])->get([
+                'party.code as partyCode', 'party.name as partyName', 'invoice.date as transactionDate',
+                'invoice.number as reference', 'invoice.total as amount', DB::raw("'Invoice' as transactionType"),
+            ])->map(function (object $row) use ($isCustomer): object {
+                $row->debit = $isCustomer ? $row->amount : '0.00';
+                $row->credit = $isCustomer ? '0.00' : $row->amount;
+                $row->sortKey = 1;
+                unset($row->amount);
+
+                return $row;
+            });
+        $paymentRows = DB::table($paymentTable.' as payment')->join($partyTable.' as party', 'party.id', '=', 'payment.'.$partyKey)
+            ->where('payment.accountBookId', $companyId)->where('party.accountBookId', $companyId)->where('payment.status', 'POSTED')
+            ->whereBetween('payment.date', [$filters['from'], $filters['to']])->get([
+                'party.code as partyCode', 'party.name as partyName', 'payment.date as transactionDate',
+                'payment.number as reference', 'payment.amount as amount', DB::raw($isCustomer ? "'Receipt' as transactionType" : "'Payment' as transactionType"),
+            ])->map(function (object $row) use ($isCustomer): object {
+                $row->debit = $isCustomer ? '0.00' : $row->amount;
+                $row->credit = $isCustomer ? $row->amount : '0.00';
+                $row->sortKey = 1;
+                unset($row->amount);
+
+                return $row;
+            });
+        $noteRows = DB::table($noteTable.' as note')->join($partyTable.' as party', 'party.id', '=', 'note.'.$partyKey)
+            ->where('note.accountBookId', $companyId)->where('party.accountBookId', $companyId)
+            ->whereIn('note.status', ['ISSUED', 'APPLIED'])->whereBetween('note.date', [$filters['from'], $filters['to']])
+            ->get(['party.code as partyCode', 'party.name as partyName', 'note.date as transactionDate', 'note.number as reference', 'note.total as amount',
+                DB::raw($isCustomer ? "'Credit note' as transactionType" : "'Debit note' as transactionType")])
+            ->map(function (object $row) use ($isCustomer): object {
+                $row->debit = $isCustomer ? '0.00' : $row->amount;
+                $row->credit = $isCustomer ? $row->amount : '0.00';
+                $row->sortKey = 1;
+                unset($row->amount);
+
+                return $row;
+            });
+        $rows = $openingRows->concat($invoiceRows)->concat($paymentRows)->concat($noteRows)
+            ->sortBy([['partyName', 'asc'], ['transactionDate', 'asc'], ['sortKey', 'asc'], ['reference', 'asc']])->values();
+        $balances = [];
+        foreach ($rows as $row) {
+            $movement = GeneralLedgerService::toCents((string) $row->debit) - GeneralLedgerService::toCents((string) $row->credit);
+            $balance = ($balances[$row->partyCode] ?? 0) + ($isCustomer ? $movement : -$movement);
+            $balances[$row->partyCode] = $balance;
+            $row->runningBalance = GeneralLedgerService::fromCents($balance);
+            unset($row->sortKey);
+        }
+
+        return [$isCustomer ? ($statement ? 'Customer statement' : 'Customer ledger') : ($statement ? 'Supplier statement' : 'Supplier ledger'), $rows];
+    }
+
+    private function buildInvoiceDetailRows(string $companyId, string $partyKind, array $filters): array
+    {
+        $isCustomer = $partyKind === 'customer';
+        $invoiceTable = $isCustomer ? 'CustomerInvoice' : 'SupplierInvoice';
+        $lineTable = $isCustomer ? 'CustomerInvoiceLine' : 'SupplierInvoiceLine';
+        $partyTable = $isCustomer ? 'Customer' : 'Supplier';
+        $partyKey = $isCustomer ? 'customerId' : 'supplierId';
+        $rows = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)
+            ->leftJoin($lineTable.' as line', 'line.invoiceId', '=', 'invoice.id')->leftJoin('Item as item', function ($join) use ($companyId): void {
+                $join->on('item.id', '=', 'line.itemId')->where('item.accountBookId', '=', $companyId);
+            })
+            ->where('invoice.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
+            ->whereBetween('invoice.date', [$filters['from'], $filters['to']])
+            ->orderBy('invoice.date')->orderBy('invoice.number')->orderBy('line.lineNo')
+            ->get(['party.code as partyCode', 'party.name as partyName', 'invoice.number as invoiceNumber', 'invoice.date', 'invoice.dueDate', 'invoice.status', 'invoice.currency', 'invoice.subtotal as invoiceSubtotal', 'invoice.taxTotal as invoiceTax', 'invoice.total as invoiceTotal', 'line.lineNo', 'line.description as lineDescription', 'line.quantity', 'line.unitPrice', 'line.taxAmount', 'line.total as lineTotal', 'item.code as itemCode', 'item.name as itemName']);
+
+        return [$isCustomer ? 'Customer invoice listing with detail' : 'Supplier invoice listing with detail', $rows];
     }
 
     private function buildStatementRows(string $companyId, string $report, array $filters): array
@@ -308,7 +634,7 @@ class FinanceReportsController extends Controller
             return [];
         }
         $totals = [];
-        foreach (['amount', 'debit', 'credit', 'openingBalance', 'netChange', 'closingBalance', 'current', 'balance'] as $key) {
+        foreach (['amount', 'debit', 'credit', 'openingBalance', 'netChange', 'closingBalance', 'current', 'balance', 'subtotal', 'taxTotal', 'salesAmount', 'purchaseAmount', 'collectionAmount', 'commissionAmount', 'installmentDue', 'lineTotal', 'orderAmount'] as $key) {
             if ($rows->isNotEmpty() && isset($rows->first()->{$key})) {
                 $cents = $rows->sum(static fn (object $row): int => GeneralLedgerService::toCents((string) ($row->{$key} ?? '0')));
                 $totals[$key] = GeneralLedgerService::fromCents($cents);
@@ -318,6 +644,14 @@ class FinanceReportsController extends Controller
             if (str_starts_with((string) $key, 'days') || str_starts_with((string) $key, 'over')) {
                 $totals[$key] = GeneralLedgerService::fromCents($rows->sum(static fn (object $row): int => GeneralLedgerService::toCents((string) ($row->{$key} ?? '0'))));
             }
+        }
+        foreach (['invoiceCount', 'receiptCount', 'bookingCount', 'orderCount'] as $key) {
+            if ($rows->isNotEmpty() && isset($rows->first()->{$key})) {
+                $totals[$key] = (string) $rows->sum(static fn (object $row): int => (int) ($row->{$key} ?? 0));
+            }
+        }
+        if ($rows->isNotEmpty() && isset($rows->first()->quantity)) {
+            $totals['quantity'] = GeneralLedgerService::fromQuantityUnits($rows->sum(static fn (object $row): int => GeneralLedgerService::toQuantityUnits((string) ($row->quantity ?? '0'))));
         }
 
         return $totals;

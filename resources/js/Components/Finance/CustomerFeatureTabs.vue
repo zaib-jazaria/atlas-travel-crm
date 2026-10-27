@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { Link, usePage } from '@inertiajs/vue3';
 import type { SharedPageProps } from '@/types';
 
-type CustomerFeature = 'customers' | 'invoices' | 'receipt-payment' | 'credit-note' | 'recurring' | 'sales-order' | 'delivery-order' | 'customer-aging';
+type CustomerFeature = 'customers' | 'invoices' | 'receipt-payment' | 'credit-note' | 'recurring' | 'sales-order' | 'delivery-order' | 'reports';
 
 const page = usePage<SharedPageProps>();
 const tabs: Array<{ key: CustomerFeature; label: string; href: string; permission: string }> = [
@@ -14,7 +14,7 @@ const tabs: Array<{ key: CustomerFeature; label: string; href: string; permissio
     { key: 'recurring', label: 'Recurring Invoices', href: '/finance/recurring-invoices', permission: 'finance.recurring' },
     { key: 'sales-order', label: 'Sales Order', href: '/finance/orders', permission: 'finance.orders' },
     { key: 'delivery-order', label: 'Delivery Order', href: '/finance/delivery-orders', permission: 'finance.orders' },
-    { key: 'customer-aging', label: 'Customer Aging', href: '/finance/reports?report=ar-aging', permission: 'finance.reports' },
+    { key: 'reports', label: 'Reports', href: '/finance/reports?scope=customers&report=ar-aging', permission: 'finance.reports' },
 ];
 const active = computed<CustomerFeature | null>(() => {
     const [path, query = ''] = page.url.split('?');
@@ -25,7 +25,7 @@ const active = computed<CustomerFeature | null>(() => {
     if (path === '/finance/adjustments' || path.startsWith('/finance/adjustments/')) return 'credit-note';
     if (path === '/finance/recurring-invoices' || path.startsWith('/finance/recurring-invoices/')) return 'recurring';
     if (path === '/finance/delivery-orders' || path.startsWith('/finance/delivery-orders/')) return 'delivery-order';
-    if (path === '/finance/reports' && new URLSearchParams(query).get('report') === 'ar-aging') return 'customer-aging';
+    if (path === '/finance/reports' && (new URLSearchParams(query).get('scope') === 'customers' || new URLSearchParams(query).get('report') === 'ar-aging')) return 'reports';
     if ((path === '/finance/orders' || path.startsWith('/finance/orders/')) && orderKind !== 'purchases') return 'sales-order';
     return null;
 });

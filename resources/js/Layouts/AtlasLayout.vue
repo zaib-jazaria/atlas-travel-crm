@@ -279,7 +279,7 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
             '/finance/parties/customers', '/finance/invoices/', '/finance/receipts/',
             '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/adjustments', '/finance/recurring-invoices', '/finance/orders', '/finance/delivery-orders',
         ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
-            || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('report') === 'ar-aging');
+            || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('scope') === 'customers');
     }
     if (moduleKey === 'finance' && key === 'suppliers') {
         return [
@@ -288,7 +288,7 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
             '/finance/payments/create/supplier', '/finance/payments/supplier/',
         ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
             || (currentPath.value === '/finance/orders' && new URLSearchParams(page.url.split('?')[1] ?? '').get('kind') === 'purchases')
-            || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('report') === 'ap-aging');
+            || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('scope') === 'suppliers');
     }
 
     if (moduleKey === 'users') return currentPath.value === href || currentPath.value.startsWith(`${href}/`);

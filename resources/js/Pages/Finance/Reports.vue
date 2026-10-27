@@ -5,23 +5,32 @@ import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 type ReportRow = Record<string, string | number | null>;
 type ReportFilters = { from: string; to: string; asOf: string; suppressZero: boolean; includePrevious: boolean; accountFrom: string; accountTo: string; groupDays: number; timeBrackets: number };
-const props = defineProps<{ report: string; title: string; rows: ReportRow[]; from: string; to: string; asOf: string; currency: string; filters: ReportFilters; totals: Record<string, string>; companyName: string }>();
+type ReportScope = 'all' | 'customers' | 'suppliers';
+const props = defineProps<{ report: string; scope: ReportScope; reportOptions: Record<string, string>; title: string; rows: ReportRow[]; from: string; to: string; asOf: string; currency: string; filters: ReportFilters; totals: Record<string, string>; companyName: string }>();
 const selected = ref(props.report);
 const filters = ref<ReportFilters>({ ...props.filters });
-const isPeriodReport = computed(() => ['profit-loss', 'general-ledger', 'general-ledger-summary', 'trial-balance', 'cash-flow'].includes(selected.value));
+const isPeriodReport = computed(() => ['profit-loss', 'general-ledger', 'general-ledger-summary', 'trial-balance', 'cash-flow', 'customer-ledger', 'customer-statement', 'customer-invoice-detail', 'sales-by-customer', 'sales-by-item', 'sales-by-salesperson', 'collection-by-salesperson', 'commission-by-sales', 'supplier-ledger', 'supplier-statement', 'supplier-invoice-detail', 'purchases-by-supplier', 'purchases-by-item', 'purchases-by-salesperson', 'purchase-orders-by-customer'].includes(selected.value));
 const isLedgerReport = computed(() => ['general-ledger', 'general-ledger-summary', 'trial-balance'].includes(selected.value));
 const isAgingReport = computed(() => ['ar-aging', 'ap-aging'].includes(selected.value));
+const pageHeading = computed(() => props.scope === 'customers' ? 'Customer Reports' : props.scope === 'suppliers' ? 'Supplier Reports' : 'Financial reports');
+const reportNote = computed(() => selected.value === 'customer-invoices-due-installment'
+    ? 'The current invoice records store one due date per invoice, not a separate installment schedule. This report shows each due invoice’s unpaid balance.'
+    : selected.value === 'purchases-by-salesperson'
+        ? 'Supplier invoices do not store a salesperson, so totals are shown as not recorded instead of assigning them to a person.'
+        : selected.value === 'purchase-orders-by-customer'
+            ? 'Purchase orders are linked to suppliers in MyAtlas, not customers. The report shows the order totals without inventing a customer association.'
+            : '');
 const columns = computed(() => props.rows.length ? Object.keys(props.rows[0]) : []);
 const tableRows = computed(() => props.rows.map((row) => Object.values(row)));
 const query = computed(() => {
-    const params = new URLSearchParams({ report: selected.value, from: filters.value.from, to: filters.value.to, asOf: filters.value.asOf, suppressZero: filters.value.suppressZero ? '1' : '0', includePrevious: filters.value.includePrevious ? '1' : '0', accountFrom: filters.value.accountFrom, accountTo: filters.value.accountTo, groupDays: String(filters.value.groupDays), timeBrackets: String(filters.value.timeBrackets) });
+    const params = new URLSearchParams({ report: selected.value, scope: props.scope, from: filters.value.from, to: filters.value.to, asOf: filters.value.asOf, suppressZero: filters.value.suppressZero ? '1' : '0', includePrevious: filters.value.includePrevious ? '1' : '0', accountFrom: filters.value.accountFrom, accountTo: filters.value.accountTo, groupDays: String(filters.value.groupDays), timeBrackets: String(filters.value.timeBrackets) });
     return params.toString();
 });
 const pdfHref = computed(() => `/finance/reports/pdf?${query.value}`);
 const csvHref = computed(() => `/finance/reports/export?${query.value}`);
 const columnLabels: Record<string, string> = { accountCode: 'Code', accountName: 'Name', openingBalance: 'Opening balance', netChange: 'Net change', closingBalance: 'Closing balance', partyCode: 'Code', partyName: 'Name', daysPastDue: 'Days past due', journalNumber: 'Journal no.', journalDescription: 'Journal description', lineDescription: 'Line description' };
 function label(key: string) { return columnLabels[key] || key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (x) => x.toUpperCase()); }
-function isMoneyColumn(key: string) { return /^(amount|debit|credit|balance|openingBalance|netChange|closingBalance|current|days\d+to\d+|over\d+)/i.test(key); }
+function isMoneyColumn(key: string) { return /^(amount|.*Amount|debit|credit|balance|openingBalance|netChange|closingBalance|current|subtotal|taxTotal|total|paid|invoiceTotal|lineTotal|days\d+to\d+|over\d+)/i.test(key); }
 function numeric(value: string | number | null) { if (typeof value === 'number') return value; if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) return Number(value); return null; }
 function formatMoney(value: string | number | null) { const amount = numeric(value); if (amount === null) return value === null || value === '' ? '—' : String(value); const formatted = new Intl.NumberFormat('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(amount)); return amount < 0 ? `(${props.currency} ${formatted})` : `${props.currency} ${formatted}`; }
 function display(value: string | number | null, key: string) {
@@ -70,22 +79,15 @@ async function downloadExcel() {
         <main class="mx-auto max-w-7xl space-y-5">
             <header>
                 <Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link>
-                <h1 class="mt-2 text-3xl font-semibold text-slate-950">Financial reports</h1>
-                <p class="mt-1 text-sm text-slate-600">Review posted transactions, account balances, and outstanding customer or supplier documents.</p>
+                <h1 class="mt-2 text-3xl font-semibold text-slate-950">{{ pageHeading }}</h1>
+                <p class="mt-1 text-sm text-slate-600">Review the reports available for this {{ scope === 'customers' ? 'customer' : scope === 'suppliers' ? 'supplier' : 'finance' }} area.</p>
             </header>
 
             <form class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" @submit.prevent="loadReport">
                 <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-                    <label class="text-sm font-medium text-slate-700">Report
+                    <label class="text-sm font-medium text-slate-700">{{ scope === 'customers' ? 'Customer report' : scope === 'suppliers' ? 'Supplier report' : 'Report' }}
                         <select v-model="selected" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
-                            <option value="general-ledger-summary">General ledger summary</option>
-                            <option value="general-ledger">General ledger listing</option>
-                            <option value="trial-balance">Trial balance</option>
-                            <option value="profit-loss">Profit &amp; Loss</option>
-                            <option value="balance-sheet">Balance sheet</option>
-                            <option value="cash-flow">Cash flow statement</option>
-                            <option value="ar-aging">Customer aging summary</option>
-                            <option value="ap-aging">Supplier aging summary</option>
+                            <option v-for="(label, reportId) in reportOptions" :key="reportId" :value="reportId">{{ label }}</option>
                         </select>
                     </label>
                     <template v-if="isPeriodReport">
@@ -120,6 +122,8 @@ async function downloadExcel() {
                 </div>
             </form>
 
+            <p v-if="reportNote" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{{ reportNote }}</p>
+
             <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
                     <div><p class="text-xs font-semibold uppercase tracking-wide text-atlas-700">{{ companyName }}</p><h2 class="mt-1 text-xl font-semibold text-slate-900">{{ title }}</h2><p class="mt-1 text-sm text-slate-500">{{ isPeriodReport ? `${filters.from} to ${filters.to}` : `As of ${filters.asOf}` }} · {{ rows.length.toLocaleString() }} rows</p></div>
@@ -138,7 +142,11 @@ async function downloadExcel() {
                     </table>
                 </div>
             </section>
-            <p class="text-xs text-slate-500">Reports use posted ledger entries. Aging balances are reconstructed as of the selected date using posted receipts/payments and issued/applied credit or debit notes.</p>
+            <p v-if="scope === 'customers' && isAgingReport" class="text-xs text-slate-500">Customer aging uses issued invoices, posted receipts applied to invoices, and issued or applied credit notes as of the selected date.</p>
+            <p v-else-if="scope === 'suppliers' && isAgingReport" class="text-xs text-slate-500">Supplier aging uses issued bills, posted payments applied to bills, and issued or applied debit notes as of the selected date.</p>
+            <p v-else-if="scope === 'customers'" class="text-xs text-slate-500">Customer activity reports use issued invoices and posted receipts. Salesperson reporting uses the salesperson recorded on the customer profile.</p>
+            <p v-else-if="scope === 'suppliers'" class="text-xs text-slate-500">Supplier activity reports use issued bills, posted payments, and supplier purchase orders within the selected period.</p>
+            <p v-else class="text-xs text-slate-500">Financial statements and general ledger reports use posted accounting entries.</p>
         </main>
     </AtlasLayout>
 </template>
