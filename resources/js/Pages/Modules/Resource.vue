@@ -112,9 +112,9 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
         </header>
 
         <section v-if="employeeRegister" class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <nav class="flex border-b border-slate-200 px-4" aria-label="Employee pages">
-                <Link href="/modules/hr/employees" class="border-b-2 border-atlas-500 px-4 py-3 text-sm font-semibold text-atlas-600">Employee register</Link>
-                <Link v-if="canManageEmployees" href="/hr/employees/import" class="border-b-2 border-transparent px-4 py-3 text-sm text-slate-500 transition hover:border-slate-300 hover:text-slate-800">Import data</Link>
+            <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Employee pages">
+                <Link href="/modules/hr/employees" class="shrink-0 border-b-2 border-atlas-500 px-4 py-3 text-sm font-semibold text-atlas-600">Employee register</Link>
+                <Link v-if="canManageEmployees" href="/hr/employees/import" class="shrink-0 border-b-2 border-transparent px-4 py-3 text-sm text-slate-500 transition hover:border-slate-300 hover:text-slate-800">Import data</Link>
             </nav>
             <div class="p-4 sm:p-5">
                 <div class="flex flex-wrap items-center justify-between gap-4 rounded-t-lg border border-slate-200 px-5 py-4">

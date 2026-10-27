@@ -47,8 +47,8 @@ function removeRow(key: string, index: number) {
                 <p class="mt-1 text-sm text-slate-500">Configure {{ tabLabel.toLowerCase() }} for {{ $page.props.atlas.company?.name }}.</p>
             </header>
 
-            <nav class="flex flex-wrap gap-1 border-b border-slate-200" aria-label="HR settings sections">
-                <Link v-for="item in tabs" :key="item.key" :href="`/hr/settings/${section}/${item.key}`" class="border-b-2 px-4 py-3 text-sm transition" :class="item.key === tab ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'">{{ item.label }}</Link>
+            <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="HR settings sections">
+                <Link v-for="item in tabs" :key="item.key" :href="`/hr/settings/${section}/${item.key}`" class="shrink-0 border-b-2 px-4 py-3 text-sm transition" :class="item.key === tab ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'">{{ item.label }}</Link>
             </nav>
 
             <FormPopup title="Edit settings" :busy="form.processing"><form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">

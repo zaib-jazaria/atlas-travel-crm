@@ -33,7 +33,7 @@ function printListing() { window.print(); }
 
 <template>
     <AtlasLayout>
-        <main class="mx-auto max-w-7xl">
+        <main class="w-full">
             <BankFeatureTabs active="transfer-fund" />
             <header class="mb-5 flex flex-wrap items-end justify-between gap-3 print:hidden"><div><Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link><h1 class="mt-1 text-3xl font-semibold text-slate-950">List of Transfer Funds</h1><p class="mt-1 text-sm text-slate-600">Move funds between your cash and bank accounts.</p></div><button class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-atlas-800" @click="showForm = !showForm">{{ showForm ? 'Close entry' : 'New Fund Transfer' }}</button></header>
             <section class="mb-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm print:hidden"><div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">

@@ -82,8 +82,8 @@ function printPreview() {
                 <p class="mt-1 max-w-3xl text-sm text-slate-500">Review yearly payroll statements and employee tax notifications using this company’s payroll records.</p>
             </header>
 
-            <nav class="flex flex-wrap gap-1 border-b border-slate-200" aria-label="HR statutory forms">
-                <Link v-for="item in tabs" :key="item.key" :href="`/hr/settings/forms/${item.key}`" class="border-b-2 px-4 py-3 text-sm transition" :class="item.key === tab ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'">{{ item.label }}</Link>
+            <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="HR statutory forms">
+                <Link v-for="item in tabs" :key="item.key" :href="`/hr/settings/forms/${item.key}`" class="shrink-0 border-b-2 px-4 py-3 text-sm transition" :class="item.key === tab ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'">{{ item.label }}</Link>
             </nav>
 
             <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

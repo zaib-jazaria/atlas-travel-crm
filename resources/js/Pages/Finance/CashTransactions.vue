@@ -86,7 +86,7 @@ function printSelected() { printTransactions(true); }
 
 <template>
     <AtlasLayout>
-        <main class="mx-auto max-w-7xl">
+        <main class="w-full">
             <BankFeatureTabs :active="payment ? 'cash-payment' : 'cash-receipt'" />
             <header class="mb-5 flex flex-wrap items-end justify-between gap-3 print:hidden">
                 <div><Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link><h1 class="mt-1 text-3xl font-semibold text-slate-950">{{ title }}</h1><p class="mt-1 text-sm text-slate-600">Standalone {{ payment ? 'payments from' : 'receipts into' }} a cash or bank account.</p></div>

@@ -12,7 +12,7 @@ const tabs = [
 </script>
 
 <template>
-    <nav class="mb-6 overflow-x-auto border-b border-slate-200" aria-label="Finance settings">
+    <nav class="mb-5 flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Finance settings">
         <div class="flex min-w-max gap-1">
             <Link
                 v-for="tab in tabs"
