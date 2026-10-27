@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
 import FinanceSettingsTabs from '../../Components/FinanceSettingsTabs.vue';
-import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
+import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 type Branch = { id: string; code: string; name: string; isHeadOffice: boolean };
 type Profile = Record<string, string | boolean | null>;
@@ -74,17 +74,17 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
 
 <template>
     <Head title="Company profile" />
-    <AtlasLayout :busy="form.processing">
-        <main class="mx-auto max-w-7xl space-y-5 text-slate-900">
+    <AtlasLayout>
+        <main class="w-full space-y-5 text-slate-900">
             <header>
-
+                <h1 class="text-3xl font-semibold tracking-tight text-slate-950">Company settings</h1>
                 <p class="mt-1 text-sm text-slate-500">Manage your legal, statutory and workspace details for Atlas.</p>
             </header>
 
             <FinanceSettingsTabs v-if="props.isFinanceSettings" active="company" />
 
             <form class="space-y-5" @submit.prevent="save">
-                <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div class="border-b border-slate-200 px-5 py-4"><h2 class="text-base font-semibold">Company profile</h2><p class="mt-1 text-sm text-slate-500">Registered company identity and primary contact details.</p></div>
                     <div class="grid gap-5 p-5 md:grid-cols-2">
                         <label class="text-sm font-medium md:col-span-2">Registered company name<input v-model="form.companyName" :disabled="!canManage" required maxlength="160" :class="inputClass"></label>
@@ -100,7 +100,7 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
                     </div>
                 </section>
 
-                <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div class="border-b border-slate-200 px-5 py-4"><h2 class="text-base font-semibold">Tax and statutory registration</h2><p class="mt-1 text-sm text-slate-500">These details are used for MyInvois and Malaysian payroll filings.</p></div>
                     <div class="grid gap-5 p-5 md:grid-cols-2">
                         <label class="text-sm font-medium">Tax Identification Number (TIN)<input v-model="form.tin" :disabled="!canManage" maxlength="30" :class="inputClass"></label>
@@ -116,7 +116,7 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
                     </div>
                 </section>
 
-                <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div class="border-b border-slate-200 px-5 py-4"><h2 class="text-base font-semibold">Business addresses</h2><p class="mt-1 text-sm text-slate-500">Keep mailing and registered legal addresses available for company documents.</p></div>
                     <div class="grid gap-5 p-5 lg:grid-cols-2">
                         <fieldset class="grid gap-4 sm:grid-cols-2"><legend class="mb-1 text-sm font-semibold">Mailing address</legend><label class="text-sm font-medium sm:col-span-2">Address line 1<input v-model="form.mailingAddress1" :disabled="!canManage" maxlength="160" :class="inputClass"></label><label class="text-sm font-medium sm:col-span-2">Address line 2<input v-model="form.mailingAddress2" :disabled="!canManage" maxlength="160" :class="inputClass"></label><label class="text-sm font-medium">City<input v-model="form.mailingCity" :disabled="!canManage" maxlength="100" :class="inputClass"></label><label class="text-sm font-medium">State<input v-model="form.mailingState" :disabled="!canManage" maxlength="100" :class="inputClass"></label><label class="text-sm font-medium">Postcode<input v-model="form.mailingPostCode" :disabled="!canManage" maxlength="20" :class="inputClass"></label><label class="text-sm font-medium">Country<input v-model="form.mailingCountry" :disabled="!canManage" maxlength="100" :class="inputClass"></label></fieldset>
@@ -124,7 +124,7 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
                     </div>
                 </section>
 
-                <section class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div class="border-b border-slate-200 px-5 py-4"><h2 class="text-base font-semibold">Company currency and branch settings</h2><p class="mt-1 text-sm text-slate-500">Select the ledger currency, currencies enabled for transactions and branches included in this workspace.</p></div>
                     <div class="space-y-5 p-5">
                         <label class="block max-w-sm text-sm font-medium">Base currency<select v-model="form.baseCurrency" :disabled="!canManage" :class="inputClass"><option v-for="currency in currencyOptions" :key="currency" :value="currency">{{ currency }}</option></select></label>

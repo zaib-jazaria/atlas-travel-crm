@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import FormPopup from '../../Components/FormPopup.vue';
 import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
@@ -89,15 +88,16 @@ function submit() {
 <template>
     <Head title="Opening balances" />
     <AtlasLayout>
-        <main class="mx-auto max-w-7xl space-y-5 text-slate-900">
+        <main class="w-full space-y-5 text-slate-900">
             <header>
                 <a href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</a>
-                <h1 class="mt-2 font-serif text-3xl font-medium tracking-tight text-slate-950">Chart of Accounts - Opening Balance</h1>
+                <h1 class="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Opening balances</h1>
+                <p class="mt-1 text-sm text-slate-500">Enter and post the opening balances for your ledger and bank accounts.</p>
             </header>
 
             <FinanceSettingsTabs active="opening-balances" />
 
-            <FormPopup title="Edit opening balances" :busy="form.processing"><form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
+            <form class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
                 <section class="grid gap-4 border-b border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-4">
                     <label class="text-sm font-medium text-slate-700">As Of *
                         <input v-model="form.date" required type="date" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
@@ -194,7 +194,7 @@ function submit() {
                     <p v-else class="text-sm font-medium text-emerald-700">Debits and credits are balanced.</p>
                     <button type="submit" :disabled="form.processing || !props.fiscalYears.length || !isBalanced" class="ml-auto rounded-lg bg-atlas-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-atlas-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save opening balance' }}</button>
                 </footer>
-            </form></FormPopup>
+            </form>
         </main>
     </AtlasLayout>
 </template>
