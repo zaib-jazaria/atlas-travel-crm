@@ -32,7 +32,7 @@ class FinanceReportsController extends Controller
         return Inertia::render('Finance/Reports', [
             'report' => $report,
             'scope' => $scope,
-            'reportOptions' => $reportOptions,
+            'reportOptions' => $scope === 'all' ? $this->financialReportOptions() : $reportOptions,
             'title' => $title,
             'rows' => $rows,
             'from' => $from,
@@ -104,14 +104,7 @@ class FinanceReportsController extends Controller
 
     private function reportOptions(string $scope): array
     {
-        $general = [
-            'general-ledger-summary' => 'General ledger summary',
-            'general-ledger' => 'General ledger listing',
-            'trial-balance' => 'Trial balance',
-            'profit-loss' => 'Profit & Loss',
-            'balance-sheet' => 'Balance sheet',
-            'cash-flow' => 'Cash flow statement',
-        ];
+        $general = $this->financialReportOptions();
         $customers = [
             'ar-aging' => 'Customer Aging Summary',
             'customer-ledger' => 'Customer Ledger',
@@ -142,6 +135,18 @@ class FinanceReportsController extends Controller
             'suppliers' => $suppliers,
             default => [...$general, ...$customers, ...$suppliers],
         };
+    }
+
+    private function financialReportOptions(): array
+    {
+        return [
+            'general-ledger-summary' => 'General ledger summary',
+            'general-ledger' => 'General ledger listing',
+            'trial-balance' => 'Trial balance',
+            'profit-loss' => 'Profit & Loss',
+            'balance-sheet' => 'Balance sheet',
+            'cash-flow' => 'Cash flow statement',
+        ];
     }
 
     private function scopeForReport(string $report): string

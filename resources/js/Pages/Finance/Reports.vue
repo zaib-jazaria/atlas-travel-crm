@@ -28,6 +28,11 @@ const query = computed(() => {
 });
 const pdfHref = computed(() => `/finance/reports/pdf?${query.value}`);
 const csvHref = computed(() => `/finance/reports/export?${query.value}`);
+function reportHref(reportId: string) {
+    const params = new URLSearchParams(query.value);
+    params.set('report', reportId);
+    return `/finance/reports?${params.toString()}`;
+}
 const columnLabels: Record<string, string> = { accountCode: 'Code', accountName: 'Name', openingBalance: 'Opening balance', netChange: 'Net change', closingBalance: 'Closing balance', partyCode: 'Code', partyName: 'Name', daysPastDue: 'Days past due', journalNumber: 'Journal no.', journalDescription: 'Journal description', lineDescription: 'Line description' };
 function label(key: string) { return columnLabels[key] || key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (x) => x.toUpperCase()); }
 function isMoneyColumn(key: string) { return /^(amount|.*Amount|debit|credit|balance|openingBalance|netChange|closingBalance|current|subtotal|taxTotal|total|paid|invoiceTotal|lineTotal|days\d+to\d+|over\d+)/i.test(key); }
@@ -83,13 +88,22 @@ async function downloadExcel() {
                 <p class="mt-1 text-sm text-slate-600">Review the reports available for this {{ scope === 'customers' ? 'customer' : scope === 'suppliers' ? 'supplier' : 'finance' }} area.</p>
             </header>
 
+            <nav class="flex gap-1 overflow-x-auto border-b border-slate-200 print:hidden" aria-label="Available reports">
+                <Link
+                    v-for="(reportLabel, reportId) in reportOptions"
+                    :key="reportId"
+                    :href="reportHref(reportId)"
+                    class="shrink-0 border-b-2 px-4 py-3 text-sm transition"
+                    :class="reportId === selected ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'"
+                    :aria-current="reportId === selected ? 'page' : undefined"
+                    @click="selected = reportId"
+                >
+                    {{ reportLabel }}
+                </Link>
+            </nav>
+
             <form class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" @submit.prevent="loadReport">
-                <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-                    <label class="text-sm font-medium text-slate-700">{{ scope === 'customers' ? 'Customer report' : scope === 'suppliers' ? 'Supplier report' : 'Report' }}
-                        <select v-model="selected" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
-                            <option v-for="(label, reportId) in reportOptions" :key="reportId" :value="reportId">{{ label }}</option>
-                        </select>
-                    </label>
+                <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <template v-if="isPeriodReport">
                         <label class="text-sm font-medium text-slate-700">From<input v-model="filters.from" type="date" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5"></label>
                         <label class="text-sm font-medium text-slate-700">To<input v-model="filters.to" type="date" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5"></label>
