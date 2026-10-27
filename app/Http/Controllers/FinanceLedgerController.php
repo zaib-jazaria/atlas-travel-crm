@@ -114,6 +114,7 @@ class FinanceLedgerController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $accounts = DB::table('Account')->where('accountBookId', $companyId)->orderBy('code')->get(['id', 'code', 'name', 'type', 'currency', 'active']);
         $branches = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']);
+        $numberSettings = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->where('documentType', 'JV')->get(['branchId', 'editableOnEntry']);
         $fiscalYears = DB::table('FiscalYear')->where('accountBookId', $companyId)->orderByDesc('year')->get(['id', 'year', 'startDate', 'endDate', 'closed']);
         $journals = DB::table('JournalEntry')->where('accountBookId', $companyId)->orderByDesc('date')->orderByDesc('number')->limit(50)->get();
         $journalIds = $journals->pluck('id');
