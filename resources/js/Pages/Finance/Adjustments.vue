@@ -12,7 +12,8 @@ type Branch = {id:string;code:string;name:string};
 type NumberSetting = {documentType:string;branchId:string|null;editableOnEntry:boolean};
 const props = defineProps<{ creditNotes: Note[]; debitNotes: Note[]; customers: Party[]; suppliers: Party[]; invoices: any[]; bills: any[]; taxCodes: TaxCode[]; branches: Branch[]; numberSettings:NumberSetting[]; today: string }>();
 const page = usePage();
-const isCredit = ref(true);
+const adjustmentType = new URLSearchParams(page.url.split('?')[1] ?? '').get('type');
+const isCredit = ref(adjustmentType !== 'debit');
 const errorBag = computed(() => (page.props.errors ?? {}) as Record<string, string>);
 const form = reactive({ partyId: '', invoiceId: '', branchId: '', documentNumber:'', date: props.today, currency: 'MYR', reason: '', notes: '', lines: [{ description: '', quantity: '1', unitPrice: '0.00', discount: '0.00', taxCodeId: '' }] });
 const canEditNumber = computed(() => { const type=isCredit.value?'CN':'DN'; return props.numberSettings.find(item=>item.documentType===type&&item.branchId===form.branchId)?.editableOnEntry??props.numberSettings.find(item=>item.documentType===type&&item.branchId===null)?.editableOnEntry??false; });
@@ -33,10 +34,9 @@ function documentsFor(note: Note) { return (isCredit.value ? props.invoices : pr
   <Head title="Credit and debit notes" />
   <AtlasLayout>
     <main class="w-full space-y-5 text-slate-900">
-      <header><h1 class="text-3xl font-semibold tracking-tight text-slate-950">Credit & debit notes</h1><p class="mt-1 text-sm text-slate-500">Record customer credits and supplier adjustments in the shared finance ledger.</p></header>
+      <header><h1 class="text-3xl font-semibold tracking-tight text-slate-950">{{ isCredit ? 'Credit notes' : 'Debit notes' }}</h1><p class="mt-1 text-sm text-slate-500">{{ isCredit ? 'Manage customer credit notes and apply them to invoices.' : 'Manage supplier debit notes and apply them to bills.' }}</p></header>
       <label v-if="canEditNumber" class="block max-w-md text-sm font-medium">Document number override<input v-model="form.documentNumber" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,79}" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"><span class="mt-1 block text-xs text-slate-500">Leave blank to use the next automatic number.</span></label>
-      <div class="flex gap-2"><button class="rounded-lg px-4 py-2 text-sm font-medium" :class="isCredit ? 'bg-atlas-600 text-white' : 'border border-slate-300 bg-white'" @click="isCredit = true">Credit notes</button><button class="rounded-lg px-4 py-2 text-sm font-medium" :class="!isCredit ? 'bg-atlas-600 text-white' : 'border border-slate-300 bg-white'" @click="isCredit = false">Debit notes</button></div>
-      <FormPopup title="Issue credit or debit note" :busy="false"><section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <FormPopup :title="`Issue ${isCredit ? 'credit' : 'debit'} note`" :busy="false"><section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 class="font-semibold">Issue {{ isCredit ? 'credit note' : 'debit note' }}</h2>
         <div class="mt-4 grid gap-4 md:grid-cols-3">
           <label class="text-sm">{{ isCredit ? 'Customer' : 'Supplier' }}<select v-model="form.partyId" class="mt-1 w-full rounded-lg border-slate-300"><option value="">Select {{ isCredit ? 'customer' : 'supplier' }}</option><option v-for="p in partyList" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>

@@ -10,7 +10,7 @@ const tabs: Array<{ key: CustomerFeature; label: string; href: string; permissio
     { key: 'customers', label: 'Manage Customer', href: '/finance/parties/customers', permission: 'finance.customers' },
     { key: 'invoices', label: 'Invoices', href: '/modules/finance/invoices', permission: 'finance.invoices' },
     { key: 'receipt-payment', label: 'Receipt Payment', href: '/modules/finance/receipts', permission: 'finance.receipts' },
-    { key: 'credit-note', label: 'Credit Note', href: '/finance/adjustments', permission: 'finance.adjustments' },
+    { key: 'credit-note', label: 'Credit Note', href: '/finance/adjustments?type=credit', permission: 'finance.adjustments' },
     { key: 'recurring', label: 'Recurring Invoices', href: '/finance/recurring-invoices', permission: 'finance.recurring' },
     { key: 'sales-order', label: 'Sales Order', href: '/finance/orders', permission: 'finance.orders' },
     { key: 'delivery-order', label: 'Delivery Order', href: '/finance/delivery-orders', permission: 'finance.orders' },
@@ -22,7 +22,7 @@ const active = computed<CustomerFeature | null>(() => {
     if (path.startsWith('/modules/finance/customers') || path.startsWith('/finance/parties/customers')) return 'customers';
     if (path.startsWith('/modules/finance/invoices') || path.startsWith('/finance/invoices/')) return 'invoices';
     if (path.startsWith('/modules/finance/receipts') || path.startsWith('/finance/receipts/') || path.startsWith('/finance/payments/create/customer') || path.startsWith('/finance/payments/customer/')) return 'receipt-payment';
-    if (path === '/finance/adjustments' || path.startsWith('/finance/adjustments/')) return 'credit-note';
+    if ((path === '/finance/adjustments' || path.startsWith('/finance/adjustments/')) && new URLSearchParams(query).get('type') !== 'debit') return 'credit-note';
     if (path === '/finance/recurring-invoices' || path.startsWith('/finance/recurring-invoices/')) return 'recurring';
     if (path === '/finance/delivery-orders' || path.startsWith('/finance/delivery-orders/')) return 'delivery-order';
     if (path === '/finance/reports' && (new URLSearchParams(query).get('scope') === 'customers' || new URLSearchParams(query).get('report') === 'ar-aging')) return 'reports';
