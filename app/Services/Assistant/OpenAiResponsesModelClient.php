@@ -177,7 +177,16 @@ PROMPT;
             throw new RuntimeException('The assistant provider returned no structured content.');
         }
 
-        $structured = json_decode($text, true, 32, JSON_THROW_ON_ERROR);
+        try {
+            $structured = json_decode($text, true, 32, JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            $normalizedText = $this->escapeControlCharactersInJsonStrings($text);
+            if ($normalizedText === $text) {
+                throw $exception;
+            }
+
+            $structured = json_decode($normalizedText, true, 32, JSON_THROW_ON_ERROR);
+        }
         if (! is_array($structured)) {
             throw new RuntimeException('The assistant provider returned an invalid response shape.');
         }
@@ -206,5 +215,43 @@ PROMPT;
                 'model' => (string) ($body['model'] ?? config('assistant.model')).($decision !== null ? ' (Decisions + Responses)' : ' (Responses)'),
             ],
         ];
+    }
+
+    private function escapeControlCharactersInJsonStrings(string $json): string
+    {
+        $normalized = '';
+        $insideString = false;
+        $escaped = false;
+        $length = strlen($json);
+
+        for ($index = 0; $index < $length; $index++) {
+            $character = $json[$index];
+            $byte = ord($character);
+
+            if ($insideString && ! $escaped && $byte < 0x20) {
+                $normalized .= sprintf('\\u%04x', $byte);
+
+                continue;
+            }
+
+            $normalized .= $character;
+            if (! $insideString) {
+                if ($character === '"') {
+                    $insideString = true;
+                }
+
+                continue;
+            }
+
+            if ($escaped) {
+                $escaped = false;
+            } elseif ($character === '\\') {
+                $escaped = true;
+            } elseif ($character === '"') {
+                $insideString = false;
+            }
+        }
+
+        return $normalized;
     }
 }
