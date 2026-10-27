@@ -21,6 +21,7 @@ const props = defineProps<{
     canCreateBooking: boolean;
     canManageWhatsAppLines: boolean;
     canDecideIds: string[];
+    requiresDecisionReason: boolean;
     canDeleteIds: string[];
     attendance: { employeeName: string; open: { id: string; clockIn: string } | null } | null;
 }>();
@@ -72,7 +73,10 @@ function statusClass(value: unknown): string {
 function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
     const action = decision === 'APPROVED' ? 'approve' : decision === 'REJECTED' ? 'reject' : 'return';
     if (window.confirm(`${action[0].toUpperCase()}${action.slice(1)} this ${resource === 'leave' ? 'leave request' : 'claim'}?`)) {
-        router.post(`/hr/${resource}/${String(row.id)}/decision`, { decision });
+        const reason = props.requiresDecisionReason || decision === 'REJECTED'
+            ? window.prompt('Review reason:') : '';
+        if (reason === null) return;
+        router.post(`/hr/${resource}/${String(row.id)}/decision`, { decision, reason });
     }
 }
 </script>

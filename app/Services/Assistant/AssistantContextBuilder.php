@@ -2,6 +2,7 @@
 
 namespace App\Services\Assistant;
 
+use App\Services\Hr\ClaimWorkflowService;
 use Illuminate\Support\Facades\DB;
 
 final class AssistantContextBuilder
@@ -14,6 +15,31 @@ final class AssistantContextBuilder
         $context = ['company_id' => $actor->companyId, 'timezone' => 'Asia/Kuala_Lumpur', 'role' => $actor->role,
             'actions' => app(AssistantActionRegistry::class)->names()];
         $context['workflow_guides'] = $this->workflowGuides($actor);
+        $context['sql_reporting'] = app(SqlReportService::class)->context($actor, $message);
+        if ($actor->allowsPermission('hr.leave.manage') && DB::getSchemaBuilder()->hasTable('AtlasHrSetting')) {
+            $raw = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-policies')->value('data');
+            $policies = is_string($raw) ? json_decode($raw, true) : $raw;
+            $context['leave_actions'] = ['today' => now('Asia/Kuala_Lumpur')->toDateString(),
+                'policies' => collect($policies['policies'] ?? [])->filter(fn ($policy) => ($policy['enabled'] ?? true) !== false)
+                    ->map(fn ($policy): array => ['name' => $policy['name'], 'attachment_required' => (bool) ($policy['attachmentRequired'] ?? false)])->values()->all(),
+                'confirmation_required' => true, 'backdated_applications' => 'unsupported_policy_not_configured', 'duration' => 'Monday-Friday working days, full days only'];
+        }
+
+        if ($actor->allowsPermission('hr.claims.manage') && DB::getSchemaBuilder()->hasTable('AtlasHrSetting')) {
+            $workflow = app(ClaimWorkflowService::class);
+            $general = $workflow->setting($actor->companyId, 'claims-general');
+            $context['claim_actions'] = ['today' => now('Asia/Kuala_Lumpur')->toDateString(),
+                'categories' => collect($general['categories'] ?? [])->filter(fn ($category) => ($category['enabled'] ?? true) !== false)->pluck('name')->values()->all(),
+                'receipt_required' => (bool) ($general['requireAttachment'] ?? false),
+                'mileage_enabled' => (bool) ($general['mileageEnabled'] ?? false), 'mileage_category' => $general['mileageCategory'] ?? null,
+                'mileage_rate' => $general['mileageRate'] ?? null,
+                'custom_fields' => collect($workflow->setting($actor->companyId, 'claims-custom-fields')['fields'] ?? [])
+                    ->filter(fn ($field) => ($field['enabled'] ?? true) !== false)->values()->all(), 'confirmation_required' => true];
+        }
+
+        if (in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true) && $actor->allowsPermission('hr.payroll.view')) {
+            $context['payroll_actions'] = ['today' => now('Asia/Kuala_Lumpur')->toDateString(), 'confirmation_required' => true];
+        }
 
         if (in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true) && $actor->allowsPermission('travel.bookings.view')) {
             $context['booking_candidates'] = DB::table('TravelBooking as booking')

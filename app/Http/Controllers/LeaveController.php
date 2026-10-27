@@ -64,9 +64,9 @@ class LeaveController extends Controller
 
     public function decide(Request $request, string $id): RedirectResponse
     {
-        $data = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED,RETURNED']]);
+        $data = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED,RETURNED'], 'reason' => ['nullable', 'string', 'max:5000']]);
         $this->leaveWorkflow->decide($request->attributes->get('atlas.company')->id, $request->user()->id,
-            $request->attributes->get('atlas.role'), $id, $data['decision']);
+            $request->attributes->get('atlas.role'), $id, $data['decision'], $data['reason'] ?? null);
 
         return $this->backToList()->with('success', 'Leave decision saved.');
     }
@@ -93,17 +93,18 @@ class LeaveController extends Controller
         $roles = $this->approvalRoles($this->setting($companyId, 'leave-approval'));
         $requiredRole = $row ? ($roles[$row->approvalStep] ?? 'ADMIN') : null;
         $role = $request->attributes->get('atlas.role');
-        $canDecide = $row && $row->status === 'PENDING' && $employee && $employee->userId !== $request->user()->id && match ($requiredRole) {
+        $canDecide = $row && $row->status === 'PENDING' && $employee && $employee->userId !== $request->user()->id && (in_array($role, ['OWNER', 'ADMIN'], true) || match ($requiredRole) {
             'DIRECT_MANAGER' => $employee->managerUserId === $request->user()->id,
             'OWNER' => $role === 'OWNER',
             default => in_array($role, ['OWNER', 'ADMIN'], true),
-        };
+        });
 
         return Inertia::render('Hr/LeaveForm', [
             'leave' => $row ? collect($row)->except(['attachmentData', 'attachmentMime'])->all() : null,
             'employees' => $employees->orderBy('fullName')->get(['id', 'fullName', 'employeeNo']),
             'policies' => collect($policies['policies'] ?? [])->filter(fn ($policy) => ($policy['enabled'] ?? true) !== false)->pluck('name')->values(),
             'canDecide' => (bool) $canDecide,
+            'requiresDecisionReason' => (bool) ($this->setting($companyId, 'leave-approval')['requireReason'] ?? false),
             'canEdit' => ! $row || ($this->manager($request) || $employee?->userId === $request->user()->id),
             'canDelete' => $row && $employee?->userId === $request->user()->id,
         ]);
@@ -148,6 +149,7 @@ class LeaveController extends Controller
             if ($notice && strcasecmp($data['leaveType'], 'emergency') !== 0 && CarbonImmutable::now('UTC')->startOfDay()->diffInDays($start, false) < $notice) {
                 throw ValidationException::withMessages(['startDate' => "Apply at least {$notice} days before leave starts."]);
             }
+            $this->leaveWorkflow->assertNoOverlap($companyId, $employee->id, $data['startDate'], $data['endDate'], $existing?->id);
             $this->checkEntitlement($companyId, $employee, $data, $existing, $policy, $policies, $general, $start, $end);
             $now = now();
             $values = ['employeeId' => $employee->id, 'leaveType' => trim($data['leaveType']), 'startDate' => $data['startDate'],

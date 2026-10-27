@@ -48,6 +48,7 @@ final class HrSettingsController extends Controller
                 ->get(['id', 'employeeNo', 'fullName', 'taxNumber', 'identityNumber', 'employmentStatus', 'startDate', 'endDate'])
                 ->map(function (object $employee) use ($totals, $annualReports): array {
                     $total = $totals->get($employee->id);
+
                     return [
                         'id' => $employee->id, 'employeeNo' => $employee->employeeNo, 'fullName' => $employee->fullName,
                         'taxNumber' => $employee->taxNumber, 'identityNumber' => $employee->identityNumber,
@@ -194,7 +195,7 @@ final class HrSettingsController extends Controller
             'payroll.epf' => ['employerRateMode' => 'standard', 'employerAddOnPercent' => 0, 'voluntaryExcessMethod' => 'table-minimum'],
             'payroll.overtime' => ['normalRate' => 1.5, 'publicHolidayRate' => 2, 'extraRate' => 3, 'customRates' => [], 'workingDaysPerMonth' => 26, 'wagesBasis' => 'salary-allowance', 'rounding' => 'none'],
             'payroll.payslip' => ['format' => 'A4_NO_YTD', 'enableSignature' => false, 'showOvertime' => false, 'showLeaveBalance' => false, 'includePaymentDate' => false, 'includeCutoffPeriod' => false, 'showEpfAddon' => false, 'showHrdf' => true, 'showRemarks' => false, 'includeRecommendationEmail' => true, 'allPayslipsDelivery' => 'email'],
-            'claims.general' => ['requireAttachment' => true, 'mileageEnabled' => false, 'mileageCategory' => '', 'mileageRate' => 0, 'limitCutoffDay' => 1, 'categories' => [['name' => 'Travel', 'transactionLimit' => 0, 'monthlyLimit' => 0, 'yearlyLimit' => 0, 'enabled' => true]]],
+            'claims.general' => ['requireAttachment' => false, 'mileageEnabled' => false, 'mileageCategory' => '', 'mileageRate' => 0, 'limitCutoffDay' => 1, 'categories' => [['name' => 'Travel', 'transactionLimit' => 0, 'monthlyLimit' => 0, 'yearlyLimit' => 0, 'enabled' => true]]],
             'claims.fields' => ['fields' => []],
             'attendance.general' => ['autoApproveClockOut' => false, 'standardHours' => 8, 'weekendDays' => [0, 6], 'timeRoundingMinutes' => 0, 'allowManualEntry' => true],
             'attendance.rules' => ['clockInStart' => '', 'clockInEnd' => '', 'clockOutStart' => '', 'clockOutEnd' => '', 'lateGraceMinutes' => 0, 'requireNoteForManualEntry' => true, 'allowRemoteClockIn' => true],

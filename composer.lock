@@ -4,7 +4,7 @@
     "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
     "This file is @generated automatically"
   ],
-  "content-hash": "e8fbca9a42248318f35ab593dc4dce98",
+  "content-hash": "d24a73e0256459e502b04411c717f64f",
   "packages": [
     {
       "name": "barryvdh/laravel-dompdf",
@@ -3716,6 +3716,74 @@
         "source": "https://github.com/MyIntervals/PHP-CSS-Parser/tree/v9.5.0"
       },
       "time": "2026-09-20T15:02:00+00:00"
+    },
+    {
+      "name": "sad_spirit/pg_builder",
+      "version": "v3.3.1",
+      "source": {
+        "type": "git",
+        "url": "https://github.com/sad-spirit/pg-builder.git",
+        "reference": "2a1ff9bf16b014f37af1fce1c4b9db53782fe7f6"
+      },
+      "dist": {
+        "type": "zip",
+        "url": "https://api.github.com/repos/sad-spirit/pg-builder/zipball/2a1ff9bf16b014f37af1fce1c4b9db53782fe7f6",
+        "reference": "2a1ff9bf16b014f37af1fce1c4b9db53782fe7f6",
+        "shasum": ""
+      },
+      "require": {
+        "ext-ctype": "*",
+        "php": "^8.2"
+      },
+      "conflict": {
+        "sad_spirit/pg_wrapper": "<3.1"
+      },
+      "require-dev": {
+        "ext-pdo_pgsql": "*",
+        "ext-pgsql": "*",
+        "phpstan/phpstan": "^2",
+        "phpunit/phpunit": "^11",
+        "psr/cache": "^3",
+        "sad_spirit/pg_wrapper": "^3.1",
+        "vimeo/psalm": "^6.8"
+      },
+      "suggest": {
+        "ext-pdo_pgsql": "Used for running built queries",
+        "psr/cache-implementation": "Used for caching parsed queries",
+        "sad_spirit/pg_wrapper": "Used for DB types conversion and running built queries"
+      },
+      "type": "library",
+      "autoload": {
+        "psr-4": {
+          "sad_spirit\\pg_builder\\": "src/sad_spirit/pg_builder"
+        }
+      },
+      "notification-url": "https://packagist.org/downloads/",
+      "license": [
+        "BSD-2-Clause"
+      ],
+      "authors": [
+        {
+          "name": "Alexey Borzov",
+          "email": "avb@php.net"
+        }
+      ],
+      "description": "Query builder for Postgres backed by SQL parser",
+      "keywords": [
+        "ast",
+        "builder",
+        "lexer",
+        "parser",
+        "postgres",
+        "postgresql",
+        "query",
+        "sql"
+      ],
+      "support": {
+        "issues": "https://github.com/sad-spirit/pg-builder/issues",
+        "source": "https://github.com/sad-spirit/pg-builder/tree/v3.3.1"
+      },
+      "time": "2025-12-08T18:03:27+00:00"
     },
     {
       "name": "symfony/clock",
@@ -9183,5 +9251,5 @@
     "php": "^8.3"
   },
   "platform-dev": {},
-  "plugin-api-version": "2.9.0"
+  "plugin-api-version": "2.6.0"
 }

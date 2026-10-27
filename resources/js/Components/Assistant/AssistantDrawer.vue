@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ActionIcon from '../ActionIcon.vue';
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 type Proposal = {
     id: string;
@@ -26,13 +26,24 @@ type Message = {
 };
 type Conversation = { id: string; title?: string | null; status: string };
 type Usage = { budget_myr: number; company_used_myr: number; company_remaining_myr: number; user_used_myr: number; month_label: string };
+type PayrollOptions = { periods: Array<{ id: string; year: number; month: number }>; employees: Array<{ id: string; fullName: string; employeeNo: string }> };
+const payrollFields = ['grossWages', 'epfEmployee', 'epfEmployer', 'socsoEmployee', 'socsoEmployer', 'eisEmployee', 'eisEmployer', 'pcb', 'cp38', 'skbbkEmployee'] as const;
+const payrollLabels: Record<string, string> = { grossWages: 'Gross wages', epfEmployee: 'EPF employee', epfEmployer: 'EPF employer', socsoEmployee: 'SOCSO employee', socsoEmployer: 'SOCSO employer', eisEmployee: 'EIS employee', eisEmployer: 'EIS employer', pcb: 'PCB', cp38: 'CP38', skbbkEmployee: 'SKBBK employee' };
+type ClaimOptions = { employees: Array<{ id: string; fullName: string; employeeNo: string }>; categories: string[]; receipt_required: boolean; mileage_enabled: boolean; mileage_category: string | null; mileage_rate: number | null; custom_fields: Array<{ name: string; type: string; required?: boolean }> };
+type LeaveOptions = { employees: Array<{ id: string; fullName: string; employeeNo: string }>; policies: string[]; reason_required: boolean };
 
-const props = defineProps<{ enabled: boolean }>();
-const open = ref(false);
+const props = defineProps<{ enabled: boolean; workspaceMode?: boolean; workspaceTitle?: string; workspaceSubtitle?: string }>();
+const open = ref(Boolean(props.workspaceMode));
 const loading = ref(false);
 const sending = ref(false);
 const errorMessage = ref('');
 const conversations = ref<Conversation[]>([]);
+const creatingConversation = ref(false);
+const chatsOpen = ref(false);
+const deletingConversationId = ref<string | null>(null);
+const usagePercent = computed(() => usage.value && usage.value.budget_myr > 0 ? Math.min(100, Math.round(usage.value.company_used_myr / usage.value.budget_myr * 100)) : 0);
+const usageOffset = computed(() => 100.53 * (1 - usagePercent.value / 100));
+const usageColor = computed(() => usagePercent.value >= 90 ? '#e11d48' : usagePercent.value >= 70 ? '#d97706' : '#0f8b8d');
 const usage = ref<Usage | null>(null);
 const conversationId = ref('');
 const messages = ref<Message[]>([]);
@@ -43,6 +54,12 @@ const messageList = ref<HTMLElement | null>(null);
 const pollTimer = ref<number | null>(null);
 const editingProposal = ref<string | null>(null);
 const editedArguments = ref<Record<string, unknown>>({});
+const claimOptions = ref<ClaimOptions | null>(null);
+const payrollOptions = ref<PayrollOptions | null>(null);
+const claimReceiptFile = ref<File | null>(null);
+const savingEdits = ref(false);
+const leaveOptions = ref<LeaveOptions | null>(null);
+const loadingLeaveOptions = ref(false);
 const triggerButton = ref<HTMLButtonElement | null>(null);
 const closeButton = ref<HTMLButtonElement | null>(null);
 const whatsappMarkedSent = ref<string[]>([]);
@@ -79,17 +96,26 @@ function money(amount: number): string {
 async function openDrawer(): Promise<void> {
     open.value = true;
     errorMessage.value = '';
-    if (!conversationId.value) {
-        await loadConversations();
-        if (conversations.value.length > 0) await selectConversation(conversations.value[0].id);
-        else await newConversation();
-    } else await selectConversation(conversationId.value);
-    await nextTick(() => messageList.value?.scrollTo({ top: messageList.value.scrollHeight }));
-    await nextTick(() => closeButton.value?.focus());
+    try {
+        if (!conversationId.value) {
+            await loadConversations();
+            if (props.workspaceMode) await newConversation();
+            else if (conversations.value.length > 0) await selectConversation(conversations.value[0].id);
+            else await newConversation();
+        } else await selectConversation(conversationId.value);
+        await nextTick(() => messageList.value?.scrollTo({ top: messageList.value.scrollHeight }));
+        await nextTick(() => closeButton.value?.focus());
+    } catch (error) {
+        errorMessage.value = (error as Error).message;
+    }
 }
 
 async function newConversation(): Promise<void> {
+    if (creatingConversation.value || (conversationId.value && messages.value.length === 0)) return;
+
+    chatsOpen.value = false;
     errorMessage.value = '';
+    creatingConversation.value = true;
     try {
         const result = await request<{ conversation: Conversation }>('/assistant/conversations', { method: 'POST', body: '{}' });
         conversationId.value = result.conversation.id;
@@ -97,10 +123,13 @@ async function newConversation(): Promise<void> {
         conversations.value = [result.conversation, ...conversations.value];
     } catch (error) {
         errorMessage.value = (error as Error).message;
+    } finally {
+        creatingConversation.value = false;
     }
 }
 
 async function selectConversation(id: string): Promise<void> {
+    chatsOpen.value = false;
     loading.value = true;
     errorMessage.value = '';
     try {
@@ -184,6 +213,25 @@ function proposalTitle(proposal: Proposal): string {
     return String(proposal.preview.title ?? 'Review proposed change');
 }
 
+function completedLeaveOutcome(proposal: Proposal): string | null {
+    if (!['leave.decide.v1', 'claim.decide.v1', 'claim.apply.v1', 'payroll.period.open.v1', 'payroll.line.save.v1'].includes(proposal.action_name) || proposal.status !== 'SUCCEEDED') return null;
+    if (proposal.action_name === 'payroll.period.open.v1') return 'Payroll period opened';
+    if (proposal.action_name === 'payroll.line.save.v1') return 'Payroll figures saved';
+    if (proposal.action_name === 'claim.apply.v1') return 'Claim submitted';
+    const subject = proposal.action_name.startsWith('claim.') ? 'Claim' : 'Leave';
+    const executionMessage = messages.value.find((message) => message.metadata?.proposal_id === proposal.id && message.metadata?.result);
+    const result = executionMessage?.metadata?.result as Record<string, unknown> | undefined;
+    if (result?.status === 'APPROVED') return `${subject} approved`;
+    if (result?.status === 'REJECTED') return `${subject} rejected`;
+    if (result?.status === 'PENDING') return 'Approval recorded. Awaiting the next approver.';
+    return `${subject} action completed`;
+}
+
+function supersededLeavePreview(message: Message): boolean {
+    return Boolean(message.proposal && completedLeaveOutcome(message.proposal) && !message.metadata?.result
+        && messages.value.some((entry) => entry.metadata?.proposal_id === message.proposal?.id && entry.metadata?.result));
+}
+
 function pretty(value: unknown): string {
     if (value === null || value === undefined || value === '') return '—';
     if (Array.isArray(value)) {
@@ -213,20 +261,42 @@ function humanize(value: string): string {
     return value.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function withoutLeaveRequestIds(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(withoutLeaveRequestIds);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !['id', 'requestid', 'leaveid', 'leaverequestid', 'requestuuid', 'leaverequestuuid', 'claimid', 'claimrequestid'].includes(key.toLowerCase().replace(/[^a-z0-9]/g, '')))
+        .map(([key, entry]) => [key, withoutLeaveRequestIds(entry)]));
+}
+
+function candidateText(proposal: Proposal, candidate: Record<string, unknown>): string {
+    if (proposal.action_name === 'payroll.line.save.v1') return `${String(candidate.employeeName ?? '')} · ${String(candidate.employeeNo ?? '')}`;
+    return pretty(['leave.decide.v1', 'claim.decide.v1'].includes(proposal.action_name) ? withoutLeaveRequestIds(candidate) : candidate);
+}
+
+function visibleSideEffects(proposal: Proposal): string[] {
+    return (proposal.side_effects ?? []).filter((effect) => effect.trim() !== 'Record a review trail entry and advance or complete the configured approval workflow.');
+}
+
 function dataSections(metadata: Record<string, unknown> | null | undefined): Array<{ key: string; title: string; rows: Array<Record<string, unknown>>; value: unknown }> {
     const data = metadata?.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
     const actionName = String(metadata?.action_name ?? '');
 
     return Object.entries(data as Record<string, unknown>).map(([key, value]) => {
-        const rows = Array.isArray(value)
+        let rows = Array.isArray(value)
             ? value.map((item) => item !== null && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : { value: item })
             : [];
         const title = actionName === 'payment.outstanding.v1' && key === 'payments'
             ? 'Outstanding invoices'
             : humanize(key);
 
-        return { key, title, rows, value };
+        const report = metadata?.report as Record<string, unknown> | undefined;
+        const leaveListing = key === 'claims' || report?.contains_claim_requests === true || actionName === 'leave.pending.v1' || key === 'leave_requests' || key === 'leave'
+            || report?.contains_leave_requests === true
+            || rows.some((row) => Object.keys(row).some((column) => ['leavetype', 'leaverequestid', 'leaveid'].includes(column.toLowerCase().replace(/[^a-z0-9]/g, ''))));
+        if (leaveListing) rows = withoutLeaveRequestIds(rows) as Array<Record<string, unknown>>;
+        return { key, title, rows, value: leaveListing ? withoutLeaveRequestIds(value) : value };
     });
 }
 
@@ -315,9 +385,97 @@ function safeInternalUrl(value: unknown): string | null {
     }
 }
 
-function startEditing(proposal: Proposal): void {
+async function startEditing(proposal: Proposal): Promise<void> {
+    editedArguments.value = JSON.parse(JSON.stringify(proposal.arguments)) as Record<string, unknown>;
     editingProposal.value = proposal.id;
-    editedArguments.value = structuredClone(proposal.arguments);
+    leaveOptions.value = null;
+    claimOptions.value = null;
+    payrollOptions.value = null;
+    claimReceiptFile.value = null;
+    loadingLeaveOptions.value = false;
+    if (proposal.action_name === 'leave.apply.v1') {
+        for (const key of ['employeeId', 'employeeName', 'leaveType', 'startDate', 'endDate', 'reason']) {
+            editedArguments.value[key] ??= '';
+        }
+        loadingLeaveOptions.value = true;
+        try {
+            const options = await request<LeaveOptions>(`/assistant/proposals/${proposal.id}/leave-options?conversation_id=${encodeURIComponent(conversationId.value ?? '')}`);
+            if (editingProposal.value === proposal.id) {
+                leaveOptions.value = options;
+                if (!editedArguments.value.employeeId) {
+                    editedArguments.value.employeeId = options.employees.find((employee) => employee.fullName === editedArguments.value.employeeName)?.id ?? '';
+                }
+            }
+        } catch (error) {
+            errorMessage.value = (error as Error).message;
+        } finally {
+            if (editingProposal.value === proposal.id) loadingLeaveOptions.value = false;
+        }
+    }
+    if (proposal.action_name === 'claim.apply.v1') {
+        for (const key of ['employeeId', 'employeeName', 'claimDate', 'category', 'description', 'amount', 'receiptRef']) editedArguments.value[key] ??= '';
+        editedArguments.value.customValues ??= {};
+        loadingLeaveOptions.value = true;
+        try {
+            const options = await request<ClaimOptions>(`/assistant/proposals/${proposal.id}/claim-options?conversation_id=${encodeURIComponent(conversationId.value ?? '')}`);
+            if (editingProposal.value === proposal.id) {
+                claimOptions.value = options;
+                if (!editedArguments.value.employeeId) editedArguments.value.employeeId = options.employees.find((employee) => employee.fullName === editedArguments.value.employeeName)?.id ?? '';
+            }
+        } catch (error) {
+            errorMessage.value = (error as Error).message;
+        } finally {
+            if (editingProposal.value === proposal.id) loadingLeaveOptions.value = false;
+        }
+    }
+    if (proposal.action_name === 'payroll.period.open.v1') {
+        editedArguments.value.year ??= '';
+        editedArguments.value.month ??= '';
+    }
+    if (proposal.action_name === 'payroll.line.save.v1') {
+        for (const key of ['runId', 'employeeId', 'employeeName', ...payrollFields]) editedArguments.value[key] ??= '';
+        loadingLeaveOptions.value = true;
+        try {
+            const options = await request<PayrollOptions>(`/assistant/proposals/${proposal.id}/payroll-options?conversation_id=${encodeURIComponent(conversationId.value ?? '')}`);
+            if (editingProposal.value === proposal.id) {
+                payrollOptions.value = options;
+                if (!editedArguments.value.employeeId) editedArguments.value.employeeId = options.employees.find((employee) => employee.fullName === editedArguments.value.employeeName)?.id ?? '';
+                if (!editedArguments.value.runId) editedArguments.value.runId = options.periods.find((period) => period.year === editedArguments.value.year && period.month === editedArguments.value.month)?.id ?? '';
+            }
+        } catch (error) {
+            errorMessage.value = (error as Error).message;
+        } finally {
+            if (editingProposal.value === proposal.id) loadingLeaveOptions.value = false;
+        }
+    }
+    if (proposal.action_name === 'claim.decide.v1') {
+        for (const field of proposal.missing_fields ?? []) {
+            if (['requestId', 'employeeName', 'claimDate', 'category', 'decision', 'reason'].includes(field)) editedArguments.value[field] ??= '';
+        }
+    }
+    if (editingProposal.value !== proposal.id) return;
+    if (proposal.action_name.startsWith('leave.')) {
+        for (const field of proposal.missing_fields ?? []) {
+            const key = field === 'leave request' ? 'requestId' : field;
+            if (['employeeName', 'leaveType', 'startDate', 'endDate', 'reason', 'requestId'].includes(key) && !(key in editedArguments.value)) {
+                editedArguments.value[key] = '';
+            }
+        }
+    }
+}
+
+function selectLeaveEmployee(event: Event): void {
+    const id = (event.target as HTMLSelectElement).value;
+    editedArguments.value.employeeId = id;
+    editedArguments.value.employeeName = (payrollOptions.value ?? claimOptions.value ?? leaveOptions.value)?.employees.find((employee) => employee.id === id)?.fullName ?? '';
+}
+
+function selectPayrollPeriod(event: Event): void {
+    const id = (event.target as HTMLSelectElement).value;
+    const period = payrollOptions.value?.periods.find((item) => item.id === id);
+    editedArguments.value.runId = id;
+    editedArguments.value.year = period?.year ?? '';
+    editedArguments.value.month = period?.month ?? '';
 }
 
 function setEditedArgument(key: string, event: Event): void {
@@ -337,14 +495,26 @@ function setEditedArgument(key: string, event: Event): void {
 }
 
 async function saveEdits(proposal: Proposal): Promise<void> {
+    if (savingEdits.value) return;
+    savingEdits.value = true;
     try {
+        if (proposal.action_name === 'claim.apply.v1' && claimReceiptFile.value) {
+            const form = new FormData();
+            form.append('conversation_id', conversationId.value ?? '');
+            form.append('file', claimReceiptFile.value);
+            const uploaded = await request<{ attachment: { id: string } }>(`/assistant/proposals/${proposal.id}/attachments`, { method: 'POST', body: form });
+            editedArguments.value.attachmentId = uploaded.attachment.id;
+            claimReceiptFile.value = null;
+        }
         const result = await request<{ proposal: Proposal }>(`/assistant/proposals/${proposal.id}`, {
-            method: 'PUT', body: JSON.stringify({ revision: proposal.revision, content_hash: proposal.content_hash, arguments: editedArguments.value }),
+            method: 'PUT', body: JSON.stringify({ revision: proposal.revision, content_hash: proposal.content_hash, conversation_id: conversationId.value, arguments: editedArguments.value }),
         });
         replaceProposal(result.proposal);
         editingProposal.value = null;
     } catch (error) {
         errorMessage.value = (error as Error).message;
+    } finally {
+        savingEdits.value = false;
     }
 }
 
@@ -354,7 +524,7 @@ function replaceProposal(updated: Proposal): void {
 
 async function selectCandidate(proposal: Proposal, candidate: Record<string, unknown>): Promise<void> {
     const argumentsCopy = { ...proposal.arguments };
-    for (const key of ['package', 'customer', 'reference', 'requestId', 'employeeName', 'leaveType', 'startDate']) {
+    for (const key of ['employeeId', 'package', 'customer', 'reference', 'requestId', 'employeeName', 'leaveType', 'startDate']) {
         if (typeof candidate[key] === 'string') {
             const targetKey = key === 'package' ? 'packageName' : key === 'customer' ? 'customerName' : key;
             argumentsCopy[targetKey] = candidate[key];
@@ -363,7 +533,7 @@ async function selectCandidate(proposal: Proposal, candidate: Record<string, unk
     }
     try {
         const result = await request<{ proposal: Proposal }>(`/assistant/proposals/${proposal.id}`, {
-            method: 'PUT', body: JSON.stringify({ revision: proposal.revision, content_hash: proposal.content_hash, arguments: argumentsCopy }),
+            method: 'PUT', body: JSON.stringify({ revision: proposal.revision, content_hash: proposal.content_hash, conversation_id: conversationId.value, arguments: argumentsCopy }),
         });
         replaceProposal(result.proposal);
     } catch (error) {
@@ -374,7 +544,7 @@ async function selectCandidate(proposal: Proposal, candidate: Record<string, unk
 async function decide(proposal: Proposal, decision: 'approve' | 'reject'): Promise<void> {
     try {
         const result = await request<{ status: string }>(`/assistant/proposals/${proposal.id}/${decision}`, {
-            method: 'POST', body: JSON.stringify({ revision: proposal.revision, content_hash: proposal.content_hash }),
+            method: 'POST', body: JSON.stringify({ revision: proposal.revision, content_hash: proposal.content_hash, conversation_id: conversationId.value }),
         });
         replaceProposal({ ...proposal, status: result.status });
         schedulePolling();
@@ -386,10 +556,14 @@ async function decide(proposal: Proposal, decision: 'approve' | 'reject'): Promi
 
 function handleKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
-        open.value = false;
+        if (chatsOpen.value) {
+            chatsOpen.value = false;
+            return;
+        }
+        if (!props.workspaceMode) open.value = false;
         return;
     }
-    if (event.key === 'Tab') {
+    if (event.key === 'Tab' && !props.workspaceMode) {
         const section = document.querySelector<HTMLElement>('[role="dialog"]');
         if (!section) return;
         const focusable = [...section.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
@@ -415,39 +589,110 @@ watch(open, (isOpen) => {
     }
 });
 onBeforeUnmount(() => {
+    window.removeEventListener('atlas-assistant-prompt', handleAssistantPrompt);
     window.removeEventListener('keydown', handleKeydown);
     if (pollTimer.value !== null) window.clearInterval(pollTimer.value);
 });
-</script>
 
+async function handleAssistantPrompt(event: Event): Promise<void> {
+    const prompt = (event as CustomEvent<string>).detail;
+    if (typeof prompt !== 'string' || !prompt.trim()) return;
+    if (!open.value) await openDrawer();
+    draft.value = prompt.trim();
+    await sendMessage();
+}
+
+async function deleteConversation(item: Conversation): Promise<void> {
+    if (deletingConversationId.value) return;
+    const title = item.title?.trim() || 'New chat';
+    if (!window.confirm(`Delete “${title}” and its messages? This cannot be undone.`)) return;
+
+    deletingConversationId.value = item.id;
+    errorMessage.value = '';
+    try {
+        await request(`/assistant/conversations/${item.id}`, { method: 'DELETE' });
+        conversations.value = conversations.value.filter((conversation) => conversation.id !== item.id);
+        chatsOpen.value = false;
+        if (conversationId.value === item.id) {
+            conversationId.value = '';
+            messages.value = [];
+            if (conversations.value.length > 0) await selectConversation(conversations.value[0].id);
+            else await newConversation();
+        }
+        await loadConversations();
+    } catch (error) {
+        errorMessage.value = (error as Error).message;
+    } finally {
+        deletingConversationId.value = null;
+    }
+}
+
+onMounted(() => {
+    window.addEventListener('atlas-assistant-prompt', handleAssistantPrompt);
+    if (props.workspaceMode) {
+        window.addEventListener('keydown', handleKeydown);
+        void openDrawer();
+    }
+});
+</script>
 <template>
-    <button ref="triggerButton" type="button" class="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-atlas-700 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-atlas-800 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2" aria-label="Open Atlas Assistant" @click="openDrawer">
-        <span aria-hidden="true">✦</span><span>Atlas Assistant</span>
+    <button v-if="!props.workspaceMode" ref="triggerButton" type="button" class="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-atlas-700 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-atlas-800 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2" aria-label="Open myAtlas Assistant" @click="openDrawer">
+        <span aria-hidden="true">✦</span><span>myAtlas Assistant</span>
     </button>
-    <Teleport to="body">
+    <Teleport to="body" :disabled="props.workspaceMode">
         <Transition name="assistant-panel">
-            <div v-if="open" class="fixed inset-0 z-50 flex justify-end bg-slate-950/30" @click.self="open = false">
-                <section class="flex h-full w-full max-w-xl flex-col bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="assistant-title">
-                    <header class="flex items-start justify-between border-b border-slate-200 px-5 py-4">
-                        <div>
-                            <h2 id="assistant-title" class="text-lg font-semibold text-slate-900">Atlas Assistant</h2>
-                            <p class="mt-1 text-xs text-slate-500">Ask about any MyAtlas module. Changes wait for your review.</p>
-                            <p v-if="usage" class="mt-1 text-xs text-slate-500">Shared company budget · {{ usage.month_label }}: {{ money(usage.company_used_myr) }} of {{ money(usage.budget_myr) }} used ({{ money(usage.company_remaining_myr) }} left) · You: {{ money(usage.user_used_myr) }}</p>
+            <div v-if="open" class="flex justify-end" :class="props.workspaceMode ? 'h-full min-h-0 w-full bg-white text-slate-900' : 'fixed inset-0 z-50 bg-slate-950/30'" @click.self="!props.workspaceMode && (open = false)">
+                <section class="flex w-full flex-col bg-white" :class="props.workspaceMode ? 'relative h-full min-h-0' : 'h-full max-w-xl shadow-2xl'" role="dialog" :aria-modal="!props.workspaceMode" :aria-labelledby="props.workspaceMode ? undefined : 'assistant-title'" :aria-label="props.workspaceMode ? 'MyAtlas chat' : undefined" @click="chatsOpen = false">
+                    <header class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-5 px-5 py-5 sm:px-8 sm:py-6" :class="props.workspaceMode ? '' : 'border-b border-slate-200 px-5 py-4 sm:px-7'">
+                        <div v-if="props.workspaceMode" class="min-w-0 flex-1">
+                            <div class="mb-6 flex items-center gap-3" aria-label="Company AI usage limit">
+                                <div class="relative grid size-16 shrink-0 place-items-center" :aria-label="`${usagePercent}% of company usage limit used`" role="img">
+                                    <svg viewBox="0 0 40 40" class="size-16 -rotate-90" aria-hidden="true"><circle cx="20" cy="20" r="16" fill="none" stroke="#e2e8f0" stroke-width="3.5"/><circle cx="20" cy="20" r="16" fill="none" :stroke="usageColor" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="100.53" :stroke-dashoffset="usageOffset"/></svg>
+                                    <span class="absolute text-xs font-semibold text-slate-700">{{ usagePercent }}%</span>
+                                </div>
+                                <div class="text-sm leading-5 text-slate-600">
+                                    <p class="text-base font-semibold text-slate-800">Usage limit</p>
+                                </div>
+                            </div>
                         </div>
-                        <div class="flex items-center gap-2">
-                            <select v-model="conversationId" aria-label="Select conversation" class="max-w-36 rounded-lg border border-slate-200 px-2 py-2 text-xs" @change="selectConversation(conversationId)">
-                                <option v-for="item in conversations" :key="item.id" :value="item.id">{{ item.title || 'Conversation' }}</option>
-                            </select>
-                            <button type="button" class="rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-700 hover:bg-slate-50" @click="newConversation">New</button>
-                            <button ref="closeButton" type="button" class="grid size-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-atlas-500" aria-label="Close assistant" @click="open = false">×</button>
+                        <div v-else>
+                            <h1 id="assistant-title" class="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl">{{ props.workspaceTitle || 'myAtlas Assistant' }}</h1>
+                            <p class="mt-1 text-xs leading-5 text-slate-500">{{ props.workspaceSubtitle || 'Ask about bookings, payments or leave. Changes wait for your review.' }}</p>
+                        </div>
+                        <div class="flex items-center gap-2" :class="props.workspaceMode ? 'self-start' : ''">
+                            <label v-if="props.workspaceMode" for="assistant-chats" class="text-sm font-medium text-slate-700">Chats</label>
+                            <div class="relative" @click.stop>
+                                <button id="assistant-chats" type="button" aria-label="Chats" :aria-expanded="chatsOpen" aria-haspopup="menu" class="flex max-w-52 items-center gap-2 rounded-lg border px-3 py-2 text-sm" :class="props.workspaceMode ? 'border-slate-200 bg-white text-slate-700' : 'border-slate-200 text-slate-700'" @click="chatsOpen = !chatsOpen">
+                                    <span class="truncate">{{ conversations.find((item) => item.id === conversationId)?.title || 'Chats' }}</span>
+                                    <svg class="size-4 shrink-0 text-slate-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.22 7.22a.75.75 0 0 1 1.06 0L10 10.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 8.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd"/></svg>
+                                </button>
+                                <div v-if="chatsOpen" class="absolute right-0 top-full z-30 mt-2 max-h-80 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl" aria-label="Chat history">
+                                    <p class="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Chats · latest first</p>
+                                    <p v-if="conversations.length === 0" class="px-3 py-4 text-sm text-slate-500">No saved chats yet.</p>
+                                    <div v-for="item in conversations" :key="item.id" class="flex items-center gap-1 rounded-lg" :class="item.id === conversationId ? 'bg-atlas-50' : 'hover:bg-slate-50'">
+                                        <button type="button" class="min-w-0 flex-1 px-3 py-2.5 text-left text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-atlas-500" @click="selectConversation(item.id)">
+                                            <span class="block truncate">{{ item.title || 'New chat' }}</span>
+                                            <span v-if="item.id === conversationId" class="mt-0.5 block text-xs text-atlas-700">Current chat</span>
+                                        </button>
+                                        <button type="button" class="mr-1 grid size-9 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:cursor-wait disabled:opacity-40" :disabled="deletingConversationId === item.id || (item.id === conversationId && busy)" :aria-label="`Delete ${item.title || 'New chat'}`" :title="item.id === conversationId && busy ? 'Wait for the reply before deleting this chat' : 'Delete chat'" @click="deleteConversation(item)">
+                                            <svg class="size-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6"/></svg>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <button type="button" class="rounded-lg border px-3 py-2 text-sm" :class="messages.length === 0 || creatingConversation ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400' : 'border-slate-200 text-slate-700 hover:bg-slate-50'" :disabled="messages.length === 0 || creatingConversation" :title="messages.length === 0 ? 'Send a message before starting another chat' : 'Start a new chat'" @click="newConversation">New chat</button>
+                            <button v-if="!props.workspaceMode" ref="closeButton" type="button" class="grid size-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-atlas-500" aria-label="Close assistant" @click="open = false">×</button>
                         </div>
                     </header>
                     <div v-if="!enabled" class="border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">Assistant unavailable. An administrator must configure the provider, key and company usage budget.</div>
-                    <div ref="messageList" class="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-5" aria-live="polite">
-                        <p v-if="messages.length === 0" class="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600">Ask about MyAtlas Travel, Finance, Bank, HR, Atlas Marketing, Users or Settings. For example: “Show leave requests waiting for me” or “Find booking AT-2026-1234”. You can write in English or Bahasa Malaysia.</p>
-                        <article v-for="message in messages" :key="message.id" class="space-y-3" :class="message.role === 'user' ? 'ml-8' : 'mr-4'">
+                    <div ref="messageList" class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-7" :class="props.workspaceMode ? 'bg-white' : 'bg-slate-50/70'" aria-live="polite">
+                        <div v-if="props.workspaceMode && messages.length === 0" class="mx-auto flex min-h-full w-full max-w-[850px] flex-col items-center justify-center px-2 pb-24 text-center">
+                            <h1 class="font-serif text-3xl font-medium tracking-tight text-slate-900 sm:text-4xl">👋 {{ props.workspaceTitle || 'Hi, how can I help?' }}</h1>
+                            <p class="mt-2 font-serif text-2xl text-slate-700 sm:text-3xl">{{ props.workspaceSubtitle || 'How can I help you today?' }}</p>
+                        </div>
+                        <article v-for="message in messages" v-show="!supersededLeavePreview(message)" :key="message.id" class="mx-auto w-full max-w-[850px] space-y-3" :class="message.role === 'user' ? 'ml-8' : 'mr-4'">
                             <div class="rounded-2xl px-4 py-3 text-sm leading-6" :class="message.role === 'user' ? 'bg-atlas-700 text-white' : 'border border-slate-200 bg-white text-slate-800'">
-                                <p class="whitespace-pre-wrap">{{ message.content }}</p>
+                                <p class="whitespace-pre-wrap">{{ message.proposal ? completedLeaveOutcome(message.proposal) ?? message.content : message.content }}</p>
                                 <p v-if="['QUEUED', 'PROCESSING'].includes(message.status)" class="mt-2 text-xs opacity-70">Working…</p>
                                 <div v-if="dataSections(message.metadata).length" class="mt-3 space-y-3">
                                     <section v-for="section in dataSections(message.metadata)" :key="section.key" class="overflow-hidden rounded-xl border border-slate-200 bg-white text-xs text-slate-700">
@@ -482,48 +727,98 @@ onBeforeUnmount(() => {
                                 </div>
                             </section>
                             <div v-if="message.attachments?.length" class="text-xs text-slate-500">Attached: {{ message.attachments.map((item) => item.original_name).join(', ') }}</div>
-                            <section v-if="message.proposal" class="rounded-2xl border border-atlas-200 bg-white p-4 shadow-sm" :aria-label="proposalTitle(message.proposal)">
+                            <section v-if="message.proposal && !completedLeaveOutcome(message.proposal)" class="rounded-2xl border border-atlas-200 bg-white p-4 shadow-sm" :aria-label="proposalTitle(message.proposal)">
                                 <div class="flex items-start justify-between gap-3">
-                                    <div><h3 class="font-semibold text-slate-900">{{ proposalTitle(message.proposal) }}</h3><p class="mt-1 text-xs text-slate-500">{{ message.proposal.status.replaceAll('_', ' ') }} · revision {{ message.proposal.revision }}</p></div>
-                                    <span class="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800">{{ message.proposal.action_name.startsWith('payment') ? 'Finance review' : message.proposal.action_name.startsWith('leave') ? 'HR review' : 'Review required' }}</span>
+                                    <div><h3 class="font-semibold text-slate-900">{{ proposalTitle(message.proposal) }}</h3><p v-if="!['leave', 'claim', 'payroll'].includes(message.proposal.action_name.split('.')[0])" class="mt-1 text-xs text-slate-500">{{ message.proposal.status.replaceAll('_', ' ') }} · revision {{ message.proposal.revision }}</p></div>
+                                    <span class="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800">{{ message.proposal.action_name.startsWith('payment') || message.proposal.action_name.startsWith('payroll') ? 'Finance review' : ['leave', 'claim'].includes(message.proposal.action_name.split('.')[0]) ? 'HR review' : 'Review required' }}</span>
                                 </div>
                                 <p class="mt-3 text-sm text-slate-700">{{ pretty(message.proposal.preview.summary) }}</p>
                                 <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs">
                                     <template v-for="(value, key) in message.proposal.preview" :key="key">
-                                        <template v-if="!['title', 'summary', 'side_effects', 'warnings', 'candidate_selections'].includes(String(key))">
+                                        <template v-if="!['title', 'summary', 'side_effects', 'warnings', 'candidate_selections'].includes(String(key)) && !(message.proposal.action_name.startsWith('leave.') && key === 'remaining_entitlement') && !(message.proposal.action_name === 'leave.decide.v1' && key === 'request_id')">
                                             <dt class="capitalize text-slate-500">{{ String(key).replaceAll('_', ' ') }}</dt><dd class="break-words font-medium text-slate-800">{{ pretty(value) }}</dd>
                                         </template>
                                     </template>
                                 </dl>
-                                <div v-if="Array.isArray(message.proposal.preview.candidate_selections) && message.proposal.preview.candidate_selections.length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs"><p class="mb-2 font-semibold">Choose a match</p><div class="space-y-1"><button v-for="(candidate, index) in (message.proposal.preview.candidate_selections as Record<string, unknown>[])" :key="index" type="button" class="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-slate-700 hover:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-500" @click="selectCandidate(message.proposal!, candidate)">{{ pretty(candidate) }}</button></div></div>
+                                <div v-if="Array.isArray(message.proposal.preview.candidate_selections) && message.proposal.preview.candidate_selections.length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs"><p class="mb-2 font-semibold">Choose a match</p><div class="space-y-1"><button v-for="(candidate, index) in (message.proposal.preview.candidate_selections as Record<string, unknown>[])" :key="index" type="button" class="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-slate-700 hover:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-500" @click="selectCandidate(message.proposal!, candidate)">{{ candidateText(message.proposal!, candidate) }}</button></div></div>
                                 <ul v-if="message.proposal.warnings?.length" class="mt-3 list-disc space-y-1 pl-5 text-xs text-amber-800"><li v-for="warning in message.proposal.warnings" :key="warning">{{ warning }}</li></ul>
-                                <ul v-if="message.proposal.side_effects?.length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><li v-for="effect in message.proposal.side_effects" :key="effect">• {{ effect }}</li></ul>
+                                <ul v-if="visibleSideEffects(message.proposal).length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><li v-for="effect in visibleSideEffects(message.proposal)" :key="effect">• {{ effect }}</li></ul>
                                 <p v-if="message.proposal.missing_fields?.length" class="mt-3 text-xs font-medium text-rose-700">Needed: {{ message.proposal.missing_fields.join(', ') }}</p>
                                 <div v-if="editingProposal === message.proposal.id" class="mt-4 space-y-2 rounded-xl bg-slate-50 p-3">
-                                    <label v-for="(value, key) in editedArguments" :key="key" class="block text-xs font-medium capitalize text-slate-600">
+                                    <div v-if="message.proposal.action_name === 'leave.apply.v1'" class="grid gap-3 sm:grid-cols-2">
+                                        <p v-if="loadingLeaveOptions" class="text-xs text-slate-500 sm:col-span-2">Loading leave options…</p>
+                                        <label class="block text-xs font-medium text-slate-600">Employee *
+                                            <select :value="String(editedArguments.employeeId ?? '')" :disabled="loadingLeaveOptions" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="selectLeaveEmployee">
+                                                <option value="">Select an employee</option>
+                                                <option v-for="employee in leaveOptions?.employees ?? []" :key="employee.id" :value="employee.id">{{ employee.fullName }} · {{ employee.employeeNo }}</option>
+                                            </select>
+                                        </label>
+                                        <label class="block text-xs font-medium text-slate-600">Leave type *
+                                            <select v-model="editedArguments.leaveType" :disabled="loadingLeaveOptions" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                                                <option value="">Select a leave type</option>
+                                                <option v-for="policy in leaveOptions?.policies ?? []" :key="policy" :value="policy">{{ policy }}</option>
+                                            </select>
+                                        </label>
+                                        <label class="block text-xs font-medium text-slate-600">Start date *<input v-model="editedArguments.startDate" type="date" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></label>
+                                        <label class="block text-xs font-medium text-slate-600">End date *<input v-model="editedArguments.endDate" type="date" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></label>
+                                        <label class="block text-xs font-medium text-slate-600 sm:col-span-2">Reason {{ leaveOptions?.reason_required ? '*' : '(optional)' }}
+                                            <textarea v-model="editedArguments.reason" rows="3" maxlength="5000" :required="leaveOptions?.reason_required" placeholder="Add a reason, if needed" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                                        </label>
+                                    </div>
+                                    <div v-else-if="message.proposal.action_name === 'claim.apply.v1'" class="grid max-h-[55vh] gap-3 overflow-y-auto sm:grid-cols-2">
+                                        <p v-if="loadingLeaveOptions" class="text-xs text-slate-500 sm:col-span-2">Loading claim options…</p>
+                                        <label class="block text-xs font-medium text-slate-600">Employee *
+                                            <select :value="String(editedArguments.employeeId ?? '')" :disabled="loadingLeaveOptions" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="selectLeaveEmployee"><option value="">Select an employee</option><option v-for="employee in claimOptions?.employees ?? []" :key="employee.id" :value="employee.id">{{ employee.fullName }} · {{ employee.employeeNo }}</option></select>
+                                        </label>
+                                        <label class="block text-xs font-medium text-slate-600">Claim date *<input v-model="editedArguments.claimDate" type="date" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <label class="block text-xs font-medium text-slate-600">Category *<select v-if="claimOptions?.categories.length" v-model="editedArguments.category" :disabled="loadingLeaveOptions" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><option value="">Select a category</option><option v-for="category in claimOptions?.categories ?? []" :key="category" :value="category">{{ category }}</option></select><input v-else v-model="editedArguments.category" maxlength="100" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <label v-if="claimOptions?.mileage_enabled && editedArguments.category === claimOptions.mileage_category" class="block text-xs font-medium text-slate-600">Distance (km) *<input v-model="editedArguments.distanceKm" type="number" min="0.01" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><span class="mt-1 block text-xs">Amount is calculated at RM {{ claimOptions.mileage_rate }} per km.</span></label>
+                                        <label v-else class="block text-xs font-medium text-slate-600">Amount (RM) *<input v-model="editedArguments.amount" type="number" min="0.01" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <label class="block text-xs font-medium text-slate-600 sm:col-span-2">Description *<textarea v-model="editedArguments.description" rows="3" maxlength="5000" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" /></label>
+                                        <label class="block text-xs font-medium text-slate-600">Receipt reference (optional)<input v-model="editedArguments.receiptRef" maxlength="120" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <label v-for="field in claimOptions?.custom_fields ?? []" :key="field.name" class="block text-xs font-medium text-slate-600">{{ field.name }} {{ field.required ? '*' : '(optional)' }}<input :value="(editedArguments.customValues as Record<string, string>)[field.name] ?? ''" @input="(editedArguments.customValues as Record<string, string>)[field.name] = ($event.target as HTMLInputElement).value" :type="field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'" maxlength="1000" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <label class="block text-xs font-medium text-slate-600 sm:col-span-2">Receipt {{ claimOptions?.receipt_required ? '*' : '(optional)' }}<input type="file" accept=".pdf,.png,.jpg,.jpeg" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="claimReceiptFile = ($event.target as HTMLInputElement).files?.[0] ?? null"><span class="mt-1 block text-xs">PDF, PNG or JPG · up to 3 MB. {{ editedArguments.attachmentId ? 'A receipt is attached.' : '' }}</span></label>
+                                    </div>
+                                    <div v-else-if="message.proposal.action_name === 'payroll.period.open.v1'" class="grid gap-3 sm:grid-cols-2">
+                                        <label class="block text-xs font-medium text-slate-600">Year *<input v-model.number="editedArguments.year" type="number" min="2000" max="2100" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <label class="block text-xs font-medium text-slate-600">Month *<select v-model.number="editedArguments.month" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><option value="">Select a month</option><option v-for="month in 12" :key="month" :value="month">{{ new Date(2000, month - 1, 1).toLocaleString('en', { month: 'long' }) }}</option></select></label>
+                                    </div>
+                                    <div v-else-if="message.proposal.action_name === 'payroll.line.save.v1'" class="grid max-h-[55vh] gap-3 overflow-y-auto sm:grid-cols-2">
+                                        <p v-if="loadingLeaveOptions" class="text-xs text-slate-500 sm:col-span-2">Loading payroll options…</p>
+                                        <label class="block text-xs font-medium text-slate-600 sm:col-span-2">Payroll period *<select :value="String(editedArguments.runId ?? '')" :disabled="loadingLeaveOptions" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="selectPayrollPeriod"><option value="">Select a draft period</option><option v-for="period in payrollOptions?.periods ?? []" :key="period.id" :value="period.id">{{ period.year }}-{{ String(period.month).padStart(2, '0') }}</option></select></label>
+                                        <label class="block text-xs font-medium text-slate-600 sm:col-span-2">Employee *<select :value="String(editedArguments.employeeId ?? '')" :disabled="loadingLeaveOptions" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="selectLeaveEmployee"><option value="">Select an employee</option><option v-for="employee in payrollOptions?.employees ?? []" :key="employee.id" :value="employee.id">{{ employee.fullName }} · {{ employee.employeeNo }}</option></select></label>
+                                        <label v-for="field in payrollFields" :key="field" class="block text-xs font-medium text-slate-600">{{ payrollLabels[field] }} (RM) *<input v-model="editedArguments[field]" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+                                        <p class="text-xs text-slate-500 sm:col-span-2">Enter reviewed amounts for every field. Atlas will check deductions against gross wages.</p>
+                                    </div>
+                                    <template v-else><label v-for="(value, key) in editedArguments" :key="key" class="block text-xs font-medium capitalize text-slate-600">
                                         {{ String(key).replaceAll('_', ' ') }}
                                         <textarea v-if="typeof value === 'object'" :value="editValue(value)" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" @input="setEditedArgument(String(key), $event)" />
                                         <input v-else :value="String(value ?? '')" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" :type="typeof value === 'number' ? 'number' : 'text'" @input="setEditedArgument(String(key), $event)">
-                                    </label>
-                                    <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs" @click="editingProposal = null">Cancel</button><button type="button" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white" @click="saveEdits(message.proposal)">Update proposal</button></div>
+                                    </label></template>
+                                    <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs" @click="editingProposal = null">Cancel</button><button type="button" :disabled="loadingLeaveOptions || savingEdits" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" @click="saveEdits(message.proposal)">Save</button></div>
                                 </div>
                                 <div v-if="['READY_FOR_REVIEW', 'NEEDS_INPUT'].includes(message.proposal.status)" class="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
-                                    <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50" @click="startEditing(message.proposal)">Edit details</button>
-                                    <button type="button" class="rounded-lg border border-rose-200 px-3 py-2 text-xs text-rose-700 hover:bg-rose-50" @click="decide(message.proposal, 'reject')">Reject</button>
-                                    <button type="button" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" :disabled="message.proposal.status !== 'READY_FOR_REVIEW'" @click="decide(message.proposal, 'approve')">Approve exact proposal</button>
+                                    <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50" @click="startEditing(message.proposal)">Edit</button>
+                                    <button type="button" class="rounded-lg border border-rose-200 px-3 py-2 text-xs text-rose-700 hover:bg-rose-50" @click="decide(message.proposal, 'reject')">Cancel</button>
+                                    <button type="button" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" :disabled="message.proposal.status !== 'READY_FOR_REVIEW' || editingProposal === message.proposal.id || savingEdits" @click="decide(message.proposal, 'approve')">Approve</button>
                                 </div>
                             </section>
                         </article>
                         <p v-if="loading" class="text-center text-xs text-slate-500">Loading conversation…</p>
                     </div>
                     <p v-if="errorMessage" role="alert" class="border-t border-rose-200 bg-rose-50 px-4 py-2 text-xs text-rose-800 sm:px-5">{{ errorMessage }}</p>
-                    <form class="border-t border-slate-200 bg-white p-4 sm:p-5" @submit.prevent="sendMessage">
+                    <form class="w-full border-t border-slate-200 bg-white px-4 py-4 sm:px-7" :class="props.workspaceMode && messages.length === 0 ? 'absolute left-1/2 top-[calc(50%+5rem)] z-10 -translate-x-1/2 border-t-0 bg-transparent' : ''" @submit.prevent="sendMessage">
+                        <div class="mx-auto max-w-[850px]">
                         <div v-if="selectedFile" class="mb-2 flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700"><span class="truncate">{{ selectedFile.name }}</span><button type="button" aria-label="Remove attachment" title="Remove attachment" class="rounded p-1 text-rose-600 hover:bg-rose-50" @click="selectedFile = null"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button></div>
-                        <label for="assistant-message" class="sr-only">Message Atlas Assistant</label>
-                        <textarea id="assistant-message" v-model="draft" rows="3" :disabled="!enabled || busy" placeholder="Ask in English or Bahasa Malaysia…" class="w-full resize-y rounded-xl border border-slate-300 px-3 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-100" @keydown.ctrl.enter.prevent="sendMessage" @keydown.meta.enter.prevent="sendMessage" />
-                        <div class="mt-2 flex items-center justify-between gap-3">
-                            <div class="flex items-center gap-2 text-xs text-slate-500"><input ref="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="sr-only" @change="chooseFile"><button type="button" class="rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-atlas-500" aria-label="Attach payment proof or leave document" @click="fileInput?.click()">Attach file</button><span>PDF, PNG or JPG · up to 8 MB</span></div>
-                            <button type="submit" class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-800 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" :disabled="!enabled || !draft.trim() || busy">{{ sending ? 'Sending…' : 'Send' }}</button>
+                        <label for="assistant-message" class="sr-only">Message myAtlas Assistant</label>
+                        <div class="flex items-end gap-2 rounded-[24px] border border-slate-300 bg-slate-50 p-3 focus-within:border-atlas-500 focus-within:ring-2 focus-within:ring-atlas-100">
+                            <textarea id="assistant-message" v-model="draft" rows="2" :disabled="!enabled || busy" placeholder="Message myAtlas…" class="max-h-36 min-h-14 flex-1 resize-none border-0 bg-transparent px-2 py-2 text-base leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0 disabled:bg-transparent" @keydown.enter.exact.prevent="sendMessage" />
+                            <button type="submit" class="mb-1 grid size-9 shrink-0 place-items-center rounded-xl bg-atlas-700 text-lg font-semibold text-white hover:bg-atlas-800 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" :aria-label="sending ? 'Sending message' : 'Send message'" :disabled="!enabled || !draft.trim() || busy">{{ sending ? '…' : '↑' }}</button>
+                        </div>
+                        <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-2 text-xs text-slate-500"><input ref="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" class="sr-only" @change="chooseFile"><button type="button" class="rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-atlas-500" aria-label="Attach payment proof, leave document or claim receipt" @click="fileInput?.click()">Attach file</button><span>PDF, PNG or JPG · up to 8 MB</span></div>
+                            <span class="text-sm text-slate-500">Enter to send · Shift+Enter for a new line</span>
+                        </div>
                         </div>
                     </form>
                 </section>

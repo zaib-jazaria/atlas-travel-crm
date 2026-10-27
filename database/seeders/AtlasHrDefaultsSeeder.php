@@ -23,7 +23,7 @@ final class AtlasHrDefaultsSeeder extends Seeder
             'payroll-epf' => ['employerRateMode' => 'standard', 'employerAddOnPercent' => 0, 'voluntaryExcessMethod' => 'table-minimum'],
             'payroll-overtime' => ['normalRate' => 1.5, 'publicHolidayRate' => 2, 'extraRate' => 3, 'customRates' => [], 'workingDaysPerMonth' => 26, 'wagesBasis' => 'salary-allowance', 'rounding' => 'none'],
             'payroll-payslip' => ['format' => 'A4_NO_YTD', 'enableSignature' => false, 'showOvertime' => false, 'showLeaveBalance' => false, 'includePaymentDate' => false, 'includeCutoffPeriod' => false, 'showEpfAddon' => false, 'showHrdf' => true, 'showRemarks' => false, 'includeRecommendationEmail' => true, 'allPayslipsDelivery' => 'email'],
-            'claims-general' => ['requireAttachment' => true, 'mileageEnabled' => false, 'mileageCategory' => '', 'mileageRate' => 0, 'limitCutoffDay' => 1, 'categories' => [['name' => 'Travel', 'transactionLimit' => 0, 'monthlyLimit' => 0, 'yearlyLimit' => 0, 'enabled' => true]]],
+            'claims-general' => ['requireAttachment' => false, 'mileageEnabled' => false, 'mileageCategory' => '', 'mileageRate' => 0, 'limitCutoffDay' => 1, 'categories' => [['name' => 'Travel', 'transactionLimit' => 0, 'monthlyLimit' => 0, 'yearlyLimit' => 0, 'enabled' => true]]],
             'claims-custom-fields' => ['fields' => []],
             'claims-approval' => ['enabled' => true, 'supervisors' => [], 'steps' => [['role' => 'DIRECT_MANAGER'], ['role' => 'ADMIN']], 'requireReason' => false],
             'attendance-general' => ['autoApproveClockOut' => false, 'standardHours' => 8, 'weekendDays' => [0, 6], 'timeRoundingMinutes' => 0, 'allowManualEntry' => true],

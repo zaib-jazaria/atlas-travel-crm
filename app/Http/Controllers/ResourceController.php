@@ -61,6 +61,16 @@ class ResourceController extends Controller
         }
         $columns = $definition['columns'];
         $query->select(array_unique($rowColumns));
+        if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
+            $requestTable = $resource === 'leave' ? 'AtlasHrLeaveRequest' : 'AtlasHrClaim';
+            $columns = ['employeeName', ...$columns];
+            $query->selectSub(
+                DB::table('AtlasEmployee')->select('fullName')
+                    ->whereColumn('AtlasEmployee.id', $requestTable.'.employeeId')
+                    ->where('AtlasEmployee.accountBookId', $companyId),
+                'employeeName',
+            );
+        }
         if ($module === 'travel' && $resource === 'departures') {
             $columns = ['package', ...$columns];
             $query->selectSub(
@@ -77,6 +87,7 @@ class ResourceController extends Controller
 
         $canDecideIds = [];
         $canDeleteIds = [];
+        $requiresDecisionReason = false;
         if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
             $employeeIds = $rows->getCollection()->pluck('employeeId')->filter()->unique()->values();
             $employees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->whereIn('id', $employeeIds)
@@ -84,6 +95,7 @@ class ResourceController extends Controller
             $settingsKey = $resource === 'leave' ? 'leave-approval' : 'claims-approval';
             $raw = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', $settingsKey)->value('data');
             $approvalSettings = is_string($raw) ? (json_decode($raw, true) ?: []) : (is_array($raw) ? $raw : []);
+            $requiresDecisionReason = (bool) ($approvalSettings['requireReason'] ?? false);
             $steps = collect($approvalSettings['steps'] ?? [])->pluck('role')->filter()->values()->all();
             if (! $steps) {
                 $steps = ($approvalSettings['secondApproval'] ?? false)
@@ -102,7 +114,7 @@ class ResourceController extends Controller
                     continue;
                 }
                 $requiredRole = $steps[(int) ($row->approvalStep ?? 0)] ?? 'ADMIN';
-                $canDecide = match ($requiredRole) {
+                $canDecide = in_array($role, ['OWNER', 'ADMIN'], true) || match ($requiredRole) {
                     'DIRECT_MANAGER' => $employee->managerUserId === $request->user()->id,
                     'OWNER' => $role === 'OWNER',
                     default => in_array($role, ['OWNER', 'ADMIN'], true),
@@ -141,6 +153,7 @@ class ResourceController extends Controller
             'canCreateBooking' => $resource === 'bookings' && $role !== 'VIEWER',
             'canManageWhatsAppLines' => $module === 'settings' && $resource === 'whatsapp' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canDecideIds' => $canDecideIds,
+            'requiresDecisionReason' => $requiresDecisionReason,
             'canDeleteIds' => $canDeleteIds,
             'attendance' => $attendance,
         ]);

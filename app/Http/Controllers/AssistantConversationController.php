@@ -16,7 +16,7 @@ final class AssistantConversationController extends Controller
     public function index(Request $request, AssistantUsageBudget $usageBudget): JsonResponse
     {
         $rows = DB::table('atlas_ai_conversations')->where('account_book_id', $request->attributes->get('atlas.company')->id)
-            ->where('user_id', $request->user()->id)->orderByDesc('updated_at')->limit(30)->get(['id', 'title', 'status', 'updated_at']);
+            ->where('user_id', $request->user()->id)->orderByDesc('updated_at')->orderByDesc('id')->get(['id', 'title', 'status', 'updated_at']);
 
         return response()->json(['conversations' => $rows, 'available' => (bool) config('assistant.enabled'),
             'usage' => $usageBudget->summary($request->attributes->get('atlas.company')->id, $request->user()->id)]);
@@ -32,6 +32,27 @@ final class AssistantConversationController extends Controller
         ]);
 
         return response()->json(['conversation' => ['id' => $id, 'status' => 'ACTIVE'], 'available' => (bool) config('assistant.enabled')], 201);
+    }
+
+    public function destroy(Request $request, string $conversation): JsonResponse
+    {
+        $row = $this->conversation($request, $conversation);
+        abort_if(DB::table('atlas_ai_messages')->where('conversation_id', $row->id)
+            ->whereIn('status', ['QUEUED', 'PROCESSING'])->exists(), 409,
+            'This chat is still being processed. Wait for the reply before deleting it.');
+
+        $attachments = DB::table('atlas_ai_attachments as attachment')
+            ->join('atlas_ai_messages as message', 'message.id', '=', 'attachment.message_id')
+            ->where('message.conversation_id', $row->id)
+            ->get(['attachment.disk', 'attachment.storage_path']);
+
+        DB::transaction(fn () => DB::table('atlas_ai_conversations')->where('id', $row->id)->delete());
+
+        foreach ($attachments as $attachment) {
+            Storage::disk($attachment->disk)->delete($attachment->storage_path);
+        }
+
+        return response()->json(['deleted' => true, 'conversation_id' => $row->id]);
     }
 
     public function show(Request $request, string $conversation): JsonResponse
@@ -55,6 +76,7 @@ final class AssistantConversationController extends Controller
     {
         $row = $this->conversation($request, $conversation);
         $pending = DB::table('atlas_ai_messages')->where('conversation_id', $row->id)->whereIn('status', ['QUEUED', 'PROCESSING'])->count();
+        $pending += DB::table('atlas_ai_proposals')->where('conversation_id', $row->id)->whereIn('status', ['APPROVED', 'EXECUTING'])->count();
 
         return response()->json(['pending' => $pending > 0, 'pending_count' => $pending, 'available' => (bool) config('assistant.enabled')]);
     }
@@ -94,12 +116,18 @@ final class AssistantConversationController extends Controller
     public function attachment(Request $request, string $message): JsonResponse
     {
         abort_unless(config('assistant.enabled'), 503, 'Atlas Assistant is currently unavailable.');
-        $data = $request->validate(['file' => ['required', 'file', 'max:'.(int) config('assistant.max_attachment_kilobytes'), 'mimes:pdf,png,jpg,jpeg']]);
         $messageRow = DB::table('atlas_ai_messages as message')->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
             ->where('message.id', $message)->where('message.role', 'user')->where('conversation.account_book_id', $request->attributes->get('atlas.company')->id)
             ->where('conversation.user_id', $request->user()->id)->first(['message.id', 'message.status', 'conversation.account_book_id']);
         abort_unless($messageRow, 404);
         abort_unless($messageRow->status === 'DRAFT', 409, 'Attachments can only be added before the message is submitted.');
+
+        return $this->storeAttachment($request, $messageRow, (int) config('assistant.max_attachment_kilobytes'));
+    }
+
+    public function storeAttachment(Request $request, object $messageRow, int $maxKilobytes): JsonResponse
+    {
+        $data = $request->validate(['file' => ['required', 'file', 'max:'.$maxKilobytes, 'mimes:pdf,png,jpg,jpeg']]);
         $file = $data['file'];
         $mime = $file->getMimeType();
         $signature = file_get_contents($file->getRealPath(), false, null, 0, 8);

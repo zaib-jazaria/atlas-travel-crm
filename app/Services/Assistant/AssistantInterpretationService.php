@@ -37,6 +37,13 @@ final class AssistantInterpretationService
             }
             $usageId = $this->usageBudget->reserve($actor, $message->conversation_id);
             $context = $this->context->build($actor, $message->content);
+            $pendingLeave = DB::table('atlas_ai_proposals')->where('account_book_id', $actor->companyId)->where('requesting_user_id', $actor->user->id)
+                ->where('conversation_id', $message->conversation_id)->whereIn('action_name', ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1'])
+                ->where('status', 'NEEDS_INPUT')->where('expires_at', '>', now())->orderByDesc('created_at')->first();
+            if ($pendingLeave) {
+                $context[str_starts_with($pendingLeave->action_name, 'claim.') ? 'pending_claim_action' : 'pending_leave_action'] = ['proposalId' => $pendingLeave->id, 'action' => $pendingLeave->action_name,
+                    'arguments' => json_decode($pendingLeave->arguments, true), 'missing_fields' => json_decode($pendingLeave->missing_fields, true)];
+            }
             $context['recent_conversation'] = DB::table('atlas_ai_messages')
                 ->where('conversation_id', $message->conversation_id)
                 ->where('id', '!=', $messageId)
@@ -55,7 +62,7 @@ final class AssistantInterpretationService
                 ->where('execution.status', 'SUCCEEDED')
                 ->whereIn('proposal.action_name', [
                     'booking.create_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1',
-                    'payment.record_receipt.v1', 'leave.apply.v1', 'leave.decide.v1',
+                    'payment.record_receipt.v1', 'leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1',
                 ])
                 ->orderByDesc('execution.finished_at')->limit(5)->get(['proposal.action_name', 'execution.result'])
                 ->map(function (object $entry): array {
@@ -68,17 +75,44 @@ final class AssistantInterpretationService
                         'action' => $entry->action_name,
                         'bookingReference' => $result['reference'] ?? $result['booking_reference'] ?? null,
                         'leaveRequestId' => $result['leave_request_id'] ?? null,
+                        'claimId' => $result['claim_id'] ?? null,
                         'paymentRecorded' => ($result['status'] ?? null) === 'POSTED',
                         'status' => $result['status'] ?? null,
                     ];
                 })->filter(fn (array $entry): bool => (is_string($entry['bookingReference'] ?? null) && $entry['bookingReference'] !== '')
-                    || is_string($entry['leaveRequestId'] ?? null) || ($entry['paymentRecorded'] ?? false))
+                    || is_string($entry['claimId'] ?? null) || is_string($entry['leaveRequestId'] ?? null) || ($entry['paymentRecorded'] ?? false))
                 ->values()->all();
             $generated = $this->model->interpret($message->content, $context);
             $this->usageBudget->settle($usageId, $generated['usage']);
             $usageSettled = true;
             $response = $this->validateResponse($generated['response']);
             $actionName = $response['action_name'];
+            if ($actionName === 'payroll.list.v1') {
+                $employeeName = $this->payrollEmployeeName($message->content);
+                if ($employeeName !== null) {
+                    $response['arguments']['employeeName'] = $employeeName;
+                    if (preg_match('/\b(?:20\d{2}|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|this month|last month)\b/iu', $message->content) !== 1) {
+                        unset($response['arguments']['year'], $response['arguments']['month'], $response['arguments']['runId']);
+                    }
+                }
+            }
+            $continuedLeave = null;
+            if (in_array($actionName, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1'], true) && ! empty($response['arguments']['continueProposalId'])) {
+                abort_unless($pendingLeave && $pendingLeave->id === $response['arguments']['continueProposalId'] && $pendingLeave->action_name === $actionName, 422);
+                $previous = json_decode($pendingLeave->arguments, true);
+                if (isset($response['arguments']['employeeName']) && ($previous['employeeName'] ?? null) !== $response['arguments']['employeeName']) {
+                    unset($previous['employeeId']);
+                }
+                unset($response['arguments']['continueProposalId']);
+                $response['arguments'] = [...$previous, ...$response['arguments']];
+                $continuedLeave = $pendingLeave->id;
+            }
+            if ($actionName === 'report.sql.v1') {
+                $report = app(SqlReportService::class)->answer($actor, $response['arguments'], $language, $message->id);
+                $this->complete($message, $report['reply'], $report['metadata']);
+
+                return;
+            }
             try {
                 $action = $this->actions->get($actionName);
             } catch (\InvalidArgumentException) {
@@ -125,6 +159,11 @@ final class AssistantInterpretationService
                         ? 'Tiada rekod sepadan dalam modul yang boleh saya akses sekarang. Mahu saya semak status atau modul lain?'
                         : 'I could not find matching records in the modules I can access right now. Would you like me to check another status or module?')
                     : $response['reply'];
+                if ($actionName === 'payroll.list.v1' && filled($response['arguments']['employeeName'] ?? null) && ! $this->hasEmptyReadResults($data)) {
+                    $reply = $language === 'ms'
+                        ? 'Berikut ialah rekod gaji yang sepadan dengan '.$response['arguments']['employeeName'].'.'
+                        : 'Here are the payroll records matching '.$response['arguments']['employeeName'].'.';
+                }
                 $metadata = ['data' => $data, 'intent' => $response['intent'], 'action_name' => $actionName];
                 $followUps = $this->readFollowUps($actionName, $data, $language);
                 if ($followUps !== []) {
@@ -140,6 +179,7 @@ final class AssistantInterpretationService
             $candidates = array_values(array_slice($arguments['_candidate_selections'] ?? [], 0, 10));
             $preview = $action->preview($actor, $arguments);
             $warnings = array_values(array_slice(array_filter($response['warnings'], 'is_string'), 0, 5));
+            $warnings = array_values(array_unique([...$warnings, ...($arguments['_warnings'] ?? [])]));
             $executableArguments = array_diff_key($arguments, array_flip(['_missing_fields', '_candidate_selections', '_warnings']));
             $fingerprint = $missing === [] ? $action->fingerprint($actor, $executableArguments) : [];
             if ($candidates !== []) {
@@ -161,7 +201,14 @@ final class AssistantInterpretationService
                 'expires_at' => Carbon::now()->addMinutes((int) config('assistant.proposal_expiry_minutes')),
                 'created_at' => $now, 'updated_at' => $now,
             ]);
+            if ($continuedLeave) {
+                DB::table('atlas_ai_proposals')->where('id', $continuedLeave)->where('status', 'NEEDS_INPUT')->update(['status' => 'REJECTED', 'updated_at' => now()]);
+            }
             $reply = $missing === [] ? $response['reply'] : $this->missingFieldsReply($missing, $language);
+            if ($missing === [] && in_array($actionName, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1', 'payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+                $reply = $language === 'ms' ? 'Sila semak butiran di bawah dan sahkan tindakan ini. Tiada perubahan dibuat sebelum pengesahan.'
+                    : 'Please review the details below and confirm this action. No change is made before confirmation.';
+            }
             $this->complete($message, $reply, ['intent' => $response['intent'], 'action_name' => $actionName, 'proposal_id' => $proposalId]);
         } catch (AssistantBudgetExceededException $exception) {
             $reply = $language === 'ms'
@@ -239,8 +286,12 @@ final class AssistantInterpretationService
             'packageName' => 'travel package', 'departureDate' => 'departure date', 'travelers' => 'number of travellers',
             'sellUnitPrice' => 'selling price per traveller', 'bookingReference' => 'booking reference', 'amount' => 'amount',
             'date' => 'date', 'method' => 'payment method', 'reference' => 'reference', 'notes' => 'notes',
-            'employeeName' => 'employee name', 'leaveType' => 'leave type', 'startDate' => 'leave start date',
-            'endDate' => 'leave end date', 'reason' => 'reason', 'decision' => 'decision', 'requestId' => 'leave request',
+            'claimDate' => 'claim date', 'category' => 'claim category', 'description' => 'description', 'distanceKm' => 'distance in kilometres', 'employeeName' => 'employee name', 'leaveType' => 'leave type', 'startDate' => 'leave start date',
+            'year' => 'payroll year', 'month' => 'payroll month', 'runId' => 'payroll period',
+            'grossWages' => 'gross wages', 'epfEmployee' => 'employee EPF', 'epfEmployer' => 'employer EPF',
+            'socsoEmployee' => 'employee SOCSO', 'socsoEmployer' => 'employer SOCSO',
+            'eisEmployee' => 'employee EIS', 'eisEmployer' => 'employer EIS', 'pcb' => 'PCB', 'cp38' => 'CP38', 'skbbkEmployee' => 'employee SKBBK',
+            'endDate' => 'leave end date', 'reason' => 'reason', 'decision' => 'decision', 'requestId' => 'request to review',
             'attachmentId' => 'receipt attachment',
         ];
         $missingLabels = array_map(fn (string $field): string => $labels[$field] ?? $this->humanizeField($field), $missing);
@@ -418,10 +469,24 @@ final class AssistantInterpretationService
         return preg_match('/\b(myatlas|atlas|dashboard|overview|ringkasan|travel|booking|quotation|quote|enquiry|departure|passenger|tour\s*load|commission|finance|invoice|supplier|journal|inventory|myinvois|bank|cash|reconciliation|transfer|hr|leave|claim|employee|payroll|attendance|overtime|statutory|marketing|campaign|material|user|role|permission|access|setting|company|branch|tempahan|sebut\s*harga|pertanyaan|berlepas|penumpang|komisen|invois|pembekal|jurnal|stok|kewangan|tunai|penyesuaian|pindahan|cuti|tuntutan|pekerja|gaji|kehadiran|lebih\s*masa|berkanun|pemasaran|kempen|bahan|pengguna|peranan|kebenaran|akses|tetapan|syarikat|cawangan)\b/iu', $message) === 1;
     }
 
+    private function payrollEmployeeName(string $message): ?string
+    {
+        if (preg_match('/\b(?:payroll|salary)\s+(?:records?\s+)?for\s+(.+?)(?:\s+(?:in|during|on|from|between)\b|[?.!,]|$)/iu', $message, $matches) !== 1) {
+            return null;
+        }
+        $name = trim($matches[1]);
+        if ($name === '' || mb_strlen($name) > 200 || preg_match('/^(?:all|the|this|last|next|current|previous|\d{4})\b|^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/iu', $name) === 1) {
+            return null;
+        }
+
+        return $name;
+    }
+
     private function requiredPermission(string $action): string
     {
         return match ($action) {
             'payment.record_receipt.v1' => 'travel.payment.record', 'leave.apply.v1' => 'hr.leave.apply',
+            'claim.apply.v1', 'claim.decide.v1' => 'hr.claims.manage', 'payroll.period.open.v1', 'payroll.line.save.v1' => 'hr.payroll.manage',
             'leave.decide.v1' => 'hr.leave.decide', 'booking.confirm.v1' => 'travel.booking.confirm',
             default => 'travel.booking.create_quote',
         };
@@ -429,6 +494,6 @@ final class AssistantInterpretationService
 
     private function riskLevel(string $action): string
     {
-        return $action === 'payment.record_receipt.v1' ? 'FINANCIAL' : (str_starts_with($action, 'leave.') ? 'HR' : 'STANDARD');
+        return $action === 'payment.record_receipt.v1' || str_starts_with($action, 'payroll.') ? 'FINANCIAL' : ((str_starts_with($action, 'leave.') || str_starts_with($action, 'claim.')) ? 'HR' : 'STANDARD');
     }
 }

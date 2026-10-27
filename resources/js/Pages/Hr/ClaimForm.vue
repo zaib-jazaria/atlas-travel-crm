@@ -26,6 +26,7 @@ const props = defineProps<{
     customFields: Array<{ name: string; type: string; required: boolean }>;
     canEdit: boolean;
     canDecide: boolean;
+    requiresDecisionReason: boolean;
     canDelete: boolean;
 }>();
 
@@ -58,7 +59,9 @@ function remove() {
 function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
     const action = decision === 'APPROVED' ? 'Approve' : decision === 'REJECTED' ? 'Reject' : 'Return for changes';
     if (props.claim && window.confirm(`${action} this claim?`)) {
-        router.post(`/hr/claims/${props.claim.id}/decision`, { decision });
+        const reason = props.requiresDecisionReason || decision === 'REJECTED' ? window.prompt('Review reason:') : '';
+        if (reason === null) return;
+        router.post(`/hr/claims/${props.claim.id}/decision`, { decision, reason });
     }
 }
 </script>

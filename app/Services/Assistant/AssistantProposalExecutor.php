@@ -4,6 +4,7 @@ namespace App\Services\Assistant;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
@@ -20,7 +21,7 @@ final class AssistantProposalExecutor
         try {
             DB::transaction(function () use ($proposalId): void {
                 $proposal = DB::table('atlas_ai_proposals')->where('id', $proposalId)->lockForUpdate()->first();
-                if (! $proposal || $proposal->status === 'SUCCEEDED') {
+                if (! $proposal || in_array($proposal->status, ['SUCCEEDED', 'FAILED', 'REJECTED'], true)) {
                     return;
                 }
                 if ($proposal->status !== 'APPROVED' || now()->greaterThan($proposal->expires_at)) {
@@ -41,8 +42,40 @@ final class AssistantProposalExecutor
                 $requester = $this->actors->resolve($proposal->requesting_user_id, $proposal->account_book_id);
                 $approver = $this->actors->resolve($approval->approver_user_id, $proposal->account_book_id);
                 $action = $this->actions->get($proposal->action_name);
+                if (in_array($proposal->action_name, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1'], true)) {
+                    if ($approval->approver_user_id !== $proposal->requesting_user_id) {
+                        throw new RuntimeException('HR confirmation must belong to the requesting user.');
+                    }
+                    $isClaim = str_starts_with($proposal->action_name, 'claim.');
+                    $table = $isClaim ? 'AtlasHrClaim' : 'AtlasHrLeaveRequest';
+                    $employeeId = str_ends_with($proposal->action_name, '.apply.v1') ? $arguments['employeeId']
+                        : DB::table($table)->where('accountBookId', $proposal->account_book_id)->where('id', $arguments['requestId'])->value('employeeId');
+                    DB::table('AtlasEmployee')->where('accountBookId', $proposal->account_book_id)->where('id', $employeeId)->lockForUpdate()->first();
+                    if (str_ends_with($proposal->action_name, '.decide.v1')) {
+                        DB::table($table)->where('accountBookId', $proposal->account_book_id)->where('id', $arguments['requestId'])->lockForUpdate()->first();
+                    }
+                    DB::table('AtlasHrSetting')->where('accountBookId', $proposal->account_book_id)->whereIn('key', $isClaim ? ['claims-general', 'claims-approval', 'claims-custom-fields'] : ['leave-approval', 'leave-policies', 'leave-general'])->lockForUpdate()->get();
+                }
+                if (in_array($proposal->action_name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+                    if ($approval->approver_user_id !== $proposal->requesting_user_id) {
+                        throw new RuntimeException('Payroll confirmation must belong to the requesting user.');
+                    }
+                    $runQuery = DB::table('AtlasPayrollRun')->where('accountBookId', $proposal->account_book_id);
+                    if ($proposal->action_name === 'payroll.period.open.v1') {
+                        $runQuery->where('year', $arguments['year'])->where('month', $arguments['month']);
+                    } else {
+                        $runQuery->where('id', $arguments['runId']);
+                    }
+                    $runQuery->lockForUpdate()->first();
+                    if ($proposal->action_name === 'payroll.line.save.v1') {
+                        DB::table('AtlasEmployee')->where('accountBookId', $proposal->account_book_id)
+                            ->where('id', $arguments['employeeId'])->lockForUpdate()->first();
+                        DB::table('AtlasPayrollLine')->where('payrollRunId', $arguments['runId'])
+                            ->where('employeeId', $arguments['employeeId'])->lockForUpdate()->first();
+                    }
+                }
                 $action->authorize($requester, $arguments);
-                $executionActor = $proposal->action_name === 'leave.decide.v1' ? $approver : $requester;
+                $executionActor = in_array($proposal->action_name, ['leave.decide.v1', 'claim.decide.v1'], true) ? $approver : $requester;
                 $action->authorize($executionActor, $arguments);
                 $validated = $action->validate($executionActor, $arguments, $proposal->message_id);
                 if (($validated['_missing_fields'] ?? []) !== []) {
@@ -100,14 +133,25 @@ final class AssistantProposalExecutor
                     return;
                 }
                 DB::table('atlas_ai_proposals')->where('id', $proposalId)->update(['status' => 'FAILED', 'updated_at' => now()]);
+                if (in_array($proposal->action_name, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1', 'payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+                    $message = $exception instanceof ValidationException
+                        ? (string) collect($exception->errors())->flatten()->first()
+                        : 'The action could not be completed. Your access or the payroll or HR record may have changed. Please prepare a new proposal.';
+                    DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $proposal->conversation_id,
+                        'role' => 'assistant', 'content' => mb_substr($message, 0, 1000), 'status' => 'FAILED',
+                        'response_metadata' => json_encode(['proposal_id' => $proposalId, 'action_name' => $proposal->action_name]),
+                        'created_at' => now(), 'updated_at' => now()]);
+                }
                 DB::table('atlas_ai_executions')->updateOrInsert(['proposal_id' => $proposalId], [
                     'id' => (string) Str::uuid(), 'account_book_id' => $proposal->account_book_id, 'executing_user_id' => $approval->approver_user_id,
                     'status' => 'FAILED', 'result' => json_encode(['message' => 'The action could not be completed safely.']),
                     'failure_code' => class_basename($exception), 'started_at' => now(), 'finished_at' => now(), 'created_at' => now(), 'updated_at' => now(),
                 ]);
-                DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $proposal->conversation_id,
-                    'role' => 'assistant', 'content' => 'The approved action could not be completed. No success was recorded; review the Atlas records before retrying.',
-                    'status' => 'FAILED', 'response_metadata' => json_encode(['proposal_id' => $proposalId]), 'created_at' => now(), 'updated_at' => now()]);
+                if (! in_array($proposal->action_name, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1', 'payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+                    DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $proposal->conversation_id,
+                        'role' => 'assistant', 'content' => 'The approved action could not be completed. No success was recorded; review the Atlas records before retrying.',
+                        'status' => 'FAILED', 'response_metadata' => json_encode(['proposal_id' => $proposalId]), 'created_at' => now(), 'updated_at' => now()]);
+                }
             });
         }
     }
@@ -151,15 +195,32 @@ final class AssistantProposalExecutor
                     ['label' => $isMalay ? 'Semak kerja tertangguh' : 'Check pending work', 'prompt' => $isMalay ? 'Apa lagi yang memerlukan perhatian saya?' : 'What else needs my attention?'],
                 ],
             ],
+            'claim.apply.v1' => ['content' => $isMalay ? 'Tuntutan telah dihantar.' : 'Claim submitted.', 'choices' => []],
+            'payroll.period.open.v1' => ['content' => $isMalay ? 'Tempoh gaji telah dibuka.' : 'Payroll period opened.',
+                'choices' => [['label' => $isMalay ? 'Buka tempoh gaji' : 'Open payroll period', 'url' => $result['url'] ?? route('payroll.index', [], false)]],
+            ],
+            'payroll.line.save.v1' => ['content' => $isMalay ? 'Angka gaji pekerja telah disimpan untuk semakan.' : 'Reviewed employee payroll figures saved.',
+                'choices' => [['label' => $isMalay ? 'Buka tempoh gaji' : 'Open payroll period', 'url' => $result['url'] ?? route('payroll.index', [], false)]],
+            ],
+            'claim.decide.v1' => ['content' => match ($result['status'] ?? '') {
+                'APPROVED' => $isMalay ? 'Tuntutan diluluskan.' : 'Claim approved.',
+                'REJECTED' => $isMalay ? 'Tuntutan ditolak.' : 'Claim rejected.',
+                default => $isMalay ? 'Kelulusan direkodkan. Menunggu kelulusan seterusnya.' : 'Approval recorded. Awaiting the next approval step.',
+            }, 'choices' => []],
             'leave.apply.v1' => [
-                'content' => $isMalay ? 'Permohonan cuti telah dihantar. Mahu saya semak baki cuti atau perkara lain yang menunggu tindakan anda?' : 'The leave request is submitted. Would you like me to check your leave balance or other work waiting for your attention?',
+                'content' => ($isMalay ? 'Permohonan cuti telah dihantar. ID: ' : 'Leave request created. Request ID: ').($result['leave_request_id'] ?? '').'. Status: '.($result['status'] ?? '').'.',
                 'choices' => [
                     ['label' => $isMalay ? 'Semak baki cuti' : 'Check leave balance', 'prompt' => $isMalay ? 'Semak baki cuti saya' : 'Check my leave balance'],
                     ['label' => $isMalay ? 'Semak kerja tertangguh' : 'Check pending work', 'prompt' => $isMalay ? 'Apa lagi yang memerlukan perhatian saya?' : 'What else needs my attention?'],
                 ],
             ],
             'leave.decide.v1' => [
-                'content' => $isMalay ? 'Keputusan cuti telah direkodkan. Mahu saya tunjukkan permohonan lain yang menunggu semakan anda?' : 'The leave decision is recorded. Would you like me to show other requests waiting for your review?',
+                'content' => match ($result['status'] ?? '') {
+                    'APPROVED' => $isMalay ? 'Permohonan cuti telah diluluskan.' : 'The leave request has been approved.',
+                    'REJECTED' => $isMalay ? 'Permohonan cuti telah ditolak.' : 'The leave request has been rejected.',
+                    default => $isMalay ? 'Kelulusan direkodkan. Permohonan ini masih menunggu langkah kelulusan seterusnya.' : 'Your approval was recorded. This leave is awaiting the next approval step.',
+                }
+                    .(! empty($result['reason']) ? ($isMalay ? ' Sebab: ' : ' Reason: ').$result['reason'] : ''),
                 'choices' => [['label' => $isMalay ? 'Lihat permohonan menunggu' : 'Show pending leave requests', 'prompt' => $isMalay ? 'Tunjukkan permohonan cuti yang menunggu semakan saya' : 'Show leave requests waiting for my review']],
             ],
             default => [

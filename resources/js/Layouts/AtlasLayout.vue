@@ -7,6 +7,7 @@ import CustomerFeatureTabs from '../Components/Finance/CustomerFeatureTabs.vue';
 import SupplierFeatureTabs from '../Components/Finance/SupplierFeatureTabs.vue';
 import type { SharedPageProps } from '../types';
 
+const props = defineProps<{ fullScreen?: boolean }>();
 const page = usePage<SharedPageProps>();
 const company = computed(() => page.props.atlas.company);
 const currentPath = computed(() => page.url.split('?')[0]);
@@ -348,7 +349,7 @@ function switchCompany(event: Event) {
 <template>
     <div class="min-h-screen lg:flex">
         <aside class="flex w-full flex-col bg-white px-3 py-5 text-slate-900 lg:fixed lg:inset-y-0 lg:w-[230px]">
-            <Link href="/dashboard" class="mb-7 flex flex-col items-center gap-0 px-2" aria-label="MyAtlas home">
+            <Link href="/today" class="mb-7 flex flex-col items-center gap-0 px-2" aria-label="MyAtlas home">
                 <BrandLogo class="w-[172px]" />
                 <span class="flex items-center gap-1 text-[11px] font-medium text-slate-600"><span class="text-[#008d96]" aria-hidden="true">///</span>Powered by Jazaria AI</span>
             </Link>
@@ -367,6 +368,9 @@ function switchCompany(event: Event) {
             </label>
 
             <p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Workspaces</p>
+            <Link v-if="!page.props.atlas.permissions || page.props.atlas.permissions.includes('use-assistant')" href="/today" prefetch="hover" cache-for="30s" class="mb-2 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition" :class="currentPath === '/today' ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" aria-label="Open MyAtlas Today chat">
+                <span class="grid size-6 place-items-center" aria-hidden="true">☀</span><span>MyAtlas Today</span>
+            </Link>
             <nav ref="mainNavigation" class="flex gap-1 overflow-x-auto lg:max-h-[calc(100vh-13rem)] lg:flex-col lg:overflow-y-auto" aria-label="Main navigation" @scroll.passive="scheduleNavigationStateSave">
                 <div v-for="item in visibleModules" :key="item.key" class="shrink-0">
                     <Link v-if="item.key === 'marketing'" href="/modules/marketing" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="currentPath.startsWith('/modules/marketing') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
@@ -429,8 +433,8 @@ function switchCompany(event: Event) {
             </div>
         </aside>
 
-        <main class="min-w-0 flex-1 lg:ml-[230px]">
-            <div class="sticky top-0 z-20 flex h-[62px] items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7">
+        <main class="min-w-0 flex-1 lg:ml-[230px]" :class="props.fullScreen ? 'flex h-dvh flex-col overflow-hidden' : ''">
+            <div class="sticky top-0 z-20 flex h-[62px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7">
                 <div class="flex items-center gap-2 text-xs"><Link href="/dashboard" class="text-slate-500 hover:text-atlas-700" aria-label="MyAtlas dashboard"><BrandLogo class="w-[58px]" /></Link><span class="text-slate-300">›</span><span class="font-medium text-slate-800">{{ currentPath === '/dashboard' ? 'Overview' : currentPath.split('/').filter(Boolean).at(-1)?.replaceAll('-', ' ') }}</span></div>
                 <div class="flex items-center gap-3">
                     <div class="relative hidden w-56 md:block lg:w-72">
@@ -446,9 +450,9 @@ function switchCompany(event: Event) {
             <div v-if="page.props.flash.success" class="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 {{ page.props.flash.success }}
             </div>
-            <div class="p-5 sm:p-7 xl:px-10 xl:py-8"><CustomerFeatureTabs /><SupplierFeatureTabs /><slot /></div>
+            <div :class="props.fullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'p-5 sm:p-7 xl:px-10 xl:py-8'"><template v-if="!props.fullScreen"><CustomerFeatureTabs /><SupplierFeatureTabs /></template><slot /></div>
         </main>
-        <AssistantDrawer :enabled="page.props.atlas.assistantEnabled" />
+        <AssistantDrawer v-if="currentPath !== '/today'" :enabled="page.props.atlas.assistantEnabled" />
     </div>
 </template>
 

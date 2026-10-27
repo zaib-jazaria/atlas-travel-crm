@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class ClaimWorkflowTest extends TestCase
@@ -26,6 +27,26 @@ class ClaimWorkflowTest extends TestCase
         $this->actingAs(User::query()->findOrFail('manager'))->post("/hr/claims/{$claim->id}/decision", ['decision' => 'APPROVED'])
             ->assertRedirect('/modules/hr/claims');
         $this->assertSame('APPROVED', DB::table('AtlasHrClaim')->where('id', $claim->id)->value('status'));
+    }
+
+    public function test_claim_listing_shows_employee_name(): void
+    {
+        $this->seedCompany();
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('accountBookId');
+            $table->binary('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
+        });
+        $this->actingAs(User::query()->findOrFail('staff'))->post('/hr/claims', [
+            'employeeId' => self::EMPLOYEE_ID, 'claimDate' => '2026-10-16', 'category' => 'Travel',
+            'description' => 'Airport transfer', 'amount' => '85.00',
+        ])->assertRedirect('/modules/hr/claims');
+
+        $this->actingAs(User::query()->findOrFail('manager'))->get('/modules/hr/claims')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Modules/Resource')
+                ->where('columns.0', 'employeeName')
+                ->where('rows.total', 1)
+                ->where('rows.data.0.employeeName', 'Staff'));
     }
 
     public function test_category_transaction_limit_is_enforced(): void

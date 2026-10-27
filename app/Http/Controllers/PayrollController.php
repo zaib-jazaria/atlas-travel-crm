@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Hr\PayrollWorkflowService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -15,6 +17,8 @@ class PayrollController extends Controller
     private const TP3_AMOUNTS = ['salary', 'commission', 'bonus', 'allowance', 'petrol', 'taxExemptAllowance', 'epf', 'socso', 'eis', 'pcb', 'cp38'];
 
     private const CP8D_FIELDS = ['employeeCategory', 'employeeStatus', 'taxBorne', 'qualifyingChildren', 'qualifyingChildRelief', 'benefitInKind', 'livingAccommodation', 'esosBenefit', 'taxExemptBenefits', 'tp1Relief', 'zakatRelief', 'zakatPaid', 'medicalInsuranceMtd', 'medicalInsuranceCp38'];
+
+    public function __construct(private PayrollWorkflowService $workflow) {}
 
     public function index(Request $request)
     {
@@ -44,12 +48,9 @@ class PayrollController extends Controller
 
     public function createPeriod(Request $request)
     {
-        $data = $request->validate(['year' => ['required', 'integer', 'between:2000,2100'], 'month' => ['required', 'integer', 'between:1,12']]);
         $bookId = $request->attributes->get('atlas.company')->id;
         $this->assertPayrollAccess($request);
-        $id = (string) Str::uuid();
-        DB::table('AtlasPayrollRun')->insertOrIgnore(['id' => $id, 'accountBookId' => $bookId, 'year' => $data['year'], 'month' => $data['month'], 'status' => 'DRAFT', 'createdById' => $request->user()->id, 'createdAt' => now(), 'updatedAt' => now()]);
-        $run = DB::table('AtlasPayrollRun')->where('accountBookId', $bookId)->where('year', $data['year'])->where('month', $data['month'])->first();
+        $run = $this->workflow->openPeriod($bookId, $request->user()->id, $request->all());
 
         return redirect()->route('payroll.index', ['run' => $run->id])->with('success', 'Payroll period opened. Enter reviewed figures before approval.');
     }
@@ -57,25 +58,8 @@ class PayrollController extends Controller
     public function saveLine(Request $request, string $runId)
     {
         $this->assertPayrollAccess($request);
-        $data = $request->validate(['employeeId' => ['required', 'string'], ...array_fill_keys(self::LINE_AMOUNTS, ['required', 'numeric', 'min:0', 'decimal:0,2'])]);
         $bookId = $request->attributes->get('atlas.company')->id;
-        $run = DB::table('AtlasPayrollRun')->where('id', $runId)->where('accountBookId', $bookId)->lockForUpdate()->first();
-        abort_unless($run, 404);
-        abort_if($run->status !== 'DRAFT', 409, 'Approved payroll is locked.');
-        abort_unless(DB::table('AtlasEmployee')->where('id', $data['employeeId'])->where('accountBookId', $bookId)->exists(), 422, 'Employee is not in this company.');
-        $deductions = collect(['epfEmployee', 'socsoEmployee', 'eisEmployee', 'pcb', 'cp38', 'skbbkEmployee'])->sum(fn ($field) => (float) $data[$field]);
-        abort_if($deductions > (float) $data['grossWages'], 422, 'Employee deductions exceed gross wages.');
-        DB::transaction(function () use ($data, $runId): void {
-            $existing = DB::table('AtlasPayrollLine')->where('payrollRunId', $runId)->where('employeeId', $data['employeeId'])->first();
-            $values = array_intersect_key($data, array_flip(self::LINE_AMOUNTS));
-            $values['source'] = 'MANUAL_REVIEWED';
-            $values['updatedAt'] = now();
-            if ($existing) {
-                DB::table('AtlasPayrollLine')->where('id', $existing->id)->update($values);
-            } else {
-                DB::table('AtlasPayrollLine')->insert(['id' => (string) Str::uuid(), 'payrollRunId' => $runId, 'employeeId' => $data['employeeId'], ...$values, 'createdAt' => now()]);
-            }
-        });
+        $this->workflow->saveLine($bookId, [...$request->all(), 'runId' => $runId]);
 
         return back()->with('success', 'Reviewed payroll line saved.');
     }
@@ -315,7 +299,7 @@ class PayrollController extends Controller
             abort_if(strlen($identity) > 12, 422, $employee->fullName.' identity or passport number exceeds the CP8D 12-character limit.');
             $tin = trim((string) ($employee->taxNumber ?? ''));
             abort_if($tin !== '' && ! preg_match('/^\d{11}$/', $tin), 422, $employee->fullName.' TIN must be 11 digits, or blank when the employee has no TIN.');
-            $endDate = $employee->endDate && \Illuminate\Support\Carbon::parse($employee->endDate)->year === $year ? \Illuminate\Support\Carbon::parse($employee->endDate)->format('d-m-Y') : '';
+            $endDate = $employee->endDate && Carbon::parse($employee->endDate)->year === $year ? Carbon::parse($employee->endDate)->format('d-m-Y') : '';
             $fields = [
                 $employee->fullName, $tin, $identity, $data['employeeCategory'], $data['employeeStatus'], $endDate,
                 $data['taxBorne'], $data['qualifyingChildren'], (int) $data['qualifyingChildRelief'], (int) floor((float) $employee->gross),

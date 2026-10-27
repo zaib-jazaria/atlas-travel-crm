@@ -20,6 +20,7 @@ const props = defineProps<{
     employees: Array<{ id: string; fullName: string; employeeNo: string }>;
     policies: string[];
     canDecide: boolean;
+    requiresDecisionReason: boolean;
     canEdit: boolean;
     canDelete: boolean;
 }>();
@@ -52,7 +53,9 @@ function remove() {
 function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
     const action = decision === 'APPROVED' ? 'Approve' : decision === 'REJECTED' ? 'Reject' : 'Return for changes';
     if (props.leave && window.confirm(`${action} this leave request?`)) {
-        router.post(`/hr/leave/${props.leave.id}/decision`, { decision });
+        const reason = props.requiresDecisionReason || decision === 'REJECTED' ? window.prompt('Review reason:') : '';
+        if (reason === null) return;
+        router.post(`/hr/leave/${props.leave.id}/decision`, { decision, reason });
     }
 }
 </script>

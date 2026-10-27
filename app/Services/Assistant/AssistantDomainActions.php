@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 final class AssistantDomainActions
 {
@@ -22,6 +23,8 @@ final class AssistantDomainActions
         private QuoteLinkIssuer $quoteLinks,
         private BookingConfirmationService $confirmation,
         private LeaveWorkflowService $leave,
+        private AssistantClaimActions $claims,
+        private AssistantPayrollActions $payroll,
         private TravelReceiptPosting $receipts,
     ) {}
 
@@ -35,10 +38,17 @@ final class AssistantDomainActions
             'payment.record_receipt.v1' => 'travel.payments.manage',
             'leave.balance.v1', 'leave.pending.v1' => 'hr.leave.view',
             'leave.apply.v1', 'leave.decide.v1' => 'hr.leave.manage',
+            'claim.apply.v1', 'claim.decide.v1' => 'hr.claims.manage',
+            'payroll.list.v1' => 'hr.payroll.view',
+            'payroll.period.open.v1', 'payroll.line.save.v1' => 'hr.payroll.manage',
             default => 'use-assistant',
         };
         abort_unless($actor->allowsPermission($permission), 403);
-        if (in_array($name, ['assistant.help.v1', 'assistant.unsupported.v1', 'booking.search.v1', 'booking.details.v1', 'leave.balance.v1'], true)) {
+        if (in_array($name, ['assistant.help.v1', 'assistant.unsupported.v1', 'booking.search.v1', 'booking.details.v1', 'leave.balance.v1', 'payroll.list.v1'], true)) {
+            if ($name === 'payroll.list.v1') {
+                abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+            }
+
             return;
         }
         if ($name === 'work.attention.v1') {
@@ -79,14 +89,23 @@ final class AssistantDomainActions
         if ($name === 'leave.pending.v1' || $name === 'leave.decide.v1') {
             abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
         }
-        if ($name === 'leave.apply.v1') {
+        if (in_array($name, ['leave.apply.v1', 'claim.apply.v1', 'claim.decide.v1'], true)) {
             abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+        }
+        if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         }
     }
 
     /** @return array<string, mixed> */
     public function validate(string $name, AssistantActor $actor, array $arguments, ?string $messageId): array
     {
+        if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+            return $this->payroll->validate($name, $actor, $arguments);
+        }
+        if (str_starts_with($name, 'claim.')) {
+            return $this->claims->validate($name, $actor, $arguments, $messageId);
+        }
         $arguments = array_intersect_key($arguments, array_flip(match ($name) {
             'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1' => ['query', 'bookingReference'],
             'work.attention.v1' => ['scope'],
@@ -94,8 +113,8 @@ final class AssistantDomainActions
             'leave.balance.v1' => ['employeeName'], 'booking.create_quote.v1' => ['customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId'],
             'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => ['bookingReference', 'bookingId'],
             'payment.record_receipt.v1' => ['bookingReference', 'amount', 'date', 'method', 'reference', 'notes', 'attachmentId'],
-            'leave.apply.v1' => ['employeeName', 'leaveType', 'startDate', 'endDate', 'reason', 'attachmentId'],
-            'leave.decide.v1' => ['employeeName', 'leaveType', 'startDate', 'decision', 'requestId'],
+            'leave.apply.v1' => ['employeeId', 'employeeName', 'leaveType', 'startDate', 'endDate', 'reason', 'attachmentId', 'halfDay'],
+            'leave.decide.v1' => ['employeeName', 'leaveType', 'startDate', 'decision', 'requestId', 'reason'],
             default => [],
         }));
 
@@ -113,6 +132,13 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function preview(string $name, AssistantActor $actor, array $arguments): array
     {
+        if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+            return $this->payroll->preview($name, $arguments);
+        }
+        if (str_starts_with($name, 'claim.')) {
+            return $this->claims->preview($name, $actor, $arguments);
+        }
+
         return match ($name) {
             'booking.create_quote.v1' => $this->quotePreview($actor, $arguments),
             'booking.confirm.v1' => $this->confirmPreview($actor, $arguments),
@@ -127,6 +153,12 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function fingerprint(string $name, AssistantActor $actor, array $arguments): array
     {
+        if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+            return $this->payroll->fingerprint($name, $actor, $arguments);
+        }
+        if (str_starts_with($name, 'claim.')) {
+            return $this->claims->fingerprint($name, $actor, $arguments);
+        }
         if ($name === 'booking.create_quote.v1') {
             $package = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('id', $arguments['packageId'] ?? '')->first();
             $departure = ! empty($arguments['departureId']) ? DB::table('TravelDeparture')->where('accountBookId', $actor->companyId)
@@ -151,19 +183,38 @@ final class AssistantDomainActions
             default => [],
         };
 
+        if (in_array($name, ['leave.apply.v1', 'leave.decide.v1'], true)) {
+            $revision['settings_hash'] = hash('sha256', json_encode(DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)
+                ->whereIn('key', ['leave-approval', 'leave-policies', 'leave-general'])->orderBy('key')->get(['key', 'data'])->all()));
+            if ($name === 'leave.decide.v1' && $row) {
+                $employee = DB::table('AtlasEmployee')->where('accountBookId', $actor->companyId)->where('id', $row->employeeId)->first();
+                $revision['employee_hash'] = hash('sha256', json_encode((array) $employee));
+                if (isset($row->attachmentData)) {
+                    $row->attachmentData = hash('sha256', is_resource($row->attachmentData) ? stream_get_contents($row->attachmentData) : $row->attachmentData);
+                }
+            }
+        }
+
         return ['action' => $name, 'target_id' => $row->id ?? null, 'target_hash' => $row ? hash('sha256', json_encode((array) $row)) : null, ...$revision];
     }
 
     /** @return array<string, mixed> */
     public function execute(string $name, AssistantActor $actor, array $arguments, string $idempotencyKey): array
     {
+        if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
+            return $this->payroll->execute($name, $actor, $arguments);
+        }
+        if (str_starts_with($name, 'claim.')) {
+            return $this->claims->execute($name, $actor, $arguments);
+        }
+
         return match ($name) {
             'booking.create_quote.v1' => $this->executeQuote($actor, $arguments),
             'booking.confirm.v1' => $this->confirmation->confirm($actor->companyId, $actor->user->id, $actor->role, $arguments['bookingId']),
             'booking.share_quote_whatsapp.v1' => $this->executeShareQuote($actor, $arguments),
             'payment.record_receipt.v1' => $this->executeReceipt($actor, $arguments, $idempotencyKey),
             'leave.apply.v1' => $this->executeLeave($actor, $arguments),
-            'leave.decide.v1' => $this->leave->decide($actor->companyId, $actor->user->id, $actor->role, $arguments['requestId'], $arguments['decision']),
+            'leave.decide.v1' => $this->leave->decide($actor->companyId, $actor->user->id, $actor->role, $arguments['requestId'], $arguments['decision'], $arguments['reason'] ?? null),
             default => throw new \RuntimeException('Read-only actions cannot be executed as proposals.'),
         };
     }
@@ -171,6 +222,10 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function read(string $name, AssistantActor $actor, array $arguments): array
     {
+        if ($name === 'payroll.list.v1') {
+            return $this->payroll->read($actor, $arguments);
+        }
+
         return match ($name) {
             'booking.search.v1' => $this->searchBookings($actor, (string) ($arguments['query'] ?? '')),
             'booking.details.v1' => $this->bookingDetails($actor, (string) ($arguments['bookingReference'] ?? $arguments['query'] ?? '')),
@@ -347,12 +402,41 @@ final class AssistantDomainActions
 
     private function validateLeave(AssistantActor $actor, array $arguments, ?string $messageId): array
     {
+        $arguments = validator($arguments, [
+            'employeeId' => ['nullable', 'uuid'], 'employeeName' => ['nullable', 'string', 'max:200'],
+            'leaveType' => ['nullable', 'string', 'max:100'], 'startDate' => ['nullable', 'date_format:Y-m-d'],
+            'endDate' => ['nullable', 'date_format:Y-m-d'], 'reason' => ['nullable', 'string', 'max:5000'],
+            'attachmentId' => ['nullable', 'uuid'], 'halfDay' => ['nullable', 'boolean'],
+        ])->validate();
+        $source = $messageId ? (string) DB::table('atlas_ai_messages')->where('id', $messageId)->value('content') : '';
+        if (($arguments['halfDay'] ?? false) || preg_match('/\b(half[- ]day|separuh hari|setengah hari)\b/iu', $source)) {
+            throw ValidationException::withMessages(['leaveType' => 'Half-day leave is not supported by the current leave workflow.']);
+        }
+        unset($arguments['halfDay']);
         $missing = [];
-        $employee = $this->resolveEmployee($actor, $arguments['employeeName'] ?? null);
+        $employees = DB::table('AtlasEmployee')->where('accountBookId', $actor->companyId)->where('employmentStatus', 'ACTIVE');
+        $name = trim($arguments['employeeName'] ?? '');
+        if (! empty($arguments['employeeId'])) {
+            $employees->where('id', $arguments['employeeId']);
+        } elseif ($name === '' || in_array(mb_strtolower($name), ['me', 'myself', 'saya', 'diri saya'], true)) {
+            $employees->where('userId', $actor->user->id);
+        } else {
+            foreach (preg_split('/\s+/u', $name, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+                $employees->whereRaw('LOWER("fullName") LIKE ?', ['%'.addcslashes(mb_strtolower($word), '%_\\').'%']);
+            }
+        }
+        if (! in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)) {
+            $employees->where('userId', $actor->user->id);
+        }
+        $matches = $employees->orderBy('fullName')->limit(10)->get(['id', 'fullName', 'employeeNo']);
+        $employee = $matches->count() === 1 ? $matches->first() : null;
         if (! $employee) {
+            unset($arguments['employeeId']);
             $missing[] = 'employeeName';
+            $arguments['_candidate_selections'] = $matches->map(fn ($row): array => ['employeeId' => $row->id, 'employeeName' => $row->fullName, 'employeeNo' => $row->employeeNo])->all();
         } else {
             $arguments['employeeId'] = $employee->id;
+            $arguments['employeeName'] = $employee->fullName;
         }
         foreach (['leaveType', 'startDate', 'endDate'] as $field) {
             if (! is_string($arguments[$field] ?? null) || trim($arguments[$field]) === '') {
@@ -365,8 +449,23 @@ final class AssistantDomainActions
             if ($arguments['endDate'] < $arguments['startDate']) {
                 throw ValidationException::withMessages(['endDate' => 'The end date must be on or after the start date.']);
             }
+            if ($arguments['startDate'] < now('Asia/Kuala_Lumpur')->toDateString()) {
+                throw ValidationException::withMessages(['startDate' => 'Backdated leave policy is not configured for chat. Please use the HR form or check the policy with HR.']);
+            }
+            if (Carbon::parse($arguments['startDate'])->diffInDays(Carbon::parse($arguments['endDate'])) >= 366) {
+                throw ValidationException::withMessages(['endDate' => 'A leave request cannot exceed one year.']);
+            }
+            if ($this->leave->workingDays($arguments['startDate'], $arguments['endDate']) === 0) {
+                throw ValidationException::withMessages(['startDate' => 'Choose a period containing at least one working day.']);
+            }
         }
         $attachment = $this->messageAttachment($actor, $messageId, $arguments['attachmentId'] ?? null);
+        if (! empty($arguments['attachmentId']) && (! $attachment || ! Storage::disk($attachment->disk)->exists($attachment->storage_path))) {
+            throw ValidationException::withMessages(['attachmentId' => 'Choose an available attachment uploaded in this chat.']);
+        }
+        if ($attachment && (! in_array($attachment->mime_type, ['application/pdf', 'image/png', 'image/jpeg'], true) || $attachment->size_bytes > 3 * 1024 * 1024)) {
+            throw ValidationException::withMessages(['attachment' => 'Leave attachments must be PDF, PNG or JPG and no larger than 3 MB.']);
+        }
         if ($attachment) {
             $arguments['attachmentId'] = $attachment->id;
         }
@@ -377,7 +476,21 @@ final class AssistantDomainActions
         }
         $policies = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-policies')->value('data');
         $policies = is_string($policies) ? json_decode($policies, true) : $policies;
-        $policy = collect($policies['policies'] ?? [])->first(fn ($item) => strcasecmp((string) ($item['name'] ?? ''), (string) ($arguments['leaveType'] ?? '')) === 0);
+        $normalizeType = static function (string $value): string {
+            $value = trim(preg_replace('/\b(leave|cuti)\b/iu', '', mb_strtolower($value)) ?? '');
+
+            return match ($value) {
+                'sakit' => 'sick', 'tahunan' => 'annual', 'kecemasan' => 'emergency', default => $value
+            };
+        };
+        $policy = collect($policies['policies'] ?? [])->first(fn ($item) => ($item['enabled'] ?? true) !== false
+            && $normalizeType((string) ($item['name'] ?? '')) === $normalizeType((string) ($arguments['leaveType'] ?? '')));
+        if ($policy) {
+            $arguments['leaveType'] = $policy['name'];
+        } else {
+            $missing[] = 'leaveType';
+            $arguments['_warnings'] = ['Choose an enabled leave type configured by HR.'];
+        }
         if (($policy['attachmentRequired'] ?? false) && ! $attachment) {
             $missing[] = 'attachment';
         }
@@ -394,40 +507,49 @@ final class AssistantDomainActions
 
     private function validateLeaveDecision(AssistantActor $actor, array $arguments): array
     {
+        $arguments = validator($arguments, [
+            'requestId' => ['nullable', 'uuid'], 'employeeName' => ['nullable', 'string', 'max:200'],
+            'leaveType' => ['nullable', 'string', 'max:100'], 'startDate' => ['nullable', 'date_format:Y-m-d'],
+            'decision' => ['nullable', 'string', 'in:APPROVED,REJECTED'], 'reason' => ['nullable', 'string', 'max:5000'],
+        ])->validate();
         $decision = strtoupper((string) ($arguments['decision'] ?? ''));
         if (! in_array($decision, ['APPROVED', 'REJECTED'], true)) {
             $arguments['_missing_fields'] = ['decision'];
 
             return $arguments;
         }
+        if (empty($arguments['requestId']) && empty($arguments['employeeName']) && empty($arguments['leaveType']) && empty($arguments['startDate'])) {
+            $arguments['_missing_fields'] = ['requestId'];
+
+            return $arguments;
+        }
         $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
             ->where('leave.accountBookId', $actor->companyId)->where('employee.accountBookId', $actor->companyId)
-            ->where('leave.status', 'PENDING')->where('employee.userId', '<>', $actor->user->id);
+            ->where('leave.status', 'PENDING')->where(fn ($query) => $query->whereNull('employee.userId')->orWhere('employee.userId', '<>', $actor->user->id));
         if (! empty($arguments['requestId'])) {
             $query->where('leave.id', $arguments['requestId']);
         } else {
             if (! empty($arguments['employeeName'])) {
-                $query->whereRaw('LOWER(employee.fullName) = ?', [mb_strtolower(trim($arguments['employeeName']))]);
+                foreach (preg_split('/\s+/u', trim($arguments['employeeName']), -1, PREG_SPLIT_NO_EMPTY) as $word) {
+                    $query->whereRaw('LOWER(employee."fullName") LIKE ?', ['%'.addcslashes(mb_strtolower($word), '%_\\').'%']);
+                }
             }
             if (! empty($arguments['leaveType'])) {
-                $query->whereRaw('LOWER(leave.leaveType) = ?', [mb_strtolower(trim($arguments['leaveType']))]);
+                $query->whereRaw('LOWER(leave."leaveType") = ?', [mb_strtolower(trim($arguments['leaveType']))]);
             }
             if (! empty($arguments['startDate'])) {
                 $query->whereDate('leave.startDate', $arguments['startDate']);
             }
         }
-        $rows = $query->limit(3)->get(['leave.id', 'leave.leaveType', 'leave.startDate', 'leave.endDate', 'leave.status', 'employee.fullName', 'employee.userId', 'employee.managerUserId']);
+        $rows = $query->limit(20)->get(['leave.id', 'leave.leaveType', 'leave.startDate', 'leave.endDate', 'leave.status', 'employee.fullName', 'employee.userId', 'employee.managerUserId']);
         $authorized = $rows->filter(function ($row) use ($actor): bool {
-            $settings = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-approval')->value('data');
-            $settings = is_string($settings) ? json_decode($settings, true) : $settings;
-            $roles = collect($settings['steps'] ?? [])->pluck('role')->all();
-            $role = $roles[(int) (DB::table('AtlasHrLeaveRequest')->where('id', $row->id)->value('approvalStep') ?? 0)] ?? 'ADMIN';
+            try {
+                $this->leave->validateDecision($actor->companyId, $actor->user->id, $actor->role, $row->id, 'REJECTED', 'Authorization check');
 
-            return match ($role) {
-                'DIRECT_MANAGER' => $row->managerUserId === $actor->user->id,
-                'OWNER' => $actor->role === 'OWNER',
-                default => in_array($actor->role, ['OWNER', 'ADMIN'], true),
-            };
+                return true;
+            } catch (HttpException|ValidationException) {
+                return false;
+            }
         });
         if ($authorized->count() !== 1) {
             $arguments['_candidate_selections'] = $authorized->map(fn ($row) => [
@@ -439,6 +561,14 @@ final class AssistantDomainActions
         }
         $arguments['requestId'] = $authorized->first()->id;
         $arguments['decision'] = $decision;
+        $settings = DB::table('AtlasHrSetting')->where('accountBookId', $actor->companyId)->where('key', 'leave-approval')->value('data');
+        $settings = is_string($settings) ? json_decode($settings, true) : $settings;
+        if (($decision === 'REJECTED' || ($settings['requireReason'] ?? false)) && ! trim($arguments['reason'] ?? '')) {
+            $arguments['_missing_fields'] = ['reason'];
+
+            return $arguments;
+        }
+        $this->leave->validateDecision($actor->companyId, $actor->user->id, $actor->role, $arguments['requestId'], $decision, $arguments['reason'] ?? null);
 
         return $arguments;
     }
@@ -521,11 +651,10 @@ final class AssistantDomainActions
         $workingDays = $this->leave->workingDays($arguments['startDate'], $arguments['endDate']);
         $attachment = ! empty($arguments['attachmentId']) ? DB::table('atlas_ai_attachments')->where('account_book_id', $actor->companyId)
             ->where('id', $arguments['attachmentId'])->first(['original_name']) : null;
-        $balance = $this->leave->balance($actor->companyId, $employee->userId ?? '', 'OWNER', $employee->fullName);
 
         return ['title' => 'Submit leave application', 'summary' => "Submit {$arguments['leaveType']} leave for {$employee->fullName}.",
             'employee' => $employee->fullName, 'leave_type' => $arguments['leaveType'], 'start_date' => $arguments['startDate'], 'end_date' => $arguments['endDate'],
-            'working_days' => $workingDays, 'remaining_entitlement' => $balance['balances'] ?? [],
+            'working_days' => $workingDays,
             'reason' => $arguments['reason'] ?? null, 'attachment' => $attachment?->original_name,
             'side_effects' => ['Create a leave request under configured policy and approval steps.'],
             'warnings' => ['The leave request remains subject to the company approval workflow.']];
@@ -534,18 +663,20 @@ final class AssistantDomainActions
     private function leaveDecisionPreview(AssistantActor $actor, array $arguments): array
     {
         if (($arguments['_missing_fields'] ?? []) !== []) {
-            return ['title' => 'Leave request selection needed', 'summary' => 'Choose one leave request that you are authorized to review.'];
+            return ['title' => 'Leave decision details needed', 'summary' => 'Choose the request and provide any required review reason before confirmation.'];
         }
         $row = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
-            ->where('leave.accountBookId', $actor->companyId)->where('leave.id', $arguments['requestId'])
+            ->where('leave.accountBookId', $actor->companyId)->where('employee.accountBookId', $actor->companyId)->where('leave.id', $arguments['requestId'])
             ->first(['leave.leaveType', 'leave.startDate', 'leave.endDate', 'leave.reason', 'leave.approvalStep', 'leave.attachmentName', 'employee.fullName', 'employee.userId']);
-        $balance = $this->leave->balance($actor->companyId, $row->userId ?? '', 'OWNER', $row->fullName);
 
-        return ['title' => ucfirst(strtolower($arguments['decision'])).' leave request', 'summary' => "{$arguments['decision']} {$row->leaveType} leave for {$row->fullName}.",
+        $verb = $arguments['decision'] === 'APPROVED' ? 'Approve' : 'Reject';
+        $administrativeApproval = $arguments['decision'] === 'APPROVED' && in_array($actor->role, ['OWNER', 'ADMIN'], true);
+
+        return ['title' => $verb.' leave request', 'summary' => "{$verb} {$row->leaveType} leave for {$row->fullName}.".($administrativeApproval ? ' Admin approval will complete the remaining approval steps.' : ''),
             'employee' => $row->fullName, 'leave_type' => $row->leaveType, 'start_date' => $row->startDate, 'end_date' => $row->endDate,
-            'working_days' => $this->leave->workingDays($row->startDate, $row->endDate), 'remaining_entitlement' => $balance['balances'] ?? [],
-            'reason' => $row->reason, 'attachment' => $row->attachmentName, 'approval_step' => $row->approvalStep,
-            'side_effects' => ['Record a review trail entry and advance or complete the configured approval workflow.'],
+            'working_days' => $this->leave->workingDays($row->startDate, $row->endDate),
+            'reason' => $row->reason, 'review_reason' => $arguments['reason'] ?? null, 'attachment' => $row->attachmentName, 'approval_step' => $row->approvalStep,
+            'side_effects' => [],
             'warnings' => ['Self-approval is prohibited; the current approval step and your authority will be checked again.']];
     }
 
@@ -670,7 +801,7 @@ final class AssistantDomainActions
         if (in_array($scope, ['all', 'unpaid_invoices'], true) && $actor->allowsPermission('finance.invoices.view')) {
             $sections['unpaid_invoices'] = DB::table('CustomerInvoice as invoice')->join('Customer as customer', 'customer.id', '=', 'invoice.customerId')
                 ->where('invoice.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
-                ->where('invoice.status', '<>', 'VOID')->where('invoice.balance', '>', 0)
+                ->whereNotIn('invoice.status', ['PAID', 'VOID'])
                 ->orderBy('invoice.dueDate')->limit(25)->get(['invoice.id', 'invoice.number', 'invoice.dueDate', 'invoice.balance', 'invoice.currency', 'customer.name'])
                 ->map(fn (object $row): array => [
                     'invoice' => $row->number, 'customer' => $row->name, 'dueDate' => $row->dueDate,
@@ -852,7 +983,7 @@ final class AssistantDomainActions
     {
         $query = DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')
             ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')->where('booking.accountBookId', $actor->companyId)
-            ->where('invoice.accountBookId', $actor->companyId)->where('booking.status', 'CONFIRMED')->where('invoice.balance', '>', 0)
+            ->where('invoice.accountBookId', $actor->companyId)->where('booking.status', 'CONFIRMED')->whereNotIn('invoice.status', ['PAID', 'VOID'])
             ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
         if ($term !== '') {
             $like = '%'.trim($term).'%';
@@ -869,7 +1000,7 @@ final class AssistantDomainActions
         if (! in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)) {
             $query->where('userId', $actor->user->id);
         } elseif ($name) {
-            $query->whereRaw('LOWER(fullName) = ?', [mb_strtolower(trim($name))]);
+            $query->whereRaw('LOWER("fullName") = ?', [mb_strtolower(trim($name))]);
         } else {
             $query->where('userId', $actor->user->id);
         }
@@ -883,16 +1014,17 @@ final class AssistantDomainActions
         if (! $attachmentId && $messageId) {
             $attachmentId = DB::table('atlas_ai_attachments as attachment')->join('atlas_ai_messages as message', 'message.id', '=', 'attachment.message_id')
                 ->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
-                ->where('conversation.account_book_id', $actor->companyId)->where('message.id', $messageId)->value('attachment.id');
+                ->where('conversation.account_book_id', $actor->companyId)->where('conversation.user_id', $actor->user->id)->where('message.id', $messageId)->value('attachment.id');
         }
         if (! $attachmentId) {
             return null;
         }
         $query = DB::table('atlas_ai_attachments as attachment')->join('atlas_ai_messages as message', 'message.id', '=', 'attachment.message_id')
             ->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
-            ->where('conversation.account_book_id', $actor->companyId)->where('attachment.id', $attachmentId);
+            ->where('conversation.account_book_id', $actor->companyId)->where('conversation.user_id', $actor->user->id)->where('attachment.id', $attachmentId);
         if ($messageId) {
-            $query->where('message.id', $messageId);
+            $conversationId = DB::table('atlas_ai_messages')->where('id', $messageId)->value('conversation_id');
+            $query->where('conversation.id', $conversationId);
         }
 
         return $query->first(['attachment.*']);

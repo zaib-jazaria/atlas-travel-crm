@@ -18,7 +18,7 @@ class AtlasAccessTest extends TestCase
         DB::table('User')->where('id', $user->id)->update(['passwordHash' => $nodeHash]);
 
         $this->post('/login', ['email' => strtoupper($user->email), 'password' => 'test-password'])
-            ->assertRedirect('/dashboard');
+            ->assertRedirect('/today');
         $this->assertAuthenticatedAs($user);
         $this->assertSame($nodeHash, DB::table('User')->where('id', $user->id)->value('passwordHash'));
     }

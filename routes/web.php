@@ -47,6 +47,7 @@ use App\Http\Controllers\ResourceController;
 use App\Http\Controllers\RoleAdministrationController;
 use App\Http\Controllers\RoomingController;
 use App\Http\Controllers\SupplierMatchController;
+use App\Http\Controllers\TodayController;
 use App\Http\Controllers\TourLoadController;
 use App\Http\Controllers\TourOperationsController;
 use App\Http\Controllers\TravelerController;
@@ -59,7 +60,7 @@ use App\Http\Controllers\WhatsAppConversationController;
 use App\Http\Controllers\WhatsAppLineController;
 use Illuminate\Support\Facades\Route;
 
-Route::redirect('/', '/dashboard');
+Route::redirect('/', '/today');
 Route::get('/quote/{token}', [QuoteAcceptanceController::class, 'show'])->name('quotes.public');
 Route::post('/quote/{token}/respond', [QuoteAcceptanceController::class, 'respond'])->middleware('throttle:10,1')->name('quotes.respond');
 Route::get('/shared/travel-invoices/{id}', [TravelInvoiceController::class, 'sharedShow'])
@@ -92,15 +93,21 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/settings/company-profile/matrix', [CompanyProfileSettingsController::class, 'update'])->name('settings.company-matrix.update');
         Route::redirect('/modules/settings/company', '/settings/company-profile')->name('settings.company-resource.redirect');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
+        Route::get('/today', TodayController::class)->middleware('can:use-assistant')->name('today');
         Route::middleware('can:use-assistant')->prefix('/assistant')->name('assistant.')->group(function (): void {
             Route::post('/conversations', [AssistantConversationController::class, 'store'])->middleware('throttle:assistant-conversations')->name('conversations.store');
             Route::get('/conversations', [AssistantConversationController::class, 'index'])->name('conversations.index');
+            Route::delete('/conversations/{conversation}', [AssistantConversationController::class, 'destroy'])->whereUuid('conversation')->name('conversations.destroy');
             Route::get('/conversations/{conversation}', [AssistantConversationController::class, 'show'])->whereUuid('conversation')->name('conversations.show');
             Route::get('/conversations/{conversation}/status', [AssistantConversationController::class, 'status'])->whereUuid('conversation')->name('conversations.status');
             Route::post('/conversations/{conversation}/messages', [AssistantConversationController::class, 'send'])->middleware('throttle:assistant-messages')->whereUuid('conversation')->name('messages.store');
             Route::post('/messages/{message}/attachments', [AssistantConversationController::class, 'attachment'])->middleware('throttle:assistant-uploads')->whereUuid('message')->name('messages.attachments.store');
             Route::post('/messages/{message}/process', [AssistantConversationController::class, 'process'])->middleware('throttle:assistant-messages')->whereUuid('message')->name('messages.process');
             Route::put('/proposals/{proposal}', [AssistantProposalController::class, 'update'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.update');
+            Route::get('/proposals/{proposal}/claim-options', [AssistantProposalController::class, 'claimOptions'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.claim-options');
+            Route::get('/proposals/{proposal}/payroll-options', [AssistantProposalController::class, 'payrollOptions'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.payroll-options');
+            Route::post('/proposals/{proposal}/attachments', [AssistantProposalController::class, 'claimAttachment'])->middleware('throttle:assistant-uploads')->whereUuid('proposal')->name('proposals.attachments.store');
+            Route::get('/proposals/{proposal}/leave-options', [AssistantProposalController::class, 'leaveOptions'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.leave-options');
             Route::post('/proposals/{proposal}/approve', [AssistantProposalController::class, 'approve'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.approve');
             Route::post('/proposals/{proposal}/reject', [AssistantProposalController::class, 'reject'])->middleware('throttle:assistant-approvals')->whereUuid('proposal')->name('proposals.reject');
         });

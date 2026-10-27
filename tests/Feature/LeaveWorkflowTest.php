@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class LeaveWorkflowTest extends TestCase
@@ -68,6 +69,32 @@ class LeaveWorkflowTest extends TestCase
             'status' => 'PENDING', 'approvalStep' => 0,
         ]);
         $this->actingAs(User::query()->findOrFail('manager'))->get('/hr/leave/foreign-leave/edit')->assertNotFound();
+    }
+
+    public function test_leave_listing_shows_employee_names_without_exposing_another_company(): void
+    {
+        $this->seedCompany();
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('accountBookId');
+            $table->binary('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
+        });
+        foreach ([['own', 'company', self::EMPLOYEE_ID], ['mismatched', 'company', self::OTHER_EMPLOYEE_ID], ['foreign', 'other-company', self::OTHER_EMPLOYEE_ID]] as [$id, $companyId, $employeeId]) {
+            DB::table('AtlasHrLeaveRequest')->insert([
+                'id' => $id, 'accountBookId' => $companyId, 'employeeId' => $employeeId,
+                'leaveType' => 'Annual', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+                'status' => 'PENDING', 'approvalStep' => 0,
+            ]);
+        }
+        $this->actingAs(User::query()->findOrFail('manager'))->get('/modules/hr/leave')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Modules/Resource')
+                ->where('columns.0', 'employeeName')->where('rows.total', 2)
+                ->where('rows.data', function ($data): bool {
+                    $rows = collect($data)->keyBy('id');
+
+                    return $rows['own']['employeeName'] === 'Staff'
+                        && $rows['mismatched']['employeeName'] === null && ! $rows->has('foreign');
+                }));
     }
 
     private function seedCompany(): void

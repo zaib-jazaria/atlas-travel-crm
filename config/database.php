@@ -32,6 +32,32 @@ return [
 
     'connections' => [
 
+        'ai_readonly' => [
+            'driver' => env('AI_DB_DRIVER', 'pgsql'),
+            'host' => env('AI_DB_HOST', '127.0.0.1'),
+            'port' => env('AI_DB_PORT', '5432'),
+            'database' => env('AI_DB_DATABASE'),
+            'username' => env('AI_DB_USERNAME'),
+            'password' => env('AI_DB_PASSWORD'),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'search_path' => 'pg_catalog',
+            'sslmode' => env('AI_DB_SSLMODE', 'require'),
+        ],
+
+        'ai_provisioning' => [
+            'driver' => env('AI_DB_PROVISION_DRIVER', 'mysql'),
+            'host' => env('AI_DB_PROVISION_HOST', '127.0.0.1'),
+            'port' => env('AI_DB_PROVISION_PORT', '3306'),
+            'database' => env('AI_DB_DATABASE'),
+            'username' => env('AI_DB_PROVISION_USER'),
+            'password' => env('AI_DB_PROVISION_PASSWORD'),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'strict' => true,
+        ],
+
         'sqlite' => [
             'driver' => 'sqlite',
             'url' => env('DB_URL'),
