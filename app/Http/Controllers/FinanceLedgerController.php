@@ -116,8 +116,44 @@ class FinanceLedgerController extends Controller
         $branches = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']);
         $numberSettings = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->where('documentType', 'JV')->get(['branchId', 'editableOnEntry']);
         $fiscalYears = DB::table('FiscalYear')->where('accountBookId', $companyId)->orderByDesc('year')->get(['id', 'year', 'startDate', 'endDate', 'closed']);
-        $journals = DB::table('JournalEntry')->where('accountBookId', $companyId)->orderByDesc('date')->orderByDesc('number')->limit(50)->get();
-        $journalIds = $journals->pluck('id');
+        $dateMode = (string) $request->query('dateMode', 'all');
+        if (! in_array($dateMode, ['all', 'custom', 'month', 'year'], true)) {
+            $dateMode = 'all';
+        }
+        $from = $dateMode === 'custom' ? $request->query('from') : null;
+        $to = $dateMode === 'custom' ? $request->query('to') : null;
+        if ($dateMode === 'month') {
+            $from = now('Asia/Kuala_Lumpur')->startOfMonth()->toDateString();
+            $to = now('Asia/Kuala_Lumpur')->toDateString();
+        } elseif ($dateMode === 'year') {
+            $from = now('Asia/Kuala_Lumpur')->startOfYear()->toDateString();
+            $to = now('Asia/Kuala_Lumpur')->toDateString();
+        }
+        if (! is_string($from) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) {
+            $from = null;
+        }
+        if (! is_string($to) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+            $to = null;
+        }
+        $documentNumber = trim((string) $request->query('documentNumber', ''));
+        $sortBy = (string) $request->query('sortBy', 'date');
+        if (! in_array($sortBy, ['date', 'number', 'amount'], true)) {
+            $sortBy = 'date';
+        }
+        $descending = $request->boolean('descending', true);
+
+        $journalQuery = DB::table('JournalEntry')->where('accountBookId', $companyId)
+            ->when($from, fn ($query) => $query->whereDate('date', '>=', $from))
+            ->when($to, fn ($query) => $query->whereDate('date', '<=', $to))
+            ->when($documentNumber !== '', fn ($query) => $query->whereRaw('LOWER(number) LIKE ?', ['%'.mb_strtolower($documentNumber).'%']));
+        $sortColumn = match ($sortBy) {
+            'number' => 'number',
+            'amount' => 'totalDebit',
+            default => 'date',
+        };
+        $journals = $journalQuery->orderBy($sortColumn, $descending ? 'desc' : 'asc')
+            ->orderBy('number', $descending ? 'desc' : 'asc')->paginate(15)->withQueryString();
+        $journalIds = $journals->getCollection()->pluck('id');
         $lines = DB::table('JournalLine as l')->join('Account as a', 'a.id', '=', 'l.accountId')->whereIn('l.journalId', $journalIds)->orderBy('a.code')->get(['l.journalId', 'a.code as accountCode', 'a.name as accountName', 'l.description', 'l.debit', 'l.credit'])->groupBy('journalId');
         $trialBalance = DB::table('Account as a')->leftJoin('JournalLine as l', 'l.accountId', '=', 'a.id')->leftJoin('JournalEntry as j', function ($join) use ($companyId) {
             $join->on('j.id', '=', 'l.journalId')->where('j.accountBookId', '=', $companyId)->where('j.status', '=', 'POSTED');
@@ -126,7 +162,8 @@ class FinanceLedgerController extends Controller
             $journal->lines = $lines->get($journal->id, collect())->values();
         }
 
-        return ['accounts' => $accounts, 'branches' => $branches, 'numberSettings' => $numberSettings, 'journals' => $journals, 'fiscalYears' => $fiscalYears, 'trialBalance' => $trialBalance];
+        return ['accounts' => $accounts, 'branches' => $branches, 'numberSettings' => $numberSettings, 'journals' => $journals, 'fiscalYears' => $fiscalYears, 'trialBalance' => $trialBalance,
+            'filters' => ['dateMode' => $dateMode, 'from' => $from, 'to' => $to, 'documentNumber' => $documentNumber, 'sortBy' => $sortBy, 'descending' => $descending]];
     }
 
     public function storeAccount(Request $request): RedirectResponse
@@ -170,6 +207,93 @@ class FinanceLedgerController extends Controller
         $ledger->post($companyId, $data['date'], $data['description'], $data['reference'] ?? null, $lines, $data['branchId'] ?? null, $data['documentNumber'] ?? null);
 
         return back()->with('success', 'Balanced journal posted.');
+    }
+
+    public function importJournals(Request $request, GeneralLedgerService $ledger): RedirectResponse
+    {
+        $this->authorizeFinance($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $data = $request->validate(['file' => ['required', 'file', 'max:2048']]);
+        $stream = fopen($data['file']->getRealPath(), 'rb');
+        if ($stream === false) {
+            throw ValidationException::withMessages(['file' => 'The selected journal file could not be opened.']);
+        }
+
+        $headers = fgetcsv($stream, null, ',', '"', '\\');
+        if (! is_array($headers)) {
+            fclose($stream);
+            throw ValidationException::withMessages(['file' => 'The CSV file is empty. Download the journal template and try again.']);
+        }
+        $headers[0] = preg_replace('/^\xEF\xBB\xBF/', '', (string) $headers[0]);
+        $expectedHeaders = ['Entry Key', 'Date', 'Description', 'Reference', 'Account Code', 'Debit', 'Credit', 'Line Description'];
+        if (array_map(static fn ($header) => mb_strtolower(trim((string) $header)), $headers)
+            !== array_map(mb_strtolower(...), $expectedHeaders)) {
+            fclose($stream);
+            throw ValidationException::withMessages(['file' => 'Use the downloaded journal CSV template with its original column headings.']);
+        }
+
+        $accountCodes = DB::table('Account')->where('accountBookId', $companyId)->where('active', true)
+            ->get(['id', 'code'])->keyBy(static fn ($account) => mb_strtolower((string) $account->code));
+        $entries = [];
+        $rowNumber = 1;
+        while (($row = fgetcsv($stream, null, ',', '"', '\\')) !== false) {
+            $rowNumber++;
+            if (count(array_filter($row, static fn ($value) => trim((string) $value) !== '')) === 0) {
+                continue;
+            }
+            if ($rowNumber > 1001 || count($row) !== count($expectedHeaders)) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => 'The CSV must contain no more than 1,000 data rows, with all 8 columns on every row.']);
+            }
+
+            [$key, $date, $description, $reference, $accountCode, $debitText, $creditText, $lineDescription] = array_map(static fn ($value) => trim((string) $value), $row);
+            $dateParts = explode('-', $date);
+            if ($key === '' || $description === '' || count($dateParts) !== 3 || ! checkdate((int) ($dateParts[1] ?? 0), (int) ($dateParts[2] ?? 0), (int) ($dateParts[0] ?? 0)) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => "Row {$rowNumber} needs an entry key, a valid YYYY-MM-DD date, and a description."]);
+            }
+            if (! isset($accountCodes[mb_strtolower($accountCode)])) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => "Row {$rowNumber} uses an unknown or inactive account code: {$accountCode}."]);
+            }
+            if (! preg_match('/^\d+(?:\.\d{1,2})?$/', $debitText) || ! preg_match('/^\d+(?:\.\d{1,2})?$/', $creditText)) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => "Row {$rowNumber} must contain valid non-negative debit and credit amounts."]);
+            }
+            $debit = GeneralLedgerService::toCents($debitText);
+            $credit = GeneralLedgerService::toCents($creditText);
+            if (($debit > 0) === ($credit > 0)) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => "Row {$rowNumber} must have either a debit or a credit amount."]);
+            }
+            if (! isset($entries[$key])) {
+                if (count($entries) >= 100) {
+                    fclose($stream);
+                    throw ValidationException::withMessages(['file' => 'A single upload can contain at most 100 journal entries.']);
+                }
+                $entries[$key] = ['date' => $date, 'description' => $description, 'reference' => $reference ?: null, 'lines' => []];
+            } elseif ($entries[$key]['date'] !== $date || $entries[$key]['description'] !== $description || $entries[$key]['reference'] !== ($reference ?: null)) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => "Rows for entry {$key} must use the same date, description, and reference."]);
+            }
+            if (count($entries[$key]['lines']) >= 100) {
+                fclose($stream);
+                throw ValidationException::withMessages(['file' => "Entry {$key} contains more than 100 lines."]);
+            }
+            $entries[$key]['lines'][] = ['accountId' => $accountCodes[mb_strtolower($accountCode)]->id, 'debitCents' => $debit, 'creditCents' => $credit, 'description' => $lineDescription ?: null];
+        }
+        fclose($stream);
+
+        if ($entries === []) {
+            throw ValidationException::withMessages(['file' => 'The CSV does not contain any journal lines.']);
+        }
+        DB::transaction(function () use ($entries, $companyId, $ledger): void {
+            foreach ($entries as $entry) {
+                $ledger->post($companyId, $entry['date'], $entry['description'], $entry['reference'], $entry['lines']);
+            }
+        }, 3);
+
+        return back()->with('success', 'Imported '.count($entries).' balanced journal entr'.(count($entries) === 1 ? 'y.' : 'ies.'));
     }
 
     public function reverseJournal(Request $request, string $id, DocumentNumber $numbers): RedirectResponse

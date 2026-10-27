@@ -253,6 +253,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/finance/accounts', [FinanceLedgerController::class, 'storeAccount'])->name('finance.accounts.store');
         Route::put('/finance/accounts/{id}', [FinanceLedgerController::class, 'updateAccount'])->name('finance.accounts.update');
         Route::post('/finance/journals', [FinanceLedgerController::class, 'storeJournal'])->name('finance.journals.store');
+        Route::post('/finance/journals/import', [FinanceLedgerController::class, 'importJournals'])->name('finance.journals.import');
         Route::post('/finance/journals/{id}/reverse', [FinanceLedgerController::class, 'reverseJournal'])->name('finance.journals.reverse');
         Route::get('/finance/reports', [FinanceReportsController::class, 'index'])->name('finance.reports');
         Route::get('/finance/reports/export', [FinanceReportsController::class, 'export'])->name('finance.reports.export');
