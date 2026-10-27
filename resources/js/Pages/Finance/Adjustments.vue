@@ -32,7 +32,7 @@ function documentsFor(note: Note) { return (isCredit.value ? props.invoices : pr
 <template>
   <Head title="Credit and debit notes" />
   <AtlasLayout>
-    <main class="mx-auto max-w-7xl space-y-5 text-slate-900">
+    <main class="w-full space-y-5 text-slate-900">
       <header><h1 class="text-3xl font-semibold tracking-tight text-slate-950">Credit & debit notes</h1><p class="mt-1 text-sm text-slate-500">Record customer credits and supplier adjustments in the shared finance ledger.</p></header>
       <label v-if="canEditNumber" class="block max-w-md text-sm font-medium">Document number override<input v-model="form.documentNumber" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,79}" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"><span class="mt-1 block text-xs text-slate-500">Leave blank to use the next automatic number.</span></label>
       <div class="flex gap-2"><button class="rounded-lg px-4 py-2 text-sm font-medium" :class="isCredit ? 'bg-atlas-600 text-white' : 'border border-slate-300 bg-white'" @click="isCredit = true">Credit notes</button><button class="rounded-lg px-4 py-2 text-sm font-medium" :class="!isCredit ? 'bg-atlas-600 text-white' : 'border border-slate-300 bg-white'" @click="isCredit = false">Debit notes</button></div>

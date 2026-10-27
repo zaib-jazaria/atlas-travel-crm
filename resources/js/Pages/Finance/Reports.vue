@@ -76,7 +76,7 @@ async function downloadExcel() {
 
 <template>
     <AtlasLayout>
-        <main class="mx-auto max-w-7xl space-y-5">
+        <main class="w-full space-y-5">
             <header>
                 <Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link>
                 <h1 class="mt-2 text-3xl font-semibold text-slate-950">{{ pageHeading }}</h1>

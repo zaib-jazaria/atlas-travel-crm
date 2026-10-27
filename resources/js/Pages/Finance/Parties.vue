@@ -79,7 +79,7 @@ function money(amount: string): string {
 
 <template>
     <AtlasLayout>
-        <main class="mx-auto max-w-7xl space-y-5">
+        <main class="w-full space-y-5">
             <header class="flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link>
@@ -225,16 +225,16 @@ function money(amount: string): string {
             <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div class="overflow-x-auto">
                     <table class="min-w-full text-left text-sm">
-                        <thead class="bg-slate-50 text-xs font-semibold text-slate-700"><tr><th class="px-3 py-3">Code</th><th class="px-3 py-3">Name</th><th class="px-3 py-3">Phone</th><th class="px-3 py-3">Email</th><th class="px-3 py-3">City</th><th class="px-3 py-3">State</th><th class="px-3 py-3">Country / Currency</th><th class="px-3 py-3">Outstanding</th><th class="px-3 py-3">Status</th><th class="px-3 py-3">Actions</th></tr></thead>
+                        <thead class="bg-slate-50 text-xs font-semibold text-slate-700"><tr><th class="px-5 py-3">Code</th><th class="px-5 py-3">Name</th><th class="px-5 py-3">Phone</th><th class="px-5 py-3">Email</th><th class="px-5 py-3">City</th><th class="px-5 py-3">State</th><th class="px-5 py-3">Country / Currency</th><th class="px-5 py-3">Outstanding</th><th class="px-5 py-3">Status</th><th class="px-5 py-3">Actions</th></tr></thead>
                         <tbody class="divide-y divide-slate-100">
                             <tr v-for="party in rows.data" :key="party.id" class="even:bg-slate-50/50 hover:bg-atlas-50/50">
-                                <td class="whitespace-nowrap px-3 py-2.5"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="font-medium text-sky-700 underline-offset-2 hover:underline">{{ party.code }}</Link></td>
-                                <td class="min-w-56 px-3 py-2.5 font-medium text-slate-800">{{ party.name }}<span v-if="party.taxId" class="block text-xs font-normal text-slate-500">TIN {{ party.taxId }}</span></td>
-                                <td class="whitespace-nowrap px-3 py-2.5">{{ party.phone || '—' }}</td><td class="px-3 py-2.5">{{ party.email || '—' }}</td>
-                                <td class="px-3 py-2.5">{{ party.city || '—' }}</td><td class="px-3 py-2.5">{{ party.state || '—' }}</td>
-                                <td class="whitespace-nowrap px-3 py-2.5">{{ party.country || '—' }} · {{ party.currency }}</td><td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{{ money(party.outstanding) }}</td>
-                                <td class="px-3 py-2.5"><span :class="party.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'" class="rounded-full px-2.5 py-1 text-xs font-medium">{{ party.active ? 'Active' : 'Archived' }}</span></td>
-                                <td class="whitespace-nowrap px-3 py-2.5"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="`Edit ${kind === 'customers' ? 'customer' : 'supplier'}`" title="Edit"><ActionIcon name="edit" /></Link><button v-if="party.active" type="button" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Archive" title="Archive" @click="archive(party.id)"><ActionIcon name="archive" /></button></td>
+                                <td class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="font-medium text-sky-700 underline-offset-2 hover:underline">{{ party.code }}</Link></td>
+                                <td class="min-w-56 px-5 py-4 font-medium text-slate-800">{{ party.name }}<span v-if="party.taxId" class="block text-xs font-normal text-slate-500">TIN {{ party.taxId }}</span></td>
+                                <td class="whitespace-nowrap px-5 py-4">{{ party.phone || '—' }}</td><td class="px-5 py-4">{{ party.email || '—' }}</td>
+                                <td class="px-5 py-4">{{ party.city || '—' }}</td><td class="px-5 py-4">{{ party.state || '—' }}</td>
+                                <td class="whitespace-nowrap px-5 py-4">{{ party.country || '—' }} · {{ party.currency }}</td><td class="whitespace-nowrap px-5 py-4 text-right tabular-nums">{{ money(party.outstanding) }}</td>
+                                <td class="px-5 py-4"><span :class="party.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'" class="rounded-full px-2.5 py-1 text-xs font-medium">{{ party.active ? 'Active' : 'Archived' }}</span></td>
+                                <td class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="`Edit ${kind === 'customers' ? 'customer' : 'supplier'}`" title="Edit"><ActionIcon name="edit" /></Link><button v-if="party.active" type="button" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Archive" title="Archive" @click="archive(party.id)"><ActionIcon name="archive" /></button></td>
                             </tr>
                             <tr v-if="!rows.data.length"><td colspan="10" class="px-5 py-12 text-center text-slate-500">No {{ kind === 'customers' ? 'customers' : 'suppliers' }} match these filters.</td></tr>
                         </tbody>

@@ -23,7 +23,7 @@ const money = (amount: number | string) => new Intl.NumberFormat('en-MY', { styl
 
 <template>
     <AtlasLayout>
-        <main class="mx-auto max-w-7xl space-y-5">
+        <main class="w-full space-y-5">
             <header class="flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <Link href="/modules/finance" class="text-sm font-medium text-atlas-600">← Finance</Link>
