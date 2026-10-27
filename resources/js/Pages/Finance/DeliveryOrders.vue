@@ -39,7 +39,7 @@ const money = (amount: number | string) => new Intl.NumberFormat('en-MY', { styl
                 <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-sm text-slate-500">Cancelled orders</p><p class="mt-1 text-2xl font-semibold text-slate-900">{{ cancelledOrders }}</p></article>
             </section>
 
-            <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3"><div><h2 class="font-semibold text-slate-900">Customer order queue</h2><p class="mt-0.5 text-xs text-slate-500">Latest {{ orders.length }} sales orders for this company</p></div></div>
                 <div class="overflow-x-auto">
                     <table class="min-w-full text-left text-sm">

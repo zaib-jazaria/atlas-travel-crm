@@ -212,7 +212,7 @@ function money(amount: string): string {
                 </FormPopup>
             </header>
 
-            <section class="rounded-xl border border-atlas-100 bg-atlas-50 p-4">
+            <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <form class="grid gap-3 md:grid-cols-12" @submit.prevent="retrieve">
                     <label v-if="kind === 'customers'" class="text-xs font-medium text-slate-700 md:col-span-3">Customer type<select v-model="filters.customerType" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="all">All types</option><option value="business">Business</option><option value="individual">Individual</option></select></label>
                     <label class="text-xs font-medium text-slate-700" :class="kind === 'customers' ? 'md:col-span-2' : 'md:col-span-3'">Status<select v-model="filters.status" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="active">Active</option><option value="all">All statuses</option><option value="archived">Archived</option></select></label>
@@ -222,7 +222,7 @@ function money(amount: string): string {
                 </form>
             </section>
 
-            <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div class="overflow-x-auto">
                     <table class="min-w-full text-left text-sm">
                         <thead class="bg-slate-50 text-xs font-semibold text-slate-700"><tr><th class="px-3 py-3">Code</th><th class="px-3 py-3">Name</th><th class="px-3 py-3">Phone</th><th class="px-3 py-3">Email</th><th class="px-3 py-3">City</th><th class="px-3 py-3">State</th><th class="px-3 py-3">Country / Currency</th><th class="px-3 py-3">Outstanding</th><th class="px-3 py-3">Status</th><th class="px-3 py-3">Actions</th></tr></thead>
