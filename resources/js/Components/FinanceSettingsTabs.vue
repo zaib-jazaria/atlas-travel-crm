@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3';
 
-defineProps<{ active: 'company' | 'documents' | 'accounts' | 'opening-balances' }>();
+defineProps<{ active: 'documents' | 'accounts' | 'opening-balances' }>();
 
 const tabs = [
-    { id: 'company', label: 'Company settings', href: '/finance/settings/company' },
     { id: 'documents', label: 'Document numbers', href: '/finance/settings' },
     { id: 'accounts', label: 'Chart of accounts', href: '/finance/settings/chart-of-accounts' },
     { id: 'opening-balances', label: 'Opening balances', href: '/finance/settings/opening-balances' },

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
-import FinanceSettingsTabs from '../../Components/FinanceSettingsTabs.vue';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 type Branch = { id: string; code: string; name: string; isHeadOffice: boolean };
@@ -80,8 +79,6 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
                 <h1 class="text-3xl font-semibold tracking-tight text-slate-950">Company settings</h1>
                 <p class="mt-1 text-sm text-slate-500">Manage your legal, statutory and workspace details for Atlas.</p>
             </header>
-
-            <FinanceSettingsTabs v-if="props.isFinanceSettings" active="company" />
 
             <form class="space-y-5" @submit.prevent="save">
                 <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
