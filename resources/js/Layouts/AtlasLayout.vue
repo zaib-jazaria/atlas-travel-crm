@@ -272,13 +272,15 @@ function moduleHref(moduleKey: string, key: string): string {
 
 function isModuleItemActive(moduleKey: string, key: string): boolean {
     const href = moduleHref(moduleKey, key);
+    const adjustmentType = new URLSearchParams(page.url.split('?')[1] ?? '').get('type');
     if (moduleKey === 'finance' && key === 'banks') return isBankSectionActive();
     if (moduleKey === 'finance' && key === 'customers') {
         return [
             '/modules/finance/customers', '/modules/finance/invoices', '/modules/finance/receipts',
             '/finance/parties/customers', '/finance/invoices/', '/finance/receipts/',
-            '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/adjustments', '/finance/recurring-invoices', '/finance/orders', '/finance/delivery-orders',
+            '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/recurring-invoices', '/finance/orders', '/finance/delivery-orders',
         ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
+            || (currentPath.value === '/finance/adjustments' && adjustmentType !== 'debit')
             || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('scope') === 'customers');
     }
     if (moduleKey === 'finance' && key === 'suppliers') {
@@ -287,6 +289,7 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
             '/finance/parties/suppliers', '/finance/supplier-bills/', '/finance/supplier-payments/',
             '/finance/payments/create/supplier', '/finance/payments/supplier/',
         ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
+            || (currentPath.value === '/finance/adjustments' && adjustmentType === 'debit')
             || (currentPath.value === '/finance/orders' && new URLSearchParams(page.url.split('?')[1] ?? '').get('kind') === 'purchases')
             || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('scope') === 'suppliers');
     }
