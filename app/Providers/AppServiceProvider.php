@@ -30,7 +30,7 @@ class AppServiceProvider extends ServiceProvider
     {
         if ($this->app->runningInConsole()) {
             DevCommands::artisan(sprintf(
-                'queue:listen --connection=%s --queue=%s --tries=2 --timeout=55',
+                'queue:work %s --queue=%s --tries=2 --timeout=55 --sleep=2',
                 config('assistant.queue_connection'),
                 config('assistant.queue'),
             ), 'queue');
