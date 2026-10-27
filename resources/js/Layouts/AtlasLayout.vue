@@ -240,7 +240,7 @@ function moduleHref(moduleKey: string, key: string): string {
     if (moduleKey === 'users') return `/users/${key}`;
     if (moduleKey === 'finance' && key === 'customers') {
         const permissions = page.props.atlas.permissions;
-        if (!permissions?.length || permissions.includes('finance.customers.view') || permissions.includes('finance.customers.manage')) return '/modules/finance/customers';
+        if (!permissions?.length || permissions.includes('finance.customers.view') || permissions.includes('finance.customers.manage')) return '/finance/parties/customers';
         if (permissions.includes('finance.invoices.view') || permissions.includes('finance.invoices.manage')) return '/modules/finance/invoices';
         if (permissions.includes('finance.receipts.view') || permissions.includes('finance.receipts.manage')) return '/modules/finance/receipts';
         if (permissions.includes('finance.adjustments.view') || permissions.includes('finance.adjustments.manage')) return '/finance/adjustments';
@@ -277,8 +277,9 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
         return [
             '/modules/finance/customers', '/modules/finance/invoices', '/modules/finance/receipts',
             '/finance/parties/customers', '/finance/invoices/', '/finance/receipts/',
-            '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/adjustments', '/finance/recurring-invoices', '/finance/orders',
-        ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`));
+            '/finance/payments/create/customer', '/finance/payments/customer/', '/finance/adjustments', '/finance/recurring-invoices', '/finance/orders', '/finance/delivery-orders',
+        ].some((path) => currentPath.value === path || currentPath.value.startsWith(path.endsWith('/') ? path : `${path}/`))
+            || (currentPath.value === '/finance/reports' && new URLSearchParams(page.url.split('?')[1] ?? '').get('report') === 'ar-aging');
     }
     if (moduleKey === 'finance' && key === 'suppliers') {
         return [

@@ -18,9 +18,48 @@ class FinancePartyController extends Controller
         $this->authorizeFinance($request);
         $definition = $this->definition($kind);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $rows = DB::table($definition['table'])->where('accountBookId', $companyId)->orderBy('name')->paginate(25)->withQueryString();
+        $search = trim((string) $request->query('search', ''));
+        $status = (string) $request->query('status', $kind === 'customers' ? 'active' : 'all');
+        $customerType = (string) $request->query('customerType', 'all');
+        $taxRegisteredOnly = $kind === 'customers' && $request->boolean('taxRegistered');
 
-        return Inertia::render('Finance/Parties', ['kind' => $kind, 'title' => $definition['title'], 'rows' => $rows]);
+        $query = DB::table($definition['table'])->where('accountBookId', $companyId);
+        if ($status === 'active') {
+            $query->where('active', true);
+        } elseif ($status === 'archived') {
+            $query->where('active', false);
+        }
+        if ($search !== '') {
+            $query->where(function ($builder) use ($search): void {
+                foreach (['code', 'name', 'phone', 'email', 'city', 'state'] as $column) {
+                    $builder->orWhere($column, 'ilike', '%'.$search.'%');
+                }
+            });
+        }
+        if ($kind === 'customers') {
+            if ($customerType === 'business') {
+                $query->where('customerType', 'BUSINESS');
+            } elseif ($customerType === 'individual') {
+                $query->where('customerType', 'INDIVIDUAL');
+            }
+            if ($taxRegisteredOnly) {
+                $query->whereNotNull('taxId')->where('taxId', '!=', '');
+            }
+        }
+
+        $rows = $query->orderBy('name')->paginate(25)->withQueryString();
+
+        return Inertia::render('Finance/Parties', [
+            'kind' => $kind,
+            'title' => $definition['title'],
+            'rows' => $rows,
+            'filters' => [
+                'search' => $search,
+                'status' => $status,
+                'customerType' => $customerType,
+                'taxRegistered' => $taxRegisteredOnly,
+            ],
+        ]);
     }
 
     public function create(Request $request, string $kind): Response
@@ -38,7 +77,11 @@ class FinancePartyController extends Controller
         $party = DB::table($definition['table'])->where('accountBookId', $request->attributes->get('atlas.company')->id)->where('id', $id)->first();
         abort_unless($party, 404);
 
-        return Inertia::render('Finance/PartyForm', ['kind' => $kind, 'party' => $party]);
+        $contacts = $kind === 'customers'
+            ? DB::table('CustomerContactPerson')->where('accountBookId', $request->attributes->get('atlas.company')->id)->where('customerId', $id)->orderBy('createdAt')->get()
+            : [];
+
+        return Inertia::render('Finance/PartyForm', ['kind' => $kind, 'party' => $party, 'contacts' => $contacts]);
     }
 
     public function store(Request $request, string $kind): RedirectResponse
@@ -47,7 +90,14 @@ class FinancePartyController extends Controller
         $definition = $this->definition($kind);
         $companyId = $request->attributes->get('atlas.company')->id;
         $data = $this->validated($request, $kind, $companyId);
-        DB::table($definition['table'])->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId, ...$data, 'outstanding' => 0, 'createdAt' => now(), 'updatedAt' => now()]);
+        $contacts = $kind === 'customers' ? ($data['contacts'] ?? []) : [];
+        unset($data['contacts']);
+        $id = (string) Str::uuid();
+
+        DB::transaction(function () use ($definition, $companyId, $data, $contacts, $id): void {
+            DB::table($definition['table'])->insert(['id' => $id, 'accountBookId' => $companyId, ...$data, 'outstanding' => 0, 'createdAt' => now(), 'updatedAt' => now()]);
+            $this->saveCustomerContacts($companyId, $id, $contacts);
+        });
 
         return redirect()->route('finance.parties.index', ['kind' => $kind])->with('success', $definition['singular'].' created.');
     }
@@ -59,7 +109,15 @@ class FinancePartyController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         abort_unless(DB::table($definition['table'])->where('accountBookId', $companyId)->where('id', $id)->exists(), 404);
         $data = $this->validated($request, $kind, $companyId, $id);
-        DB::table($definition['table'])->where('accountBookId', $companyId)->where('id', $id)->update([...$data, 'updatedAt' => now()]);
+        $contacts = $kind === 'customers' ? ($data['contacts'] ?? []) : [];
+        unset($data['contacts']);
+        DB::transaction(function () use ($definition, $companyId, $id, $data, $contacts, $kind): void {
+            DB::table($definition['table'])->where('accountBookId', $companyId)->where('id', $id)->update([...$data, 'updatedAt' => now()]);
+            if ($kind === 'customers') {
+                DB::table('CustomerContactPerson')->where('accountBookId', $companyId)->where('customerId', $id)->delete();
+                $this->saveCustomerContacts($companyId, $id, $contacts);
+            }
+        });
 
         return redirect()->route('finance.parties.index', ['kind' => $kind])->with('success', $definition['singular'].' updated.');
     }
@@ -88,6 +146,22 @@ class FinancePartyController extends Controller
             'postalCode' => ['nullable', 'string', 'max:20'], 'country' => ['required', 'string', 'size:2'],
             'currency' => ['required', 'string', 'size:3'], 'active' => ['required', 'boolean'],
             ...($kind === 'customers' ? [
+                'customerType' => ['required', 'in:BUSINESS,INDIVIDUAL'],
+                'description' => ['nullable', 'string', 'max:2000'],
+                'defaultPaymentTerm' => ['nullable', 'string', 'max:100'],
+                'salesperson' => ['nullable', 'string', 'max:100'],
+                'phone2' => ['nullable', 'string', 'max:40'], 'fax' => ['nullable', 'string', 'max:40'],
+                'website' => ['nullable', 'url', 'max:180'], 'emailCc' => ['nullable', 'email', 'max:180'],
+                'governmentExempt' => ['required', 'boolean'], 'requiresEinvoice' => ['required', 'boolean'],
+                'salesTaxExemptionCertNo' => ['nullable', 'string', 'max:100'],
+                'sstRegistrationNo' => ['nullable', 'string', 'max:50'],
+                'sstCommenceDate' => ['nullable', 'date'], 'sstCeaseDate' => ['nullable', 'date', 'after_or_equal:sstCommenceDate'],
+                'deliveryAddressLine1' => ['nullable', 'string', 'max:180'], 'deliveryAddressLine2' => ['nullable', 'string', 'max:180'],
+                'deliveryCity' => ['nullable', 'string', 'max:100'], 'deliveryState' => ['nullable', 'string', 'max:100'],
+                'deliveryPostalCode' => ['nullable', 'string', 'max:20'], 'deliveryCountry' => ['nullable', 'string', 'size:2'],
+                'contacts' => ['nullable', 'array', 'max:50'], 'contacts.*.name' => ['required', 'string', 'max:160'],
+                'contacts.*.phone' => ['nullable', 'string', 'max:40'], 'contacts.*.email' => ['nullable', 'email', 'max:180'],
+                'contacts.*.jobTitle' => ['nullable', 'string', 'max:100'],
                 'identificationType' => ['nullable', 'required_with:identificationNumber', 'in:BRN,NRIC,PASSPORT,ARMY'],
                 'identificationNumber' => ['nullable', 'required_with:identificationType', 'string', 'max:50'],
                 'externalReference' => ['nullable', 'string', 'max:100', Rule::unique('Customer', 'externalReference')->where('accountBookId', $companyId)->ignore($id)],
@@ -101,6 +175,24 @@ class FinancePartyController extends Controller
         }
 
         return $data;
+    }
+
+    /** @param list<array{name: string, phone?: ?string, email?: ?string, jobTitle?: ?string}> $contacts */
+    private function saveCustomerContacts(string $companyId, string $customerId, array $contacts): void
+    {
+        foreach ($contacts as $contact) {
+            DB::table('CustomerContactPerson')->insert([
+                'id' => (string) Str::uuid(),
+                'accountBookId' => $companyId,
+                'customerId' => $customerId,
+                'name' => trim($contact['name']),
+                'phone' => trim((string) ($contact['phone'] ?? '')) ?: null,
+                'email' => trim((string) ($contact['email'] ?? '')) ?: null,
+                'jobTitle' => trim((string) ($contact['jobTitle'] ?? '')) ?: null,
+                'createdAt' => now(),
+                'updatedAt' => now(),
+            ]);
+        }
     }
 
     private function definition(string $kind): array

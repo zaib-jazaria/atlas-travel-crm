@@ -45,6 +45,31 @@ class FinanceOrderController extends Controller
         return Inertia::render('Finance/Orders', ['salesOrders' => $sales, 'purchaseOrders' => $purchases, 'customers' => $customers, 'suppliers' => $suppliers, 'items' => $items, 'taxCodes' => $taxCodes, 'branches' => $branches, 'numberSettings' => $numberSettings]);
     }
 
+    public function deliveryOrders(Request $request): Response
+    {
+        $this->authorizeFinance($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $orders = DB::table('SalesOrder as o')
+            ->join('Customer as c', 'c.id', '=', 'o.customerId')
+            ->where('o.accountBookId', $companyId)
+            ->where('c.accountBookId', $companyId)
+            ->orderByDesc('o.date')
+            ->limit(100)
+            ->get(['o.id', 'o.number', 'o.date', 'o.status', 'o.total', 'c.code as customerCode', 'c.name as customerName']);
+
+        $lines = DB::table('SalesOrderLine')
+            ->whereIn('orderId', $orders->pluck('id'))
+            ->orderBy('lineNo')
+            ->get(['orderId', 'description', 'quantity'])
+            ->groupBy('orderId');
+
+        foreach ($orders as $order) {
+            $order->lines = $lines->get($order->id, collect())->values();
+        }
+
+        return Inertia::render('Finance/DeliveryOrders', ['orders' => $orders]);
+    }
+
     public function store(Request $request, string $kind, DocumentNumber $numbers): RedirectResponse
     {
         $this->authorizeFinance($request);

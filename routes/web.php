@@ -115,6 +115,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/marketing/materials/generate', [MarketingMaterialController::class, 'generate'])->middleware('throttle:3,1')->name('marketing.materials.generate');
         Route::get('/marketing/materials/{material}/image', [MarketingMaterialController::class, 'image'])->whereUuid('material')->name('marketing.materials.image');
         Route::get('/modules/finance', FinanceDashboardController::class)->name('finance.overview');
+        Route::redirect('/modules/finance/customers', '/finance/parties/customers')->name('finance.customers.redirect');
         Route::get('/modules/{module}', ModuleController::class)->name('modules.show');
         Route::get('/modules/{module}/{resource}', [ResourceController::class, 'index'])->name('resources.index');
         Route::get('/travel/enquiries/create', [EnquiryController::class, 'create'])->name('enquiries.create');
@@ -274,6 +275,7 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/finance/inventory/items/{id}', [FinanceInventoryController::class, 'updateItem'])->name('finance.inventory.items.update');
         Route::post('/finance/inventory/movements', [FinanceInventoryController::class, 'storeMovement'])->name('finance.inventory.movements.store');
         Route::get('/finance/orders', [FinanceOrderController::class, 'index'])->name('finance.orders');
+        Route::get('/finance/delivery-orders', [FinanceOrderController::class, 'deliveryOrders'])->name('finance.delivery-orders');
         Route::post('/finance/orders/{kind}', [FinanceOrderController::class, 'store'])->name('finance.orders.store');
         Route::put('/finance/orders/{kind}/{id}', [FinanceOrderController::class, 'update'])->name('finance.orders.update');
         Route::delete('/finance/orders/{kind}/{id}', [FinanceOrderController::class, 'destroy'])->name('finance.orders.destroy');
