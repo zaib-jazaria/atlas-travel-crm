@@ -152,7 +152,8 @@ PROMPT;
             'safety_identifier' => hash('sha256', 'atlas-assistant|'.(string) ($context['company_id'] ?? 'unknown')),
         ];
 
-        $body = Http::withToken($apiKey)->acceptJson()->connectTimeout(5)
+        $body = Http::withOptions(['verify' => config('assistant.tls_ca_bundle', true)])
+            ->withToken($apiKey)->acceptJson()->connectTimeout(5)
             ->timeout((int) config('assistant.timeout_seconds'))
             ->post('https://api.openai.com/v1/responses', $payload)->throw()->json();
         if (! is_array($body)) {

@@ -7,6 +7,7 @@ use App\Policies\AtlasAccessPolicy;
 use App\Services\Assistant\ModelClient;
 use App\Services\Assistant\OpenAiResponsesModelClient;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\DevCommands;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
@@ -27,6 +28,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if ($this->app->runningInConsole()) {
+            DevCommands::artisan(sprintf(
+                'queue:listen --connection=%s --queue=%s --tries=2 --timeout=55',
+                config('assistant.queue_connection'),
+                config('assistant.queue'),
+            ), 'queue');
+        }
+
         foreach (['view-financial-ledger', 'manage-financial-ledger', 'override-commission', 'manage-visa-pipeline', 'use-assistant'] as $ability) {
             Gate::define($ability, static fn (User $user): bool => app(AtlasAccessPolicy::class)->allows($user, $ability));
         }

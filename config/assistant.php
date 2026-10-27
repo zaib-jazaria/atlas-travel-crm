@@ -5,6 +5,7 @@ return [
     'provider' => env('ATLAS_AI_PROVIDER', 'openai'),
     'model' => env('ATLAS_AI_MODEL', 'gpt-6-luna'),
     'timeout_seconds' => max(5, min(50, (int) env('ATLAS_AI_TIMEOUT_SECONDS', 45))),
+    'tls_ca_bundle' => env('ATLAS_AI_CA_BUNDLE') ?: true,
     'monthly_text_budget_myr' => (float) env('ATLAS_AI_MONTHLY_TEXT_BUDGET_MYR', 30),
     'queue_connection' => env('ATLAS_AI_QUEUE_CONNECTION', 'atlas_assistant'),
     'queue' => 'atlas-assistant',

@@ -21,7 +21,8 @@ final class OpenAiDecisionScopeClient
         }
 
         try {
-            $body = Http::withToken($apiKey)->acceptJson()->connectTimeout(5)
+            $body = Http::withOptions(['verify' => config('assistant.tls_ca_bundle', true)])
+                ->withToken($apiKey)->acceptJson()->connectTimeout(5)
                 ->timeout((int) config('assistant.decisions.timeout_seconds'))
                 ->post((string) config('assistant.decisions.endpoint'), [
                     'model' => (string) config('assistant.decisions.model'),
