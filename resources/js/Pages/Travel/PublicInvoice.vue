@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 type Company = {
     name: string;
     registrationNumber?: string | null;
@@ -51,6 +52,7 @@ const props = defineProps<{
     downloadUrl: string;
 }>();
 
+const visibleLines = computed(() => props.lines.filter((line) => Number(line.quantity) !== 0));
 const money = (amount: string | number) => `${props.invoice.currency} ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
 const statusClass = props.invoice.status.toUpperCase() === 'PAID'
@@ -130,7 +132,7 @@ function printInvoice() {
                     <table class="w-full min-w-[680px] text-left text-sm">
                         <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th class="px-4 py-3">Description</th><th class="px-4 py-3 text-right">Qty</th><th class="px-4 py-3 text-right">Unit price</th><th class="px-4 py-3 text-right">Discount</th><th class="px-4 py-3 text-right">Tax</th><th class="px-4 py-3 text-right">Amount</th></tr></thead>
                         <tbody class="divide-y divide-slate-100">
-                            <tr v-for="(line, index) in lines" :key="`${line.description}-${index}`">
+                            <tr v-for="(line, index) in visibleLines" :key="`${line.description}-${index}`">
                                 <td class="px-4 py-4 font-medium text-slate-800">{{ line.description }}</td>
                                 <td class="whitespace-nowrap px-4 py-4 text-right">{{ Number(line.quantity).toLocaleString('en-MY') }}</td>
                                 <td class="whitespace-nowrap px-4 py-4 text-right">{{ money(line.unitPrice) }}</td>

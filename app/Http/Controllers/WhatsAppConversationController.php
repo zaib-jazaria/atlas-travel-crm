@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -20,6 +22,7 @@ class WhatsAppConversationController extends Controller
     {
         $this->authorizeRead($request);
         $companyId = $request->attributes->get('atlas.company')->id;
+        [$accessToken] = $this->apiCredentials($companyId);
         $canManage = in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true);
         $conversations = DB::table('TravelConversation as conversation')
             ->join('WhatsAppNumberMapping as mapping', 'mapping.id', '=', 'conversation.mappingId')
@@ -45,7 +48,7 @@ class WhatsAppConversationController extends Controller
         return Inertia::render('Travel/WhatsAppInbox', [
             'conversations' => $conversations, 'selected' => $selected, 'messages' => $messages,
             'team' => $team, 'quotes' => $quotes, 'canManage' => $canManage,
-            'configured' => (bool) config('atlas.whatsapp.access_token'),
+            'configured' => $accessToken !== '',
         ]);
     }
 
@@ -65,9 +68,8 @@ class WhatsAppConversationController extends Controller
         }
         $mapping = DB::table('WhatsAppNumberMapping')->where('accountBookId', $conversation->accountBookId)
             ->where('id', $conversation->mappingId)->where('isActive', true)->first();
-        $token = config('atlas.whatsapp.access_token');
-        $version = config('atlas.whatsapp.graph_version');
-        if (! $mapping || ! $token || preg_match('/^v\d+\.\d+$/D', $version) !== 1) {
+        [$token, $version] = $this->apiCredentials($conversation->accountBookId);
+        if (! $mapping || $token === '' || preg_match('/^v\d+\.\d+$/D', $version) !== 1) {
             throw ValidationException::withMessages(['body' => 'WhatsApp Cloud API is not configured for this sender line.']);
         }
         $logId = (string) Str::uuid();
@@ -145,7 +147,8 @@ class WhatsAppConversationController extends Controller
         }
         $mapping = DB::table('WhatsAppNumberMapping')->where('accountBookId', $conversation->accountBookId)
             ->where('id', $conversation->mappingId)->where('isActive', true)->exists();
-        if (! $mapping || ! config('atlas.whatsapp.access_token')) {
+        [$token] = $this->apiCredentials($conversation->accountBookId);
+        if (! $mapping || $token === '') {
             throw ValidationException::withMessages(['bookingId' => 'WhatsApp Cloud API is not configured for this sender line.']);
         }
     }
@@ -200,5 +203,23 @@ class WhatsAppConversationController extends Controller
     private function authorizeRead(Request $request): void
     {
         abort_if($request->attributes->get('atlas.role') === 'VIEWER', 403);
+    }
+
+    /** @return array{string, string} */
+    private function apiCredentials(string $companyId): array
+    {
+        $integration = DB::table('WhatsAppBusinessIntegration')->where('accountBookId', $companyId)
+            ->where('connected', true)->first(['accessToken', 'graphVersion']);
+        if ($integration) {
+            try {
+                return [Crypt::decryptString($integration->accessToken), $integration->graphVersion];
+            } catch (DecryptException) {
+                report(new \RuntimeException('The stored WhatsApp Business token could not be decrypted.'));
+
+                return ['', $integration->graphVersion];
+            }
+        }
+
+        return [(string) config('atlas.whatsapp.access_token', ''), (string) config('atlas.whatsapp.graph_version', 'v22.0')];
     }
 }

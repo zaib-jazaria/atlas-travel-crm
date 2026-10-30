@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed, ref } from 'vue';
-import { Link, router, useForm } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 const props = defineProps<{
@@ -11,6 +11,12 @@ const props = defineProps<{
     columns: string[];
     rows: { data: Array<Record<string, unknown>>; prev_page_url: string | null; next_page_url: string | null; total: number };
     search: string;
+    attention: string | null;
+    attendanceFilters: { employeeId: string; date: string; view: string };
+    attendanceEmployees: { id: string; name: string }[];
+    attendanceView: string;
+    absentEmployees: { id: string; employeeNo: string; name: string }[];
+    canViewPayroll: boolean;
     canCreateEnquiry: boolean;
     canManageBranches: boolean;
     canManagePackages: boolean;
@@ -21,28 +27,40 @@ const props = defineProps<{
     canCreateBooking: boolean;
     canManageWhatsAppLines: boolean;
     canDecideIds: string[];
+    canDecideAttendanceIds: string[];
     requiresDecisionReason: boolean;
     canDeleteIds: string[];
-    attendance: { employeeName: string; open: { id: string; clockIn: string } | null } | null;
+    attendance: { employeeName: string | null; canManageEmployees: boolean; open: { id: string; clockIn: string } | null } | null;
 }>();
 
 const query = ref(props.search);
+const attendanceFilters = ref({ ...props.attendanceFilters });
 const employeeRegister = props.module === 'hr' && props.resource === 'employees';
-const attendanceForm = useForm({ note: '', mode: 'WORK', shiftStart: '', shiftEnd: '' });
-
-function submitAttendance() {
-    attendanceForm.transform((data) => ({
-        ...data,
-        shiftStart: data.shiftStart ? new Date(data.shiftStart).toISOString() : '',
-        shiftEnd: data.shiftEnd ? new Date(data.shiftEnd).toISOString() : '',
-    })).post(props.attendance?.open ? '/hr/attendance/clock-out' : '/hr/attendance/clock-in', {
-        onSuccess: () => attendanceForm.reset('note'),
-    });
-}
-
 function submitSearch() {
-    router.get(`/modules/${props.module}/${props.resource}`, { search: query.value }, { preserveState: true, replace: true });
+    router.get(`/modules/${props.module}/${props.resource}`, { search: query.value, attention: props.attention || undefined }, { preserveState: true, replace: true });
 }
+
+function submitAttendanceFilters() {
+    router.get('/modules/hr/attendance', attendanceFilters.value, { preserveState: true, replace: true });
+}
+
+function clearAttendanceFilters() {
+    attendanceFilters.value = { employeeId: '', date: '', view: props.attendanceView };
+    submitAttendanceFilters();
+}
+
+function openAttendanceView(view: string) {
+    attendanceFilters.value.view = view;
+    router.get('/modules/hr/attendance', attendanceFilters.value, { preserveState: true, replace: true });
+}
+
+const attentionLabel = computed(() => ({
+    overdue: 'Showing overdue invoices with an outstanding balance.',
+    einvoice: 'Showing invoices that need e-Invoice submission or correction.',
+    pending: `Showing pending ${props.resource === 'leave' ? 'leave requests' : props.resource === 'claims' ? 'claims' : 'records'} for review.`,
+    'below-minimum': 'Showing upcoming departures below their minimum passenger count.',
+    'sync-error': 'Showing bookings with a finance synchronisation error.',
+} as Record<string, string>)[props.attention ?? ''] ?? '');
 
 function voidInvoice(row: Record<string, unknown>) {
     if (!window.confirm(`Void invoice ${String(row.number ?? '')}? This creates a reversing ledger entry.`)) return;
@@ -79,6 +97,14 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
         router.post(`/hr/${resource}/${String(row.id)}/decision`, { decision, reason });
     }
 }
+
+function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED') {
+    const reason = decision === 'REJECTED' ? window.prompt('Reason for rejecting this attendance record:')?.trim() : '';
+    if (decision === 'REJECTED' && !reason) return;
+    if (window.confirm(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} this completed attendance record?`)) {
+        router.post(`/hr/attendance/${String(row.id)}/decision`, { decision, reason });
+    }
+}
 </script>
 
 <template>
@@ -92,7 +118,7 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
                 <template v-else>
                     <Link :href="`/modules/${module}`" class="text-sm font-medium text-atlas-600 hover:text-atlas-700">← {{ titleCase(module) }}</Link>
                     <h1 class="mt-2 text-3xl font-semibold tracking-tight text-slate-950">{{ title }}</h1>
-                    <p class="mt-1 text-sm text-slate-500">{{ rows.total.toLocaleString() }} records in this company</p>
+                    <p class="mt-1 text-sm text-slate-500">{{ module === 'hr' && resource === 'attendance' && attendanceView === 'absent' ? `${absentEmployees.length.toLocaleString()} employees with no clock-in record` : `${rows.total.toLocaleString()} records in this company` }}</p>
                 </template>
             </div>
             <Link v-if="canCreateEnquiry" href="/travel/enquiries/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New enquiry</Link>
@@ -110,6 +136,10 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
             <Link v-if="module === 'hr' && resource === 'leave'" href="/hr/leave/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Apply for leave</Link>
             <Link v-if="module === 'hr' && resource === 'claims'" href="/hr/claims/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Submit claim</Link>
         </header>
+        <div v-if="attentionLabel" class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <span>{{ attentionLabel }}</span>
+            <Link :href="`/modules/${module}/${resource}`" class="font-semibold text-atlas-700 hover:underline">Show all records</Link>
+        </div>
 
         <section v-if="employeeRegister" class="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Employee pages">
@@ -132,29 +162,68 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
             </div>
         </section>
 
-        <form v-if="!employeeRegister || rows.total > 0" class="mb-5 flex max-w-lg gap-2" @submit.prevent="submitSearch">
+        <form v-if="resource !== 'attendance' && (!employeeRegister || rows.total > 0)" class="mb-5 flex max-w-lg gap-2" @submit.prevent="submitSearch">
             <label for="resource-search" class="sr-only">Search {{ title }}</label>
             <input id="resource-search" v-model="query" type="search" placeholder="Search this list" class="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:border-atlas-500 focus:outline-none">
             <button type="submit" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium hover:border-atlas-500">Search</button>
         </form>
 
-        <form v-if="attendance" class="mb-5 rounded-2xl border border-atlas-100 bg-atlas-50 p-5" @submit.prevent="submitAttendance">
-            <p class="font-semibold text-slate-900">{{ attendance.employeeName }}</p>
-            <p class="mt-1 text-sm text-slate-600">{{ attendance.open ? `Clocked in at ${new Date(attendance.open.clockIn).toLocaleString('en-MY')}` : 'Ready to clock in on this computer' }}</p>
-            <label class="mt-4 block text-sm font-medium text-slate-700">Note<input v-model="attendanceForm.note" maxlength="500" class="mt-2 w-full max-w-lg rounded-xl border border-slate-300 bg-white px-3 py-2"></label>
-            <div v-if="!attendance.open" class="mt-3 flex flex-wrap gap-3">
-                <label class="text-sm font-medium text-slate-700">Shift start<input v-model="attendanceForm.shiftStart" type="datetime-local" class="mt-1 block rounded-xl border border-slate-300 bg-white px-3 py-2"></label>
-                <label class="text-sm font-medium text-slate-700">Shift end<input v-model="attendanceForm.shiftEnd" type="datetime-local" class="mt-1 block rounded-xl border border-slate-300 bg-white px-3 py-2"></label>
-            </div>
-            <p v-if="attendanceForm.errors.note || attendanceForm.errors.attendance || attendanceForm.errors.shiftStart" class="mt-2 text-sm text-red-600">{{ attendanceForm.errors.note || attendanceForm.errors.attendance || attendanceForm.errors.shiftStart }}</p>
-            <button :disabled="attendanceForm.processing" class="mt-4 rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ attendance.open ? 'Clock out' : 'Clock in' }}</button>
-        </form>
+        <section v-if="module === 'hr' && resource === 'attendance'" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <h2 class="mb-3 text-sm font-semibold text-slate-900">Filter data</h2>
+            <form class="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_minmax(180px,1fr)_auto]" @submit.prevent="submitAttendanceFilters">
+                <label class="text-xs font-medium text-slate-600">Employee
+                    <select v-model="attendanceFilters.employeeId" class="mt-1 block h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-atlas-500 focus:outline-none">
+                        <option value="">All employees</option><option v-for="employee in attendanceEmployees" :key="employee.id" :value="employee.id">{{ employee.name }}</option>
+                    </select>
+                </label>
+                <label class="text-xs font-medium text-slate-600">Date
+                    <input v-model="attendanceFilters.date" type="date" class="mt-1 block h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 focus:border-atlas-500 focus:outline-none">
+                </label>
+                <div class="flex items-end gap-2">
+                    <button type="submit" class="h-10 rounded-lg bg-atlas-600 px-4 text-sm font-semibold text-white hover:bg-atlas-700">Filter</button>
+                    <button type="button" class="h-10 rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" title="Clear filters" @click="clearAttendanceFilters">Reset</button>
+                    <button type="button" class="grid size-10 place-items-center rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50" aria-label="Refresh attendance" title="Refresh attendance" @click="router.reload()">⟳</button>
+                </div>
+            </form>
+        </section>
 
-        <div v-if="!employeeRegister || rows.total > 0" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <nav v-if="module === 'hr' && resource === 'attendance'" class="mb-5 flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Attendance views">
+            <button v-for="tab in [{ id: 'today', label: `Today's Attendance` }, { id: 'absent', label: 'Absent' }, { id: 'ot-request', label: 'OT Request' }, { id: 'ot-form', label: 'OT Form' }]" :key="tab.id" type="button" class="shrink-0 border-b-2 px-4 py-3 text-sm transition" :class="attendanceView === tab.id ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'" :aria-current="attendanceView === tab.id ? 'page' : undefined" @click="openAttendanceView(tab.id)">{{ tab.label }}</button>
+        </nav>
+
+        <section v-if="attendance && !attendance.employeeName" class="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5">
+            <div>
+                <h2 class="font-semibold text-slate-900">Clock in/out is not linked to this login</h2>
+                <p class="mt-1 max-w-2xl text-sm text-slate-700">Clock actions are tied to an employee record so attendance is recorded for the right person. Link this login to its employee record in HR first.</p>
+            </div>
+            <Link v-if="attendance.canManageEmployees" href="/modules/hr/employees" class="shrink-0 rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Open Employees</Link>
+            <p v-else class="text-sm font-medium text-slate-700">Please ask your HR administrator to link your employee account.</p>
+        </section>
+
+        <section v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'absent'" class="mb-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="border-b border-slate-200 px-5 py-4"><h2 class="font-semibold text-slate-900">No clock-in record for {{ attendanceFilters.date || 'today' }}</h2><p class="mt-1 text-sm text-slate-500">This list identifies active employees without a clock-in record. Check the roster and approved leave before treating it as a confirmed absence.</p></div>
+            <div v-if="absentEmployees.length" class="divide-y divide-slate-100">
+                <div v-for="employee in absentEmployees" :key="employee.id" class="flex items-center justify-between gap-4 px-5 py-3 text-sm"><span class="font-medium text-slate-800">{{ employee.name }}</span><span class="text-slate-500">{{ employee.employeeNo }}</span></div>
+            </div>
+            <p v-else class="px-5 py-10 text-center text-sm text-slate-500">All active employees have a clock-in record for this date.</p>
+        </section>
+
+        <section v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request'" class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Overtime hours are included automatically for payroll. This list highlights completed sessions above the configured standard hours; only unusually long sessions (over 12 hours) need manager review.
+        </section>
+
+        <section v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'ot-form'" class="mb-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h2 class="text-lg font-semibold text-slate-900">Overtime figures are entered through Payroll</h2>
+            <p class="mt-2 max-w-2xl text-sm text-slate-600">MyAtlas calculates indicative overtime from approved attendance records. Review the hours and enter the authorized overtime amount in the payroll period; attendance alone does not add overtime pay.</p>
+            <Link v-if="canViewPayroll" href="/hr/payroll" class="mt-4 inline-flex rounded-lg bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700">Open Payroll</Link>
+            <p v-else class="mt-4 text-sm text-slate-600">Ask a payroll administrator to review and enter overtime figures.</p>
+        </section>
+
+        <div v-if="(!employeeRegister || rows.total > 0) && (module !== 'hr' || resource !== 'attendance' || ['today', 'ot-request'].includes(attendanceView))" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
                     <thead class="bg-slate-50 text-slate-600">
-                        <tr><th v-for="column in columns" :key="column" scope="col" class="whitespace-nowrap px-5 py-3 font-semibold">{{ titleCase(column) }}</th><th v-if="resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims'" scope="col" class="px-5 py-3 font-semibold">Action</th></tr>
+                        <tr><th v-for="column in columns" :key="column" scope="col" class="whitespace-nowrap px-5 py-3 font-semibold">{{ titleCase(column) }}</th><th v-if="resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request')" scope="col" class="px-5 py-3 font-semibold">{{ module === 'hr' && resource === 'attendance' ? 'Review' : 'Action' }}</th></tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <tr v-for="row in rows.data" :key="String(row.id)" class="hover:bg-slate-50">
@@ -169,8 +238,9 @@ function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' 
                             <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
                             <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><template v-if="resource === 'invoices'"><Link v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" :href="`/finance/invoices/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><a :href="`/finance/invoices/${row.id}/pdf`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Print PDF" title="Print PDF"><ActionIcon name="download" /></a><button v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" type="button" @click="voidInvoice(row)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700" aria-label="Void" title="Void"><ActionIcon name="reject" /></button></template></td>
                             <td v-if="module === 'hr' && ['leave', 'claims'].includes(resource)" class="whitespace-nowrap px-5 py-4"><div class="flex items-center gap-1.5"><Link :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`Edit ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Edit" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="edit" /></Link><template v-if="canDecideIds.includes(String(row.id))"><button type="button" :aria-label="`Approve ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Approve" @click="decide(row, 'APPROVED')" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"><ActionIcon name="approve" /></button><button type="button" :aria-label="`Reject ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Reject" @click="decide(row, 'REJECTED')" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="reject" /></button><button type="button" :aria-label="`Return ${resource === 'leave' ? 'leave request' : 'claim'} for changes`" title="Return for changes" @click="decide(row, 'RETURNED')" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="return" /></button></template><button v-if="canDeleteIds.includes(String(row.id))" type="button" :aria-label="`Delete ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Delete draft request" @click="router.delete(`/hr/${resource}/${String(row.id)}`, { onBefore: () => window.confirm(`Delete this ${resource === 'leave' ? 'leave request' : 'claim'}?`) })" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="delete" /></button></div></td>
+                            <td v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request'" class="whitespace-nowrap px-5 py-4"><div v-if="canDecideAttendanceIds.includes(String(row.id))" class="flex items-center gap-1.5"><button type="button" title="Approve long session for payroll" aria-label="Approve long attendance session for payroll" @click="decideAttendance(row, 'APPROVED')" class="inline-flex size-8 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50"><ActionIcon name="approve" /></button><button type="button" title="Reject long session" aria-label="Reject long attendance session" @click="decideAttendance(row, 'REJECTED')" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"><ActionIcon name="reject" /></button></div><span v-else class="text-xs text-slate-400">Payroll ready</span></td>
                         </tr>
-                        <tr v-if="rows.data.length === 0"><td :colspan="columns.length + (resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' ? 1 : 0)" class="px-5 py-12 text-center text-slate-500">No records found.</td></tr>
+                        <tr v-if="rows.data.length === 0"><td :colspan="columns.length + (resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request') ? 1 : 0)" class="px-5 py-12 text-center text-slate-500">No records found.</td></tr>
                     </tbody>
                 </table>
             </div>

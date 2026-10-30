@@ -5,6 +5,7 @@ const paths: Record<string, string> = {
     view: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z',
     edit: 'm15 5 4 4M4 20l4-1L21 6a2.12 2.12 0 0 0-3-3L5 16l-1 4Z',
     open: 'M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',
+    link: 'M10 13a5 5 0 0 0 7.07 0l3-3A5 5 0 0 0 13 2.93l-1.72 1.71m2.72 6.36a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.71-1.71',
     approve: 'm5 12 4 4L19 6',
     reject: 'm6 6 12 12M18 6 6 18',
     delete: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
@@ -26,7 +27,11 @@ const paths: Record<string, string> = {
 </script>
 
 <template>
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
+    <svg v-if="name === 'whatsapp'" aria-hidden="true" viewBox="0 0 24 24" class="size-4 shrink-0">
+        <path fill="currentColor" d="M20.52 3.48A11.82 11.82 0 0 0 3.48 20.52L2 22l4.25-1.11A11.82 11.82 0 1 0 20.52 3.48Z" />
+        <path fill="white" d="M17.5 14.2c-.3-.15-1.8-.9-2.08-1s-.48-.15-.68.15-.78 1-.95 1.2-.35.22-.65.07a8.35 8.35 0 0 1-2.45-1.52 9.17 9.17 0 0 1-1.7-2.12c-.18-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.18.2-.3.3-.5.1-.2.05-.38-.02-.53-.08-.15-.68-1.63-.93-2.23-.24-.58-.5-.5-.68-.51h-.58c-.2 0-.53.08-.8.38-.28.3-1.05 1.02-1.05 2.5s1.08 2.9 1.23 3.1c.15.2 2.12 3.24 5.13 4.54.72.31 1.28.5 1.72.64.72.23 1.38.2 1.9.12.58-.09 1.8-.74 2.05-1.46.25-.72.25-1.34.18-1.47-.08-.13-.28-.2-.58-.35Z" />
+    </svg>
+    <svg v-else aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-4 shrink-0">
         <path :d="paths[name] ?? paths.document" />
     </svg>
 </template>

@@ -74,6 +74,10 @@ final class AssistantProposalExecutor
                             ->where('employeeId', $arguments['employeeId'])->lockForUpdate()->first();
                     }
                 }
+                if ($proposal->action_name === 'booking.update_quote.v1') {
+                    DB::table('TravelBooking')->where('accountBookId', $proposal->account_book_id)
+                        ->where('id', $arguments['bookingId'])->lockForUpdate()->first();
+                }
                 $action->authorize($requester, $arguments);
                 $executionActor = in_array($proposal->action_name, ['leave.decide.v1', 'claim.decide.v1'], true) ? $approver : $requester;
                 $action->authorize($executionActor, $arguments);
@@ -92,6 +96,9 @@ final class AssistantProposalExecutor
                 $existing = DB::table('atlas_ai_executions')->where('proposal_id', $proposalId)->first();
                 if ($existing?->status === 'SUCCEEDED') {
                     DB::table('atlas_ai_proposals')->where('id', $proposalId)->update(['status' => 'SUCCEEDED', 'updated_at' => now()]);
+                    if ($proposal->task_id) {
+                        DB::table('atlas_ai_tasks')->where('id', $proposal->task_id)->update(['status' => 'COMPLETED', 'completed_at' => now(), 'updated_at' => now()]);
+                    }
 
                     return;
                 }
@@ -116,9 +123,17 @@ final class AssistantProposalExecutor
                 $nextStep = $partial
                     ? ['content' => $isMalay ? 'Tempahan telah disahkan, tetapi invois Finance memerlukan perhatian. Mahu saya bantu semak isu invois itu?' : 'The booking is confirmed, but its Finance invoice needs attention. Would you like me to help review the invoice issue?', 'choices' => []]
                     : $this->nextStep($proposal->action_name, $result, $isMalay);
+                if ($proposal->task_id) {
+                    DB::table('atlas_ai_tasks')->where('id', $proposal->task_id)->update([
+                        'status' => $partial ? 'PARTIALLY_COMPLETED' : 'COMPLETED',
+                        'result' => json_encode($result), 'next_step' => $nextStep['content'],
+                        'pause_reason' => $partial ? 'A connected record needs a manual check.' : null,
+                        'completed_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
                 DB::table('atlas_ai_messages')->insert(['id' => (string) Str::uuid(), 'conversation_id' => $proposal->conversation_id,
                     'role' => 'assistant', 'content' => $nextStep['content'],
-                    'status' => $partial ? 'FAILED' : 'COMPLETED', 'response_metadata' => json_encode(['proposal_id' => $proposalId, 'action_name' => $proposal->action_name, 'execution_id' => DB::table('atlas_ai_executions')->where('proposal_id', $proposalId)->value('id'), 'result' => $result, 'follow_up' => $nextStep['choices']]),
+                    'status' => $partial ? 'FAILED' : 'COMPLETED', 'response_metadata' => json_encode(['proposal_id' => $proposalId, 'task_id' => $proposal->task_id, 'action_name' => $proposal->action_name, 'execution_id' => DB::table('atlas_ai_executions')->where('proposal_id', $proposalId)->value('id'), 'result' => $result, 'follow_up' => $nextStep['choices']]),
                     'created_at' => now(), 'updated_at' => now()]);
             }, 3);
         } catch (Throwable $exception) {
@@ -133,6 +148,12 @@ final class AssistantProposalExecutor
                     return;
                 }
                 DB::table('atlas_ai_proposals')->where('id', $proposalId)->update(['status' => 'FAILED', 'updated_at' => now()]);
+                if ($proposal->task_id) {
+                    DB::table('atlas_ai_tasks')->where('id', $proposal->task_id)->update([
+                        'status' => 'FAILED', 'pause_reason' => 'Execution failed validation or the saved record changed. Prepare a fresh proposal.',
+                        'completed_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
                 if (in_array($proposal->action_name, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1', 'payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
                     $message = $exception instanceof ValidationException
                         ? (string) collect($exception->errors())->flatten()->first()
@@ -168,12 +189,41 @@ final class AssistantProposalExecutor
         $bookingId = (string) ($result['booking_id'] ?? '');
 
         return match ($action) {
+            'package.create.v1', 'package.update.v1' => [
+                'content' => $isMalay ? 'Pakej perjalanan telah disimpan. Mahu buka pakej ini untuk menambah jadual perjalanan?' : 'The travel package has been saved. Would you like to open it to add itinerary details?',
+                'choices' => isset($result['packageId']) ? [['label' => $isMalay ? 'Buka jadual perjalanan' : 'Open itinerary',
+                    'url' => route('packages.details', ['id' => $result['packageId']], false)]] : [],
+            ],
+            'package.itinerary.save.v1' => [
+                'content' => $isMalay ? 'Butiran hari jadual perjalanan telah disimpan. Mahu tambah atau kemas kini hari lain?' : 'The itinerary day has been saved. Would you like to add or update another day?',
+                'choices' => isset($result['packageId']) ? [['label' => $isMalay ? 'Buka jadual perjalanan' : 'Open itinerary',
+                    'url' => route('packages.details', ['id' => $result['packageId']], false)]] : [],
+            ],
+            'travel.enquiry.save.v1' => [
+                'content' => ($isMalay ? 'Pertanyaan pelanggan ' : 'Enquiry for ').($result['customerName'] ?? '').' ('.($result['reference'] ?? '').') telah disimpan. Mahu sediakan sebut harga daripada maklumat ini?',
+                'choices' => array_values(array_filter([
+                    ! empty($result['reference']) ? ['label' => $isMalay ? 'Sediakan sebut harga' : 'Prepare quotation',
+                        'prompt' => ($isMalay ? 'Sediakan sebut harga daripada pertanyaan ' : 'Prepare a quotation from enquiry ').$result['reference']] : null,
+                    ['label' => $isMalay ? 'Buka pertanyaan' : 'Open enquiry', 'url' => route('resources.index', ['module' => 'travel', 'resource' => 'enquiries'], false)],
+                ])),
+            ],
+            'travel.traveller.save.v1' => [
+                'content' => $isMalay ? 'Maklumat pengembara telah disimpan. Mahu saya cari tempahan atau pertanyaan berkaitan?' : 'The traveller record has been saved. Would you like me to look for related bookings or enquiries?',
+                'choices' => [['label' => $isMalay ? 'Cari rekod pengembara' : 'Find traveller records', 'prompt' => ($isMalay ? 'Cari pengembara ' : 'Find traveller ').($result['travelerName'] ?? '')]],
+            ],
             'booking.create_quote.v1' => [
                 'content' => $isMalay ? 'Sebut harga telah disimpan. Mahu saya sediakan pautan WhatsApp untuk pelanggan, atau anda mahu semak tempahan dahulu?' : 'The quotation is saved. Would you like me to prepare its WhatsApp link for the customer, or review the booking first?',
                 'choices' => array_values(array_filter([
                     ['label' => $isMalay ? 'Kongsi melalui WhatsApp' : 'Share on WhatsApp', 'prompt' => ($isMalay ? 'Hantar sebut harga tempahan ' : 'Share the quotation for booking ').$reference.' on WhatsApp'],
                     $bookingId !== '' ? ['label' => $isMalay ? 'Semak tempahan' : 'Review booking', 'url' => route('bookings.edit', ['id' => $bookingId], false)] : null,
                     ['label' => $isMalay ? 'Selesai buat masa ini' : 'Finish for now'],
+                ])),
+            ],
+            'booking.update_quote.v1' => [
+                'content' => $isMalay ? 'Pindaan sebut harga telah disimpan. Pelanggan perlu menyemak dan menerima versi baharu sebelum tempahan boleh disahkan. Mahu saya sediakan pautan penerimaan baharu?' : 'The quotation amendment is saved. The customer must review and accept the new version before the booking can be confirmed. Would you like me to prepare a fresh acceptance link?',
+                'choices' => array_values(array_filter([
+                    $reference !== '' ? ['label' => $isMalay ? 'Sediakan pautan baharu' : 'Prepare new acceptance link', 'prompt' => ($isMalay ? 'Sediakan pautan penerimaan sebut harga ' : 'Prepare a new acceptance link for quotation ').$reference] : null,
+                    $bookingId !== '' ? ['label' => $isMalay ? 'Semak tempahan' : 'Review booking', 'url' => route('bookings.edit', ['id' => $bookingId], false)] : null,
                 ])),
             ],
             'booking.confirm.v1' => [
@@ -184,16 +234,17 @@ final class AssistantProposalExecutor
                     ['label' => $isMalay ? 'Selesai buat masa ini' : 'Finish for now'],
                 ])),
             ],
-            'booking.share_quote_whatsapp.v1' => [
-                'content' => $isMalay ? 'Pautan sebut harga sedia. Buka WhatsApp di bawah dan tekan Hantar. Selepas itu, tandakan penghantaran di sini supaya status tempahan dikemas kini.' : 'The quotation link is ready. Open WhatsApp below and press Send. Then mark it as sent here so the booking status updates.',
-                'choices' => [['label' => $isMalay ? 'Semak status tempahan' : 'Check booking status', 'prompt' => ($isMalay ? 'Semak status tempahan ' : 'Check booking status ').$reference]],
-            ],
+            'booking.share_quote_whatsapp.v1' => $this->quoteDeliveryNextStep($result, $reference, $isMalay),
             'payment.record_receipt.v1' => [
                 'content' => $isMalay ? 'Bayaran telah direkodkan. Mahu saya semak baki invois terkini atau tempahan lain yang memerlukan perhatian?' : 'The payment is recorded. Would you like me to check the updated invoice balance or other items needing attention?',
                 'choices' => [
                     ['label' => $isMalay ? 'Semak invois tertunggak' : 'Check outstanding invoices', 'prompt' => $isMalay ? 'Tunjukkan invois tertunggak' : 'Show outstanding invoices'],
                     ['label' => $isMalay ? 'Semak kerja tertangguh' : 'Check pending work', 'prompt' => $isMalay ? 'Apa lagi yang memerlukan perhatian saya?' : 'What else needs my attention?'],
                 ],
+            ],
+            'payment.allocate_deposit.v1' => [
+                'content' => $isMalay ? 'Deposit telah digunakan untuk mengurangkan baki invois dan catatan Finance telah direkodkan. Mahu saya semak baki terkini atau resit lain?' : 'The deposit was applied to the invoice and the Finance journal was posted. Would you like me to check the remaining balance or another receipt?',
+                'choices' => [['label' => $isMalay ? 'Semak invois tertunggak' : 'Check outstanding invoices', 'prompt' => $isMalay ? 'Tunjukkan invois tertunggak' : 'Show outstanding invoices']],
             ],
             'claim.apply.v1' => ['content' => $isMalay ? 'Tuntutan telah dihantar.' : 'Claim submitted.', 'choices' => []],
             'payroll.period.open.v1' => ['content' => $isMalay ? 'Tempoh gaji telah dibuka.' : 'Payroll period opened.',
@@ -228,5 +279,31 @@ final class AssistantProposalExecutor
                 'choices' => [['label' => $isMalay ? 'Semak kerja tertangguh' : 'Check pending work', 'prompt' => $isMalay ? 'Apa yang memerlukan perhatian saya?' : 'What needs my attention?']],
             ],
         };
+    }
+
+    /** @return array{content: string, choices: list<array<string, string>>} */
+    private function quoteDeliveryNextStep(array $result, string $reference, bool $isMalay): array
+    {
+        $emailSent = ($result['email_status'] ?? null) === 'SENT';
+        $hasWhatsapp = is_string($result['whatsapp_url'] ?? null) && $result['whatsapp_url'] !== '';
+        $content = $emailSent
+            ? ($isMalay ? 'Sebut harga telah dihantar melalui e-mel kepada '.($result['email_recipient'] ?? 'pelanggan').'.' : 'The quotation was sent by email to '.($result['email_recipient'] ?? 'the customer').'.')
+            : ($isMalay ? 'Pautan sebut harga sedia.' : 'The quotation link is ready.');
+        if ($hasWhatsapp) {
+            $content .= $isMalay
+                ? ' WhatsApp dibuka dengan mesej yang disediakan; tekan Hantar dan sahkan penghantaran dalam MyAtlas selepas itu.'
+                : ' WhatsApp is ready with the message filled in; press Send, then confirm the hand-off in MyAtlas.';
+        }
+
+        $choices = [];
+        if ($hasWhatsapp) {
+            $choices[] = ['label' => $isMalay ? 'Buka WhatsApp' : 'Open WhatsApp', 'url' => $result['whatsapp_url']];
+        }
+        if (is_string($result['quote_url'] ?? null)) {
+            $choices[] = ['label' => $isMalay ? 'Buka pautan sebut harga' : 'Open quotation link', 'url' => $result['quote_url']];
+        }
+        $choices[] = ['label' => $isMalay ? 'Semak tempahan' : 'Review booking', 'prompt' => ($isMalay ? 'Semak status tempahan ' : 'Check booking status ').$reference];
+
+        return ['content' => $content, 'choices' => $choices];
     }
 }

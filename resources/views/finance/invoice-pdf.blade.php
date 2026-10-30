@@ -88,7 +88,9 @@
 
     <table class="items"><thead><tr><th>Description</th><th class="right">Qty</th><th class="right">Unit price</th><th class="right">Discount</th><th class="right">Tax</th><th class="right">Total</th></tr></thead><tbody>
         @foreach($lines as $line)
+            @if((float) $line->quantity !== 0.0)
             <tr><td>{{ $line->description }}</td><td class="right">{{ number_format((float) $line->quantity, 4) }}</td><td class="right">{{ number_format((float) $line->unitPrice, 2) }}</td><td class="right">{{ number_format((float) $line->discount, 2) }}</td><td class="right">{{ number_format((float) $line->taxAmount, 2) }}</td><td class="right">{{ number_format((float) $line->total, 2) }}</td></tr>
+            @endif
         @endforeach
     </tbody></table>
     <table class="totals"><tr><td>Subtotal</td><td class="right">{{ $invoice->currency }} {{ number_format((float) $invoice->subtotal, 2) }}</td></tr><tr><td>Tax</td><td class="right">{{ $invoice->currency }} {{ number_format((float) $invoice->taxTotal, 2) }}</td></tr><tr class="grand"><td>Invoice total</td><td class="right">{{ $invoice->currency }} {{ number_format((float) $invoice->total, 2) }}</td></tr><tr><td>Paid</td><td class="right">{{ $invoice->currency }} {{ number_format((float) $invoice->paid, 2) }}</td></tr><tr class="balance"><td>Balance due</td><td class="right">{{ $invoice->currency }} {{ number_format((float) $invoice->balance, 2) }}</td></tr></table>

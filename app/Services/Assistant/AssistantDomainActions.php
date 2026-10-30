@@ -7,10 +7,12 @@ use App\Services\Hr\LeaveWorkflowService;
 use App\Services\Travel\BookingConfirmationService;
 use App\Services\Travel\BookingQuotationService;
 use App\Services\Travel\QuoteLinkIssuer;
+use App\Services\Travel\TravelDepositAllocationService;
 use App\Support\AtlasResources;
 use App\Support\TravelReceiptPosting;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -26,16 +28,41 @@ final class AssistantDomainActions
         private AssistantClaimActions $claims,
         private AssistantPayrollActions $payroll,
         private TravelReceiptPosting $receipts,
+        private AssistantTravelPackageActions $travelPackages,
+        private AssistantTravelContactActions $travelContacts,
+        private AssistantTravelWorkflowActions $travelWorkflows,
+        private TravelDepositAllocationService $depositAllocations,
     ) {}
 
     public function authorize(string $name, AssistantActor $actor, array $arguments): void
     {
         abort_unless($actor->allowsPermission('use-assistant'), 403);
+        if ($name === 'travel.workflow.read.v1') {
+            $this->travelWorkflows->authorizeRead($actor, $arguments);
+
+            return;
+        }
+        if ($name === 'travel.workflow.prepare.v1') {
+            $this->travelWorkflows->authorizeWrite($actor, $arguments);
+
+            return;
+        }
+        if (str_starts_with($name, 'package.')) {
+            $this->travelPackages->authorize($name, $actor);
+
+            return;
+        }
+        if (in_array($name, ['travel.enquiry.save.v1', 'travel.traveller.save.v1'], true)) {
+            $this->travelContacts->authorize($name, $actor, $arguments);
+
+            return;
+        }
         $permission = match ($name) {
             'booking.search.v1', 'booking.details.v1' => 'travel.bookings.view',
-            'booking.create_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => 'travel.bookings.manage',
+            'booking.create_quote.v1', 'booking.update_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => 'travel.bookings.manage',
             'payment.outstanding.v1' => 'travel.payments.view',
             'payment.record_receipt.v1' => 'travel.payments.manage',
+            'payment.allocate_deposit.v1' => 'travel.payments.manage',
             'leave.balance.v1', 'leave.pending.v1' => 'hr.leave.view',
             'leave.apply.v1', 'leave.decide.v1' => 'hr.leave.manage',
             'claim.apply.v1', 'claim.decide.v1' => 'hr.claims.manage',
@@ -80,11 +107,14 @@ final class AssistantDomainActions
         if ($actor->role === 'VIEWER') {
             abort(403);
         }
-        if (in_array($name, ['booking.create_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1'], true)) {
+        if (in_array($name, ['booking.create_quote.v1', 'booking.update_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1'], true)) {
             abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
         }
         if ($name === 'payment.record_receipt.v1') {
             abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
+        }
+        if ($name === 'payment.allocate_deposit.v1') {
+            abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         }
         if ($name === 'leave.pending.v1' || $name === 'leave.decide.v1') {
             abort_unless(in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
@@ -100,6 +130,15 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function validate(string $name, AssistantActor $actor, array $arguments, ?string $messageId): array
     {
+        if ($name === 'travel.workflow.prepare.v1') {
+            return $this->travelWorkflows->validate($actor, $arguments);
+        }
+        if (str_starts_with($name, 'package.')) {
+            return $this->travelPackages->validate($name, $actor, $arguments);
+        }
+        if (in_array($name, ['travel.enquiry.save.v1', 'travel.traveller.save.v1'], true)) {
+            return $this->travelContacts->validate($name, $actor, $arguments);
+        }
         if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
             return $this->payroll->validate($name, $actor, $arguments);
         }
@@ -110,9 +149,12 @@ final class AssistantDomainActions
             'booking.search.v1', 'booking.details.v1', 'payment.outstanding.v1' => ['query', 'bookingReference'],
             'work.attention.v1' => ['scope'],
             'module.records.v1' => ['module', 'resource', 'query', 'status'],
-            'leave.balance.v1' => ['employeeName'], 'booking.create_quote.v1' => ['customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId'],
-            'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => ['bookingReference', 'bookingId'],
+            'leave.balance.v1' => ['employeeName'], 'booking.create_quote.v1' => ['customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId', 'enquiryReference'],
+            'booking.update_quote.v1' => ['bookingId', 'bookingReference', 'customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId', 'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId'],
+            'booking.confirm.v1' => ['bookingReference', 'bookingId'],
+            'booking.share_quote_whatsapp.v1' => ['bookingReference', 'bookingId', 'channel', 'customerEmail', 'customerPhone'],
             'payment.record_receipt.v1' => ['bookingReference', 'amount', 'date', 'method', 'reference', 'notes', 'attachmentId'],
+            'payment.allocate_deposit.v1' => ['depositId', 'depositNumber', 'bookingId', 'bookingReference', 'amount'],
             'leave.apply.v1' => ['employeeId', 'employeeName', 'leaveType', 'startDate', 'endDate', 'reason', 'attachmentId', 'halfDay'],
             'leave.decide.v1' => ['employeeName', 'leaveType', 'startDate', 'decision', 'requestId', 'reason'],
             default => [],
@@ -120,9 +162,11 @@ final class AssistantDomainActions
 
         return match ($name) {
             'booking.create_quote.v1' => $this->validateQuote($actor, $arguments),
+            'booking.update_quote.v1' => $this->validateQuoteUpdate($actor, $arguments),
             'booking.confirm.v1' => $this->validateConfirm($actor, $arguments),
             'booking.share_quote_whatsapp.v1' => $this->validateShareQuote($actor, $arguments),
             'payment.record_receipt.v1' => $this->validateReceipt($actor, $arguments, $messageId),
+            'payment.allocate_deposit.v1' => $this->validateDepositAllocation($actor, $arguments),
             'leave.apply.v1' => $this->validateLeave($actor, $arguments, $messageId),
             'leave.decide.v1' => $this->validateLeaveDecision($actor, $arguments),
             default => $arguments,
@@ -132,6 +176,15 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function preview(string $name, AssistantActor $actor, array $arguments): array
     {
+        if ($name === 'travel.workflow.prepare.v1') {
+            return $this->travelWorkflows->preview($arguments);
+        }
+        if (str_starts_with($name, 'package.')) {
+            return $this->travelPackages->preview($name, $arguments);
+        }
+        if (in_array($name, ['travel.enquiry.save.v1', 'travel.traveller.save.v1'], true)) {
+            return $this->travelContacts->preview($name, $arguments);
+        }
         if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
             return $this->payroll->preview($name, $arguments);
         }
@@ -141,9 +194,11 @@ final class AssistantDomainActions
 
         return match ($name) {
             'booking.create_quote.v1' => $this->quotePreview($actor, $arguments),
+            'booking.update_quote.v1' => $this->quoteUpdatePreview($actor, $arguments),
             'booking.confirm.v1' => $this->confirmPreview($actor, $arguments),
             'booking.share_quote_whatsapp.v1' => $this->shareQuotePreview($actor, $arguments),
             'payment.record_receipt.v1' => $this->receiptPreview($actor, $arguments),
+            'payment.allocate_deposit.v1' => $this->depositAllocationPreview($actor, $arguments),
             'leave.apply.v1' => $this->leavePreview($actor, $arguments),
             'leave.decide.v1' => $this->leaveDecisionPreview($actor, $arguments),
             default => ['title' => 'Review action', 'summary' => 'Atlas will validate the requested change before execution.'],
@@ -153,11 +208,27 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function fingerprint(string $name, AssistantActor $actor, array $arguments): array
     {
+        if ($name === 'travel.workflow.prepare.v1') {
+            return $this->travelWorkflows->fingerprint($actor, $arguments);
+        }
+        if (str_starts_with($name, 'package.')) {
+            return $this->travelPackages->fingerprint($name, $actor, $arguments);
+        }
+        if (in_array($name, ['travel.enquiry.save.v1', 'travel.traveller.save.v1'], true)) {
+            return $this->travelContacts->fingerprint($name, $actor, $arguments);
+        }
         if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
             return $this->payroll->fingerprint($name, $actor, $arguments);
         }
         if (str_starts_with($name, 'claim.')) {
             return $this->claims->fingerprint($name, $actor, $arguments);
+        }
+        if ($name === 'booking.update_quote.v1') {
+            $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first();
+
+            return ['action' => $name, 'target_id' => $booking->id ?? null,
+                'target_hash' => $booking ? hash('sha256', json_encode((array) $booking)) : null,
+                'quote_revision' => $booking ? DB::table('TravelQuoteRevision')->where('bookingId', $booking->id)->orderByDesc('version')->value('status') : null];
         }
         if ($name === 'booking.create_quote.v1') {
             $package = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('id', $arguments['packageId'] ?? '')->first();
@@ -168,6 +239,15 @@ final class AssistantDomainActions
                 'package_hash' => $package ? hash('sha256', json_encode((array) $package)) : null,
                 'departure_id' => $departure->id ?? null, 'departure_hash' => $departure ? hash('sha256', json_encode((array) $departure)) : null];
         }
+        if ($name === 'payment.allocate_deposit.v1') {
+            $deposit = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $actor->companyId)->where('id', $arguments['depositId'])->first();
+            $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first();
+            $invoice = $booking?->financeInvoiceId ? DB::table('CustomerInvoice')->where('accountBookId', $actor->companyId)->where('id', $booking->financeInvoiceId)->first() : null;
+            return ['action' => $name, 'deposit_hash' => $deposit ? hash('sha256', json_encode((array) $deposit)) : null,
+                'booking_hash' => $booking ? hash('sha256', json_encode((array) $booking)) : null,
+                'invoice_hash' => $invoice ? hash('sha256', json_encode((array) $invoice)) : null,
+                'applied_amount' => $deposit ? (string) DB::table('CustomerPaymentApplication')->where('paymentId', $deposit->financePaymentId)->sum('amount') : null];
+        }
         $row = match ($name) {
             'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first(),
             'payment.record_receipt.v1' => DB::table('CustomerInvoice')->where('accountBookId', $actor->companyId)->where('id', $arguments['invoiceId'])->first(),
@@ -176,7 +256,15 @@ final class AssistantDomainActions
             default => null,
         };
         $revision = match ($name) {
-            'booking.confirm.v1', 'booking.share_quote_whatsapp.v1' => ['quote_revision' => DB::table('TravelQuoteRevision')->where('bookingId', $arguments['bookingId'])->orderByDesc('version')->value('status')],
+            'booking.confirm.v1' => ['quote_revision' => DB::table('TravelQuoteRevision')->where('bookingId', $arguments['bookingId'])->orderByDesc('version')->value('status')],
+            'booking.share_quote_whatsapp.v1' => ['quote_revision' => DB::table('TravelQuoteRevision')->where('bookingId', $arguments['bookingId'])->orderByDesc('version')->value('status'),
+                'channel' => $arguments['channel'] ?? 'whatsapp', 'requested_email' => $arguments['customerEmail'] ?? null,
+                'requested_phone' => $arguments['customerPhone'] ?? null,
+                'customer_contact_hash' => (function () use ($actor, $arguments): ?string {
+                    $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first(['customerId']);
+                    $customer = $booking ? DB::table('TravelCustomer')->where('accountBookId', $actor->companyId)->where('id', $booking->customerId)->first(['email', 'phone']) : null;
+                    return $customer ? hash('sha256', json_encode(['email' => $customer->email, 'phone' => $customer->phone])) : null;
+                })()],
             'payment.record_receipt.v1' => ['balance_cents' => $row ? GeneralLedgerService::toCents((string) $row->balance) : null],
             'leave.apply.v1' => ['employment_status' => $row->employmentStatus ?? null, 'start_date' => $row->startDate ?? null],
             'leave.decide.v1' => ['status' => $row->status ?? null, 'approval_step' => $row->approvalStep ?? null],
@@ -201,6 +289,15 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function execute(string $name, AssistantActor $actor, array $arguments, string $idempotencyKey): array
     {
+        if ($name === 'travel.workflow.prepare.v1') {
+            return $this->travelWorkflows->execute($actor, $arguments);
+        }
+        if (str_starts_with($name, 'package.')) {
+            return $this->travelPackages->execute($name, $actor, $arguments);
+        }
+        if (in_array($name, ['travel.enquiry.save.v1', 'travel.traveller.save.v1'], true)) {
+            return $this->travelContacts->execute($name, $actor, $arguments);
+        }
         if (in_array($name, ['payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
             return $this->payroll->execute($name, $actor, $arguments);
         }
@@ -210,9 +307,12 @@ final class AssistantDomainActions
 
         return match ($name) {
             'booking.create_quote.v1' => $this->executeQuote($actor, $arguments),
+            'booking.update_quote.v1' => $this->executeQuoteUpdate($actor, $arguments),
             'booking.confirm.v1' => $this->confirmation->confirm($actor->companyId, $actor->user->id, $actor->role, $arguments['bookingId']),
             'booking.share_quote_whatsapp.v1' => $this->executeShareQuote($actor, $arguments),
             'payment.record_receipt.v1' => $this->executeReceipt($actor, $arguments, $idempotencyKey),
+            'payment.allocate_deposit.v1' => $this->depositAllocations->allocate($actor->companyId, $actor->user->id,
+                $arguments['depositId'], $arguments['bookingId'], (string) $arguments['amount']),
             'leave.apply.v1' => $this->executeLeave($actor, $arguments),
             'leave.decide.v1' => $this->leave->decide($actor->companyId, $actor->user->id, $actor->role, $arguments['requestId'], $arguments['decision'], $arguments['reason'] ?? null),
             default => throw new \RuntimeException('Read-only actions cannot be executed as proposals.'),
@@ -222,6 +322,9 @@ final class AssistantDomainActions
     /** @return array<string, mixed> */
     public function read(string $name, AssistantActor $actor, array $arguments): array
     {
+        if ($name === 'travel.workflow.read.v1') {
+            return $this->travelWorkflows->read($actor, $arguments);
+        }
         if ($name === 'payroll.list.v1') {
             return $this->payroll->read($actor, $arguments);
         }
@@ -240,13 +343,37 @@ final class AssistantDomainActions
                 (string) ($arguments['query'] ?? ''),
                 (string) ($arguments['status'] ?? ''),
             ),
-            'assistant.help.v1' => ['help' => 'Try: search a booking, show its outstanding balance, prepare a quotation, apply for leave, or show leave awaiting your review. Changes are prepared for review and require approval before they are saved.'],
+            'assistant.help.v1' => ['help' => 'Try: search MyAtlas records, prepare or update a travel package, prepare a booking quotation, show its outstanding balance, apply for leave, or show leave awaiting your review. Changes are prepared for review and require approval before they are saved.'],
             default => ['unsupported' => true, 'help' => 'I can help with bookings, booking payments and leave requests. Please restate the request using one of those workflows.'],
         };
     }
 
     private function validateQuote(AssistantActor $actor, array $arguments): array
     {
+        if (empty($arguments['enquiryId']) && ! empty($arguments['enquiryReference'])) {
+            $query = DB::table('TravelEnquiry')->where('accountBookId', $actor->companyId)->where('reference', trim((string) $arguments['enquiryReference']))
+                ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('assignedToUserId', $actor->user->id));
+            $matches = $query->limit(2)->get(['id']);
+            if ($matches->count() !== 1) {
+                $arguments['_missing_fields'] = ['enquiryReference'];
+                $arguments['_candidate_selections'] = $matches->map(fn (object $row): array => ['enquiryId' => $row->id])->all();
+
+                return $arguments;
+            }
+            $arguments['enquiryId'] = $matches->first()->id;
+        }
+        if (! empty($arguments['enquiryId'])) {
+            $enquiry = DB::table('TravelEnquiry')->where('accountBookId', $actor->companyId)->where('id', $arguments['enquiryId'])
+                ->when($actor->role === 'CLERK', fn ($query) => $query->where('assignedToUserId', $actor->user->id))->first();
+            abort_unless($enquiry, 404);
+            $arguments['customerName'] = trim((string) ($arguments['customerName'] ?? '')) ?: $enquiry->customerName;
+            $arguments['customerEmail'] = trim((string) ($arguments['customerEmail'] ?? '')) ?: $enquiry->email;
+            $arguments['customerPhone'] = trim((string) ($arguments['customerPhone'] ?? '')) ?: $enquiry->phone;
+            $arguments['travelers'] = $arguments['travelers'] ?? (int) $enquiry->travelers;
+            if (empty($arguments['departureDate']) && empty($arguments['departureId']) && $enquiry->requestedTravelDate) {
+                $arguments['departureDate'] = Carbon::parse($enquiry->requestedTravelDate)->toDateString();
+            }
+        }
         $missing = [];
         $customerName = trim((string) ($arguments['customerName'] ?? ''));
         if ($customerName === '') {
@@ -322,6 +449,76 @@ final class AssistantDomainActions
         return $arguments;
     }
 
+    private function validateQuoteUpdate(AssistantActor $actor, array $arguments): array
+    {
+        $reference = trim((string) ($arguments['bookingReference'] ?? ''));
+        $bookingId = trim((string) ($arguments['bookingId'] ?? ''));
+        $query = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)
+            ->when($bookingId !== '', fn ($builder) => $builder->where('id', $bookingId))
+            ->when($bookingId === '' && $reference !== '', fn ($builder) => $builder->where('reference', $reference))
+            ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('salesUserId', $actor->user->id));
+        $matches = $query->limit(2)->get();
+        if ($matches->count() !== 1) {
+            $arguments['_missing_fields'] = ['bookingReference'];
+            $arguments['_candidate_selections'] = $matches->map(fn (object $booking): array => [
+                'bookingId' => $booking->id, 'bookingReference' => $booking->reference,
+            ])->all();
+
+            return $arguments;
+        }
+        $booking = $matches->first();
+        if ($booking->status !== 'QUOTED' || $booking->financeInvoiceId
+            || DB::table('TravelBookingPayment')->where('bookingId', $booking->id)->exists()) {
+            throw ValidationException::withMessages(['bookingReference' => 'Only an open quotation without an invoice or receipt can be amended.']);
+        }
+
+        $changes = $arguments;
+        $provided = array_intersect(array_keys($changes), [
+            'customerName', 'customerEmail', 'customerPhone', 'packageName', 'packageId', 'departureDate', 'departureId',
+            'travelers', 'sellUnitPrice', 'extraItems', 'enquiryId',
+        ]);
+        if ($provided === []) {
+            throw ValidationException::withMessages(['bookingReference' => 'Tell me what you want to change on this quotation.']);
+        }
+
+        $customer = DB::table('TravelCustomer')->where('accountBookId', $actor->companyId)->where('id', $booking->customerId)->first();
+        $package = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('id', $booking->packageId)->where('active', true)->first();
+        abort_unless($customer && $package, 422, 'The current customer or package is no longer available.');
+        $arguments = [
+            ...$arguments,
+            'bookingId' => $booking->id,
+            'bookingReference' => $booking->reference,
+            'customerName' => $arguments['customerName'] ?? $customer->name,
+            'customerEmail' => $arguments['customerEmail'] ?? $customer->email,
+            'customerPhone' => $arguments['customerPhone'] ?? $customer->phone,
+            'packageId' => $arguments['packageId'] ?? $package->id,
+            'packageName' => $arguments['packageName'] ?? $package->name,
+            'travelers' => $arguments['travelers'] ?? (int) $booking->travelers,
+            'sellUnitPrice' => $arguments['sellUnitPrice'] ?? max(0, (float) $booking->listUnitPrice - (float) $booking->discountPerTraveler),
+            'extraItems' => $arguments['extraItems'] ?? (json_decode((string) $booking->extraItems, true) ?: []),
+            'enquiryId' => $arguments['enquiryId'] ?? $booking->enquiryId,
+        ];
+        $departureId = $changes['departureId'] ?? $booking->departureId;
+        $departureDate = $changes['departureDate'] ?? $booking->requestedDepartureDate;
+        if (! empty($changes['departureId'])) {
+            $departureDate = null;
+        } elseif (! empty($changes['departureDate'])) {
+            $departureId = null;
+        }
+        $arguments['departureId'] = $departureId;
+        $arguments['departureDate'] = $departureDate;
+
+        $validated = $this->validateQuote($actor, $arguments);
+        $validated['bookingId'] = $booking->id;
+        $validated['bookingReference'] = $booking->reference;
+        $latestRevision = DB::table('TravelQuoteRevision')->where('bookingId', $booking->id)->orderByDesc('version')->first(['status']);
+        if ($latestRevision?->status === 'ACCEPTED') {
+            $validated['_warnings'] = ['This amendment supersedes the accepted quotation. The customer must review and accept the revised quotation before the booking can be confirmed.'];
+        }
+
+        return $validated;
+    }
+
     private function validateShareQuote(AssistantActor $actor, array $arguments): array
     {
         $reference = trim((string) ($arguments['bookingReference'] ?? ''));
@@ -340,9 +537,38 @@ final class AssistantDomainActions
             return $arguments;
         }
         $booking = $rows->first();
-        $phone = DB::table('TravelCustomer')->where('accountBookId', $actor->companyId)->where('id', $booking->customerId)->value('phone');
-        if (! is_string($phone) || trim($phone) === '') {
-            throw ValidationException::withMessages(['bookingReference' => 'Add a WhatsApp number to this customer in Travel before sharing the quotation.']);
+        $customer = DB::table('TravelCustomer')->where('accountBookId', $actor->companyId)->where('id', $booking->customerId)->first(['phone', 'email']);
+        $channel = $arguments['channel'] ?? 'whatsapp';
+        if (! in_array($channel, ['email', 'whatsapp', 'both'], true)) {
+            throw ValidationException::withMessages(['channel' => 'Choose email, WhatsApp, or both.']);
+        }
+        $arguments['channel'] = $channel;
+        $missing = [];
+        if (in_array($channel, ['email', 'both'], true) && ! filter_var(trim((string) ($arguments['customerEmail'] ?? $customer?->email ?? '')), FILTER_VALIDATE_EMAIL)) {
+            $missing[] = 'customerEmail';
+        }
+        if (in_array($channel, ['whatsapp', 'both'], true)) {
+            $phone = preg_replace('/\D+/', '', (string) ($arguments['customerPhone'] ?? $customer?->phone ?? '')) ?? '';
+            if (str_starts_with($phone, '00')) $phone = substr($phone, 2);
+            elseif (str_starts_with($phone, '0')) $phone = '60'.substr($phone, 1);
+            if (preg_match('/^\d{8,15}$/D', $phone) !== 1) {
+                $missing[] = 'customerPhone';
+            }
+            $arguments['customerPhone'] = $arguments['customerPhone'] ?? $customer?->phone;
+        }
+        if ($missing !== []) {
+            $arguments['_missing_fields'] = $missing;
+
+            return $arguments;
+        }
+        if (isset($arguments['customerEmail'])) {
+            $arguments['customerEmail'] = trim($arguments['customerEmail']);
+        }
+        if (isset($arguments['customerPhone'])) {
+            $arguments['customerPhone'] = trim($arguments['customerPhone']);
+        }
+        if (isset($arguments['customerEmail']) && ! filter_var(trim($arguments['customerEmail']), FILTER_VALIDATE_EMAIL)) {
+            throw ValidationException::withMessages(['customerEmail' => 'Enter a valid customer email address.']);
         }
         $arguments['bookingId'] = $booking->id;
         $arguments['bookingReference'] = $booking->reference;
@@ -398,6 +624,53 @@ final class AssistantDomainActions
         $arguments['_missing_fields'] = array_values(array_unique($missing));
 
         return $arguments;
+    }
+
+    private function validateDepositAllocation(AssistantActor $actor, array $arguments): array
+    {
+        $data = validator($arguments, [
+            'depositId' => ['nullable', 'uuid'], 'depositNumber' => ['nullable', 'string', 'max:80'],
+            'bookingId' => ['nullable', 'uuid'], 'bookingReference' => ['nullable', 'string', 'max:80'],
+            'amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
+        ])->validate();
+        $missing = [];
+        $depositQuery = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $actor->companyId)
+            ->when(! empty($data['depositId']), fn ($q) => $q->where('id', $data['depositId']))
+            ->when(empty($data['depositId']) && ! empty($data['depositNumber']), fn ($q) => $q->where('paymentNumber', $data['depositNumber']));
+        $deposits = ! empty($data['depositId']) || ! empty($data['depositNumber']) ? $depositQuery->limit(2)->get() : collect();
+        if ($deposits->count() !== 1) $missing[] = 'depositNumber';
+        else $data['depositId'] = $deposits->first()->id;
+        $bookingQuery = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)
+            ->where('status', 'CONFIRMED')->whereNotNull('financeInvoiceId')
+            ->when(! empty($data['bookingId']), fn ($q) => $q->where('id', $data['bookingId']))
+            ->when(empty($data['bookingId']) && ! empty($data['bookingReference']), fn ($q) => $q->where('reference', trim($data['bookingReference'])));
+        $bookings = ! empty($data['bookingId']) || ! empty($data['bookingReference']) ? $bookingQuery->limit(2)->get() : collect();
+        if ($bookings->count() !== 1) $missing[] = 'bookingReference';
+        else $data['bookingId'] = $bookings->first()->id;
+        if (! isset($data['amount']) || ! is_numeric($data['amount']) || (float) $data['amount'] <= 0) $missing[] = 'amount';
+
+        if ($deposits->count() === 1 && $bookings->count() === 1) {
+            $deposit = $deposits->first(); $booking = $bookings->first();
+            if ($deposit->customerId !== $booking->customerId) {
+                throw ValidationException::withMessages(['bookingReference' => 'Deposit and confirmed booking must belong to the same traveller.']);
+            }
+            if (DB::table('TravelDepositAllocation')->where('depositId', $deposit->id)->where('bookingId', $booking->id)->exists()) {
+                throw ValidationException::withMessages(['bookingReference' => 'This deposit has already been applied to that booking.']);
+            }
+            if (isset($data['amount']) && is_numeric($data['amount'])) {
+                $payment = DB::table('CustomerPayment')->where('accountBookId', $actor->companyId)->where('id', $deposit->financePaymentId)->first();
+                $invoice = DB::table('CustomerInvoice')->where('accountBookId', $actor->companyId)->where('id', $booking->financeInvoiceId)->first();
+                abort_unless($payment && $invoice, 404);
+                $remaining = GeneralLedgerService::toCents((string) $payment->amount) - GeneralLedgerService::toCents((string) DB::table('CustomerPaymentApplication')->where('paymentId', $payment->id)->sum('amount'));
+                $amountCents = GeneralLedgerService::toCents((string) $data['amount']);
+                if ($amountCents > $remaining) throw ValidationException::withMessages(['amount' => 'The allocation exceeds the remaining deposit credit.']);
+                if ($amountCents > GeneralLedgerService::toCents((string) $invoice->balance)) throw ValidationException::withMessages(['amount' => 'The allocation exceeds the invoice balance.']);
+            }
+            $data['bookingReference'] = $booking->reference;
+        }
+        $data['_missing_fields'] = array_values(array_unique($missing));
+
+        return $data;
     }
 
     private function validateLeave(AssistantActor $actor, array $arguments, ?string $messageId): array
@@ -592,6 +865,17 @@ final class AssistantDomainActions
             'warnings' => ['Customer acceptance and booking confirmation are separate steps; no Finance invoice is created by this quotation.']];
     }
 
+    private function quoteUpdatePreview(AssistantActor $actor, array $arguments): array
+    {
+        $preview = $this->quotePreview($actor, $arguments);
+        $preview['title'] = 'Amend quotation '.($arguments['bookingReference'] ?? '');
+        $preview['summary'] = 'Review the requested changes to quotation '.($arguments['bookingReference'] ?? '').' before saving a new revision.';
+        $preview['side_effects'] = ['Save the revised quote using the existing quotation service. Any previously sent or accepted revision is superseded; the customer must accept the new revision before booking confirmation.'];
+        $preview['warnings'] = ['This is available only while the booking remains an open quotation with no invoice or receipt. Customer acceptance and signing requirements continue to apply.'];
+
+        return $preview;
+    }
+
     private function confirmPreview(AssistantActor $actor, array $arguments): array
     {
         if (($arguments['_missing_fields'] ?? []) !== []) {
@@ -615,13 +899,15 @@ final class AssistantDomainActions
         }
         $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
             ->join('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
-            ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'booking.status', 'booking.total', 'customer.name', 'customer.phone', 'package.name as package']);
+            ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'booking.status', 'booking.total', 'customer.name', 'customer.phone', 'customer.email', 'package.name as package']);
 
-        return ['title' => 'Prepare WhatsApp quotation for '.$row->reference, 'summary' => "Prepare the acceptance link for {$row->package} and open WhatsApp for {$row->name}.",
-            'booking' => $row->reference, 'customer' => $row->name, 'whatsapp_number' => $row->phone,
+        $channel = $arguments['channel'] ?? 'whatsapp';
+        $recipient = in_array($channel, ['email', 'both'], true) ? ($arguments['customerEmail'] ?? $row->email) : $row->phone;
+        return ['title' => 'Prepare quotation delivery for '.$row->reference, 'summary' => "Prepare the acceptance link for {$row->package} and deliver it to {$row->name} by {$channel}.",
+            'booking' => $row->reference, 'customer' => $row->name, 'channel' => $channel, 'recipient' => $recipient,
             'total_myr' => number_format((float) $row->total, 2),
-            'side_effects' => ['Create a fresh, seven-day acceptance-link revision. WhatsApp opens with the message filled in; a staff member must press Send.'],
-            'warnings' => ['After sending in WhatsApp, confirm that it was sent so MyAtlas updates the quote status.']];
+            'side_effects' => ['Create a fresh, seven-day acceptance-link revision.', ...($channel === 'whatsapp' || $channel === 'both' ? ['Open WhatsApp with the message filled in; a staff member must press Send.'] : []), ...($channel === 'email' || $channel === 'both' ? ['Send through the company mail configuration and record delivery only if the mail transport succeeds.'] : [])],
+            'warnings' => $channel === 'whatsapp' || $channel === 'both' ? ['WhatsApp remains a staff hand-off; opening the chat does not mark the message as sent.'] : []];
     }
 
     private function receiptPreview(AssistantActor $actor, array $arguments): array
@@ -640,6 +926,21 @@ final class AssistantDomainActions
             'date' => $arguments['date'], 'method' => $arguments['method'], 'reference' => $arguments['reference'] ?? null, 'proof' => $attachment?->original_name,
             'side_effects' => ['Post a Finance customer receipt and balanced journal, apply it to the invoice, and record the Travel payment.'],
             'warnings' => ['This records a payment Atlas has already received. It does not initiate a bank transfer or charge a card.']];
+    }
+
+    private function depositAllocationPreview(AssistantActor $actor, array $arguments): array
+    {
+        if (($arguments['_missing_fields'] ?? []) !== []) {
+            return ['title' => 'Deposit allocation details needed', 'summary' => 'Choose an unallocated deposit and a confirmed booking, then enter the amount to apply.'];
+        }
+        $deposit = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $actor->companyId)->where('id', $arguments['depositId'])->first();
+        $booking = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')->where('booking.accountBookId', $actor->companyId)
+            ->where('booking.id', $arguments['bookingId'])->first(['customer.name', 'invoice.number', 'invoice.balance']);
+        return ['title' => 'Apply deposit to '.$arguments['bookingReference'],
+            'summary' => 'Apply RM '.number_format((float) $arguments['amount'], 2).' from receipt '.$deposit->paymentNumber.' to invoice '.$booking->number.' for '.$booking->name.'.',
+            'side_effects' => ['Use the existing Travel deposit allocation service, update the invoice balance and post the Finance journal entry.'],
+            'warnings' => ['This moves an already received deposit credit; it does not create a new receipt.']];
     }
 
     private function leavePreview(AssistantActor $actor, array $arguments): array
@@ -691,23 +992,59 @@ final class AssistantDomainActions
             'url' => route('bookings.edit', ['id' => $id])];
     }
 
+    private function executeQuoteUpdate(AssistantActor $actor, array $arguments): array
+    {
+        $bookingId = $arguments['bookingId'];
+        unset($arguments['_missing_fields'], $arguments['_candidate_selections'], $arguments['_warnings'], $arguments['bookingId'], $arguments['bookingReference'], $arguments['packageName']);
+        $data = $this->quotations->validate($arguments);
+        $this->quotations->update($actor->companyId, $actor->user->id, $actor->role, $bookingId, $data);
+        $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $bookingId)->first(['reference', 'total']);
+
+        return ['booking_id' => $bookingId, 'reference' => $booking->reference, 'status' => 'QUOTED', 'total_myr' => (string) $booking->total,
+            'url' => route('bookings.edit', ['id' => $bookingId])];
+    }
+
     private function executeShareQuote(AssistantActor $actor, array $arguments): array
     {
-        $link = $this->quoteLinks->issue($actor->companyId, $actor->role, $actor->user->id, $arguments['bookingId']);
-        $phone = preg_replace('/\D+/', '', (string) $link['phone']) ?? '';
-        if (str_starts_with($phone, '00')) {
-            $phone = substr($phone, 2);
-        } elseif (str_starts_with($phone, '0')) {
-            $phone = '60'.substr($phone, 1);
-        }
-        abort_unless(preg_match('/^\d{8,15}$/D', $phone) === 1, 422, 'The customer WhatsApp number is not valid. Update it in the Travel customer record.');
-        $message = "Hello {$link['customer']}, your quotation {$link['reference']} is ready. Please review and respond here:\n\n{$link['url']}";
-
-        return [
+        $channel = $arguments['channel'] ?? 'whatsapp';
+        $contact = array_intersect_key($arguments, array_flip(['customerEmail', 'customerPhone']));
+        $link = $this->quoteLinks->issue($actor->companyId, $actor->role, $actor->user->id, $arguments['bookingId'], $contact !== [] ? $contact : null);
+        $result = [
             'booking_id' => $arguments['bookingId'], 'booking_reference' => $link['reference'],
-            'quote_url' => $link['url'], 'whatsapp_url' => 'https://wa.me/'.$phone.'?text='.rawurlencode($message),
-            'quote_token' => $link['token'], 'status' => 'LINK_READY',
+            'quote_url' => $link['url'], 'quote_token' => $link['token'], 'status' => 'LINK_READY',
         ];
+        if (in_array($channel, ['whatsapp', 'both'], true)) {
+            $phone = preg_replace('/\D+/', '', (string) $link['phone']) ?? '';
+            if (str_starts_with($phone, '00')) $phone = substr($phone, 2);
+            elseif (str_starts_with($phone, '0')) $phone = '60'.substr($phone, 1);
+            abort_unless(preg_match('/^\d{8,15}$/D', $phone) === 1, 422, 'The customer WhatsApp number is not valid. Update it in the Travel customer record.');
+            $message = "Hello {$link['customer']}, your quotation {$link['reference']} is ready. Please review and respond here:\n\n{$link['url']}";
+            $result['whatsapp_url'] = 'https://wa.me/'.$phone.'?text='.rawurlencode($message);
+            $result['whatsapp_status'] = 'READY_FOR_STAFF_TO_SEND';
+            $result['whatsapp_number'] = $link['phone'];
+        }
+        if (in_array($channel, ['email', 'both'], true)) {
+            $email = trim((string) ($arguments['customerEmail'] ?? $link['email'] ?? ''));
+            if (in_array(config('mail.default'), ['log', 'array'], true)) {
+                throw new \RuntimeException('The company mail transport is not configured for delivery.');
+            }
+            $quote = DB::table('TravelQuoteRevision')->where('bookingId', $arguments['bookingId'])->where('tokenHash', hash('sha256', $link['token']))->first();
+            abort_unless($quote, 404);
+            $snapshot = json_decode($quote->snapshot, true) ?: [];
+            $companyName = (string) ($snapshot['company']['name'] ?? DB::table('AccountBook')->where('id', $actor->companyId)->value('name') ?? 'Travel company');
+            Mail::raw("Dear {$link['customer']},\n\nYour quotation {$link['reference']} from {$companyName} is ready. Review the quotation and respond securely here:\n{$link['url']}\n\nRegards,\n{$companyName}", function ($message) use ($email, $link, $companyName): void {
+                $message->to($email)->subject("Travel quotation {$link['reference']} from {$companyName}");
+            });
+            $snapshot['delivery'] = ['channels' => ['email'], 'sentAt' => now()->toIso8601String()];
+            DB::table('TravelQuoteRevision')->where('id', $quote->id)->where('status', 'LINK_READY')->update([
+                'status' => 'SENT', 'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+            ]);
+            $result['email_status'] = 'SENT';
+            $result['email_recipient'] = $email;
+            $result['status'] = 'SENT';
+        }
+
+        return $result;
     }
 
     private function executeReceipt(AssistantActor $actor, array $arguments, string $idempotencyKey): array
@@ -886,7 +1223,8 @@ final class AssistantDomainActions
         if ($term !== '' && $definition['search'] !== []) {
             $query->where(function ($filter) use ($definition, $term): void {
                 foreach ($definition['search'] as $column) {
-                    $filter->orWhere($column, 'ILIKE', '%'.addcslashes($term, '%_\\').'%');
+                    $wrappedColumn = DB::connection()->getQueryGrammar()->wrap($column);
+                    $filter->orWhereRaw('LOWER('.$wrappedColumn.') LIKE ?', ['%'.mb_strtolower(addcslashes($term, '%_\\')).'%']);
                 }
             });
         }
@@ -916,7 +1254,8 @@ final class AssistantDomainActions
             $query->whereIn('employeeId', $employeeScope->select('id'));
         }
 
-        $rows = $query->select($definition['columns'])->orderBy(
+        $columns = array_values(array_unique(['id', ...$definition['columns']]));
+        $rows = $query->select($columns)->orderBy(
             $definition['order'],
             in_array($definition['order'], ['fullName', 'name'], true) ? 'asc' : 'desc',
         )->limit(30)->get();
@@ -936,7 +1275,15 @@ final class AssistantDomainActions
             'sales-orders', 'purchase-orders' => route('finance.orders', [], false),
             default => route('resources.index', $routeParameters, false),
         };
-        $records = $rows->map(fn (object $row): array => [...(array) $row, 'open' => $openUrl])->all();
+        $records = $rows->map(function (object $row) use ($actor, $module, $resource, $openUrl): array {
+            $record = [...(array) $row, 'open' => $openUrl];
+            if ($module === 'travel' && $resource === 'packages') {
+                $record['itinerary'] = DB::table('TravelItineraryDay')->where('packageId', $row->id)
+                    ->orderBy('dayNumber')->get(['dayNumber', 'title', 'description', 'meals'])->map(fn (object $day): array => (array) $day)->all();
+            }
+
+            return $record;
+        })->all();
 
         return [$resource => $records];
     }

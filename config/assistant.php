@@ -2,9 +2,12 @@
 
 return [
     'enabled' => (bool) env('ATLAS_AI_ENABLED', true) && (bool) env('OPENAI_API_KEY'),
+    'engine' => env('ATLAS_AI_ENGINE', 'laravel_ai'),
+    'catalogue_version' => 'myatlas-travel-hr-2026-10-v1',
     'provider' => env('ATLAS_AI_PROVIDER', 'openai'),
     'model' => env('ATLAS_AI_MODEL', 'gpt-6-luna'),
-    'timeout_seconds' => max(5, min(50, (int) env('ATLAS_AI_TIMEOUT_SECONDS', 45))),
+    // Four bounded agent steps must remain below the existing 55-second queue timeout.
+    'timeout_seconds' => max(5, min(12, (int) env('ATLAS_AI_TIMEOUT_SECONDS', 10))),
     'tls_ca_bundle' => env('ATLAS_AI_CA_BUNDLE') ?: true,
     'monthly_text_budget_myr' => (float) env('ATLAS_AI_MONTHLY_TEXT_BUDGET_MYR', 30),
     'queue_connection' => env('ATLAS_AI_QUEUE_CONNECTION', 'atlas_assistant'),

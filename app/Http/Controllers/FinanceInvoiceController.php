@@ -50,7 +50,7 @@ class FinanceInvoiceController extends Controller
             'invoice' => [
                 'id' => $invoice->id, 'partyId' => $invoice->customerId, 'date' => $invoice->date,
                 'dueDate' => $invoice->dueDate, 'currency' => $invoice->currency, 'notes' => $invoice->notes ?? '',
-                'lines' => DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->orderBy('lineNo')
+                'lines' => DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->where('quantity', '!=', 0)->orderBy('lineNo')
                     ->get(['description', 'classification', 'quantity', 'unitPrice', 'discount', 'taxCodeId'])->map(fn (object $line): array => (array) $line)->all(),
             ],
         ]);

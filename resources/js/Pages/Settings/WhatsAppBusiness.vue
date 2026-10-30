@@ -1,0 +1,165 @@
+<script setup lang="ts">
+import { Link, useForm } from '@inertiajs/vue3';
+import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+
+type PhoneNumber = {
+    id: string;
+    displayPhoneNumber: string;
+    verifiedName: string;
+    qualityRating: string;
+    status: string;
+    isAdded: boolean;
+};
+
+const props = defineProps<{
+    integration: null | {
+        businessAccountId: string;
+        graphVersion: string;
+        connected: boolean;
+        verifiedAt: string | null;
+        hasAccessToken: boolean;
+        phoneNumbers: PhoneNumber[];
+    };
+    webhook: { callbackUrl: string; configured: boolean };
+    defaultGraphVersion: string;
+    senderLines: { id: string; phoneNumberId: string; displayPhoneNumber: string; isActive: boolean }[];
+}>();
+
+const connectForm = useForm({
+    businessAccountId: props.integration?.businessAccountId ?? '',
+    accessToken: '',
+    graphVersion: props.integration?.graphVersion ?? props.defaultGraphVersion,
+});
+
+const testForm = useForm({
+    phoneNumberId: props.integration?.phoneNumbers?.[0]?.id ?? '',
+    recipientPhone: '',
+    templateName: 'hello_world',
+    templateLanguage: 'en_US',
+});
+
+const lineForm = useForm({ phoneNumberId: '', assignedStaffId: '', targetPackageName: '' });
+
+function connect(): void {
+    connectForm.post('/settings/whatsapp-business/connect', {
+        preserveScroll: true,
+        onSuccess: () => { connectForm.reset('accessToken'); },
+    });
+}
+
+function sendTestMessage(): void {
+    testForm.post('/settings/whatsapp-business/test-message', { preserveScroll: true });
+}
+
+function addSenderLine(phone: PhoneNumber): void {
+    lineForm.phoneNumberId = phone.id;
+    lineForm.post('/settings/whatsapp-business/sender-lines', { preserveScroll: true });
+}
+</script>
+
+<template>
+    <AtlasLayout>
+        <main class="mx-auto max-w-5xl space-y-6 text-slate-900">
+            <header>
+                <p class="text-sm font-medium text-atlas-700">Settings</p>
+                <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">WhatsApp Business API</h1>
+                <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Connect your Meta WhatsApp Business account, verify its sender numbers, and send a test template message before using WhatsApp from MyAtlas.</p>
+            </header>
+
+            <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-lg font-semibold">Business account connection</h2>
+                        <p class="mt-1 text-sm text-slate-600">Use a Meta system-user access token with WhatsApp Business Management and Messaging permissions.</p>
+                    </div>
+                    <span class="rounded-full px-3 py-1 text-xs font-semibold" :class="integration?.connected ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'">
+                        {{ integration?.connected ? 'Connected' : 'Not connected' }}
+                    </span>
+                </div>
+
+                <form class="mt-5 space-y-4" @submit.prevent="connect">
+                    <div class="grid gap-4 sm:grid-cols-2">
+                        <label class="text-sm font-medium text-slate-700">WhatsApp Business Account ID *
+                            <input v-model="connectForm.businessAccountId" required inputmode="numeric" pattern="[0-9]{5,30}" autocomplete="off" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
+                        </label>
+                        <label class="text-sm font-medium text-slate-700">Graph API version *
+                            <input v-model="connectForm.graphVersion" required pattern="v[0-9]+\.[0-9]+" placeholder="v22.0" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
+                        </label>
+                    </div>
+                    <label class="block text-sm font-medium text-slate-700">Permanent access token {{ integration?.hasAccessToken ? '(leave blank to keep the saved token)' : '*' }}
+                        <input v-model="connectForm.accessToken" type="password" :required="!integration?.hasAccessToken" minlength="20" maxlength="10000" autocomplete="new-password" spellcheck="false" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-100">
+                        <span class="mt-1 block text-xs font-normal text-slate-500">Saved tokens are encrypted in the company database and are never displayed again.</span>
+                    </label>
+                    <p v-if="connectForm.errors.connection || connectForm.errors.businessAccountId || connectForm.errors.accessToken || connectForm.errors.graphVersion" role="alert" class="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
+                        {{ connectForm.errors.connection || connectForm.errors.businessAccountId || connectForm.errors.accessToken || connectForm.errors.graphVersion }}
+                    </p>
+                    <button type="submit" :disabled="connectForm.processing" class="rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700 disabled:opacity-50">
+                        {{ connectForm.processing ? 'Verifying with Meta…' : 'Save and verify connection' }}
+                    </button>
+                    <p v-if="integration?.verifiedAt" class="text-xs text-slate-500">Last verified {{ new Date(integration.verifiedAt).toLocaleString() }}</p>
+                </form>
+            </section>
+
+            <section v-if="integration?.connected" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                <div>
+                    <h2 class="text-lg font-semibold">Phone numbers in your Meta account</h2>
+                    <p class="mt-1 text-sm text-slate-600">Add a number to MyAtlas routing to receive inbound chats. You can assign staff and package routing from WhatsApp sender lines.</p>
+                </div>
+                <div v-if="integration.phoneNumbers.length" class="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    <div v-for="phone in integration.phoneNumbers" :key="phone.id" class="flex flex-wrap items-center justify-between gap-3 p-4">
+                        <div class="min-w-0">
+                            <p class="font-semibold text-slate-900">{{ phone.displayPhoneNumber || 'WhatsApp number' }} <span v-if="phone.verifiedName" class="font-normal text-slate-500">· {{ phone.verifiedName }}</span></p>
+                            <p class="mt-1 text-xs text-slate-500">Phone number ID {{ phone.id }}<span v-if="phone.qualityRating"> · Quality {{ phone.qualityRating }}</span><span v-if="phone.status"> · {{ phone.status }}</span></p>
+                        </div>
+                        <button v-if="!phone.isAdded" type="button" :disabled="lineForm.processing" class="rounded-lg border border-atlas-200 px-3 py-2 text-sm font-semibold text-atlas-700 hover:bg-atlas-50 disabled:opacity-50" @click="addSenderLine(phone)">Add to MyAtlas</button>
+                        <span v-else class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">Added to MyAtlas</span>
+                    </div>
+                </div>
+                <p v-else class="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Meta verified this business account but did not return any phone numbers. Check that a WhatsApp phone number is registered to the account.</p>
+                <p v-if="lineForm.errors.phoneNumberId || lineForm.errors.assignedStaffId" role="alert" class="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{{ lineForm.errors.phoneNumberId || lineForm.errors.assignedStaffId }}</p>
+                <Link href="/modules/settings/whatsapp" class="mt-4 inline-flex text-sm font-semibold text-atlas-700 hover:underline">Manage sender line assignments</Link>
+            </section>
+
+            <section v-if="integration?.connected && integration.phoneNumbers.length" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                <h2 class="text-lg font-semibold">Send a test message</h2>
+                <p class="mt-1 max-w-3xl text-sm leading-6 text-slate-600">This sends a real WhatsApp message to the number you enter. Use a Meta-approved message template; Meta’s sample template is <code class="rounded bg-slate-100 px-1">hello_world</code> in <code class="rounded bg-slate-100 px-1">en_US</code>.</p>
+                <form class="mt-5 grid gap-4 sm:grid-cols-2" @submit.prevent="sendTestMessage">
+                    <label class="text-sm font-medium text-slate-700">Send from *
+                        <select v-model="testForm.phoneNumberId" required class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
+                            <option v-for="phone in integration.phoneNumbers" :key="phone.id" :value="phone.id">{{ phone.displayPhoneNumber }} · {{ phone.id }}</option>
+                        </select>
+                    </label>
+                    <label class="text-sm font-medium text-slate-700">Recipient number *
+                        <input v-model="testForm.recipientPhone" required inputmode="tel" pattern="\+?[1-9][0-9]{7,14}" placeholder="+60123456789" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                    </label>
+                    <label class="text-sm font-medium text-slate-700">Approved template name *
+                        <input v-model="testForm.templateName" required pattern="[a-z0-9_]{2,512}" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                    </label>
+                    <label class="text-sm font-medium text-slate-700">Template language code *
+                        <input v-model="testForm.templateLanguage" required pattern="[a-z]{2,3}_[A-Z]{2,4}" placeholder="en_US" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                    </label>
+                    <div class="sm:col-span-2">
+                        <p v-if="testForm.errors.testMessage || testForm.errors.connection || testForm.errors.phoneNumberId || testForm.errors.recipientPhone || testForm.errors.templateName || testForm.errors.templateLanguage" role="alert" class="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
+                            {{ testForm.errors.testMessage || testForm.errors.connection || testForm.errors.phoneNumberId || testForm.errors.recipientPhone || testForm.errors.templateName || testForm.errors.templateLanguage }}
+                        </p>
+                        <button type="submit" :disabled="testForm.processing" class="rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700 disabled:opacity-50">
+                            {{ testForm.processing ? 'Sending test…' : 'Send test message' }}
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="rounded-2xl border border-slate-200 bg-slate-50 p-5 sm:p-6">
+                <h2 class="font-semibold text-slate-900">Meta webhook setup</h2>
+                <p class="mt-1 text-sm text-slate-600">Use this callback URL in your Meta app’s WhatsApp webhook configuration. The app secret and verify token are managed by the MyAtlas administrator because Meta webhooks are configured at the app level.</p>
+                <div class="mt-3 flex flex-wrap items-center gap-3">
+                    <code class="break-all rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">{{ webhook.callbackUrl }}</code>
+                    <span class="rounded-full px-3 py-1 text-xs font-semibold" :class="webhook.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'">
+                        {{ webhook.configured ? 'Platform webhook configured' : 'Platform webhook setup required' }}
+                    </span>
+                </div>
+                <p class="mt-2 text-xs text-slate-500">Subscribe to the <code>messages</code> webhook field and ensure your Meta app is subscribed to this WhatsApp Business Account.</p>
+            </section>
+        </main>
+    </AtlasLayout>
+</template>

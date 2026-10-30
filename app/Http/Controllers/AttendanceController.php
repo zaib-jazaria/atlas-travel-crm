@@ -15,27 +15,15 @@ class AttendanceController extends Controller
     {
         $data = $request->validate([
             'note' => ['nullable', 'string', 'max:500'],
-            'shiftStart' => ['nullable', 'date'],
-            'shiftEnd' => ['nullable', 'date', 'after:shiftStart'],
             'mode' => ['nullable', 'in:WORK,VISIT'],
         ]);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $settings = $this->settings($companyId, 'attendance-general');
         $visitSettings = $this->settings($companyId, 'attendance-visits');
-        if (($settings['requireClockInNote'] ?? false) && ! trim($data['note'] ?? '')) {
-            throw ValidationException::withMessages(['note' => 'A clock-in note is required.']);
-        }
-        if (($settings['requireShift'] ?? false) && (empty($data['shiftStart']) || empty($data['shiftEnd']))) {
-            throw ValidationException::withMessages(['shiftStart' => 'Choose a shift before clocking in.']);
-        }
         if (($data['mode'] ?? 'WORK') === 'VISIT' && ! ($visitSettings['visitsEnabled'] ?? false)) {
             throw ValidationException::withMessages(['mode' => 'Site visits are not enabled.']);
         }
-        if (! empty($data['shiftStart']) && isset($settings['earlyClockInMinutes'])) {
-            $earliest = CarbonImmutable::parse($data['shiftStart'])->subMinutes(max(0, (int) $settings['earlyClockInMinutes']));
-            if (now()->lt($earliest)) {
-                throw ValidationException::withMessages(['shiftStart' => 'Clock-in is earlier than allowed for this shift.']);
-            }
+        if (! $this->withinConfiguredWindow(now('UTC')->timezone('Asia/Kuala_Lumpur'), $visitSettings['clockInStart'] ?? null, $visitSettings['clockInEnd'] ?? null)) {
+            throw ValidationException::withMessages(['attendance' => 'Clock-in is outside the configured clock-in window.']);
         }
 
         DB::transaction(function () use ($request, $data, $companyId): void {
@@ -48,7 +36,7 @@ class AttendanceController extends Controller
                 'id' => (string) Str::uuid(), 'accountBookId' => $companyId, 'employeeId' => $employee->id,
                 'clockIn' => $now, 'createdAt' => $now, 'status' => 'PENDING',
                 'note' => trim($data['note'] ?? '') ?: null,
-                'shiftStart' => $data['shiftStart'] ?? null, 'shiftEnd' => $data['shiftEnd'] ?? null,
+                'shiftStart' => null, 'shiftEnd' => null,
                 'mode' => $data['mode'] ?? 'WORK',
             ]);
         });
@@ -58,15 +46,14 @@ class AttendanceController extends Controller
 
     public function clockOut(Request $request): RedirectResponse
     {
-        $data = $request->validate(['note' => ['nullable', 'string', 'max:500']]);
+        $data = $request->validate([
+            'note' => ['nullable', 'string', 'max:500'],
+            'breakMinutes' => ['nullable', 'integer', 'between:0,720'],
+        ]);
         $companyId = $request->attributes->get('atlas.company')->id;
         $settings = $this->settings($companyId, 'attendance-general');
-        $payroll = $this->settings($companyId, 'payroll-general');
-        if (($settings['requireClockOutNote'] ?? false) && ! trim($data['note'] ?? '')) {
-            throw ValidationException::withMessages(['note' => 'A clock-out note is required.']);
-        }
-
-        DB::transaction(function () use ($request, $data, $companyId, $settings, $payroll): void {
+        $rules = $this->settings($companyId, 'attendance-visits');
+        DB::transaction(function () use ($request, $data, $companyId, $settings, $rules): void {
             $employee = $this->selfEmployee($request, true);
             $open = DB::table('AtlasHrAttendance')->where('accountBookId', $companyId)->where('employeeId', $employee->id)
                 ->whereNull('clockOut')->orderByDesc('clockIn')->lockForUpdate()->first();
@@ -75,20 +62,42 @@ class AttendanceController extends Controller
             }
 
             $clockOut = now();
-            $rawMinutes = max(0, CarbonImmutable::parse($open->clockIn)->diffInMinutes($clockOut));
-            $unit = in_array((int) ($settings['smallestTimeUnit'] ?? 1), [10, 15, 30], true) ? (int) $settings['smallestTimeUnit'] : 1;
-            $rounding = $settings['roundingMode'] ?? 'none';
-            $minutes = match ($rounding) {
-                'up' => (int) (ceil($rawMinutes / $unit) * $unit),
-                'down' => (int) (floor($rawMinutes / $unit) * $unit),
-                default => (int) $rawMinutes,
+            $startedAt = CarbonImmutable::parse($open->clockIn);
+            $clockOutLocal = CarbonImmutable::instance($clockOut)->timezone('Asia/Kuala_Lumpur');
+            $startedAtLocal = $startedAt->timezone('UTC')->timezone('Asia/Kuala_Lumpur');
+            $isOvernightSession = ! $startedAtLocal->isSameDay($clockOutLocal);
+            if (! $isOvernightSession && ! $this->withinConfiguredWindow($clockOutLocal, $rules['clockOutStart'] ?? null, $rules['clockOutEnd'] ?? null)) {
+                throw ValidationException::withMessages(['attendance' => 'Clock-out is outside the configured clock-out window.']);
+            }
+
+            // Carbon 3 returns fractional minutes; the database stores workedMinutes as an integer.
+            // Calculate whole elapsed minutes from timestamps to keep the value integral.
+            $rawMinutes = max(0, intdiv($clockOut->getTimestamp() - $startedAt->getTimestamp(), 60));
+            $breakMinutes = (int) ($data['breakMinutes'] ?? 0);
+            if ($breakMinutes > $rawMinutes) {
+                throw ValidationException::withMessages(['breakMinutes' => 'Break time cannot exceed the elapsed clock-in period.']);
+            }
+            $minutes = $rawMinutes - $breakMinutes;
+            $unit = in_array((int) ($settings['timeRoundingMinutes'] ?? 0), [5, 10, 15, 30], true)
+                ? (int) $settings['timeRoundingMinutes'] : 0;
+            if ($unit > 0) {
+                $minutes = (int) (round($minutes / $unit) * $unit);
+            }
+            $exceedsLongDayThreshold = $minutes > 720;
+            // Completed attendance (including ordinary overtime) is payroll-ready
+            // automatically. Only unusually long sessions need manager review.
+            $autoApprove = ! $exceedsLongDayThreshold;
+            $reviewNote = match (true) {
+                $exceedsLongDayThreshold => 'Manual review required: recorded work exceeds 12 hours for this day.',
+                $autoApprove => 'Automatically approved at clock-out.',
+                default => null,
             };
-            $standardMinutes = ((float) ($payroll['standardWorkingHours'] ?? 8)) * 60;
-            $autoApprove = ($settings['autoApproval'] ?? false) && $open->shiftStart && $open->shiftEnd
-                && $minutes >= $standardMinutes / 2 && $minutes <= 720;
             DB::table('AtlasHrAttendance')->where('id', $open->id)->whereNull('clockOut')->update([
                 'clockOut' => $clockOut, 'clockOutNote' => trim($data['note'] ?? '') ?: null,
-                'workedMinutes' => $minutes, 'status' => $autoApprove ? 'APPROVED' : 'PENDING',
+                'breakMinutes' => $breakMinutes, 'workedMinutes' => $minutes,
+                'status' => $autoApprove ? 'APPROVED' : 'PENDING',
+                'reviewedById' => null, 'reviewedAt' => $autoApprove ? now() : null,
+                'reviewNote' => $reviewNote,
             ]);
         });
 
@@ -115,5 +124,44 @@ class AttendanceController extends Controller
         $decoded = is_string($data) ? json_decode($data, true) : $data;
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    public function decide(Request $request, string $id): RedirectResponse
+    {
+        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+        $data = $request->validate([
+            'decision' => ['required', 'in:APPROVED,REJECTED'],
+            'reason' => ['nullable', 'string', 'max:1000', 'required_if:decision,REJECTED'],
+        ]);
+        $companyId = $request->attributes->get('atlas.company')->id;
+
+        DB::transaction(function () use ($request, $data, $companyId, $id): void {
+            $record = DB::table('AtlasHrAttendance')->where('accountBookId', $companyId)->where('id', $id)
+                ->lockForUpdate()->first(['id', 'clockOut', 'status']);
+            abort_unless($record, 404);
+            abort_unless($record->clockOut && $record->status === 'PENDING', 409, 'Only completed pending attendance can be reviewed.');
+
+            DB::table('AtlasHrAttendance')->where('id', $id)->where('accountBookId', $companyId)->update([
+                'status' => $data['decision'], 'reviewedById' => $request->user()->id,
+                'reviewedAt' => now(), 'reviewNote' => trim((string) ($data['reason'] ?? '')) ?: null,
+            ]);
+        }, 3);
+
+        return back()->with('success', $data['decision'] === 'APPROVED' ? 'Attendance approved for payroll.' : 'Attendance rejected and excluded from payroll.');
+    }
+
+    private function withinConfiguredWindow(\DateTimeInterface $at, mixed $from, mixed $to): bool
+    {
+        if (! $from && ! $to) {
+            return true;
+        }
+        $time = CarbonImmutable::instance($at)->format('H:i');
+        $from = is_string($from) && preg_match('/^\d{2}:\d{2}$/D', $from) ? $from : null;
+        $to = is_string($to) && preg_match('/^\d{2}:\d{2}$/D', $to) ? $to : null;
+        if ($from && $to && $from > $to) {
+            return $time >= $from || $time <= $to;
+        }
+
+        return (! $from || $time >= $from) && (! $to || $time <= $to);
     }
 }

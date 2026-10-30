@@ -8,7 +8,7 @@ use Illuminate\Validation\ValidationException;
 
 final class QuoteLinkIssuer
 {
-    /** @return array{url: string, token: string, phone: ?string, reference: string, customer: string} */
+    /** @return array{url: string, token: string, phone: ?string, email: ?string, reference: string, customer: string} */
     public function issue(string $companyId, string $role, string $userId, string $bookingId, ?array $contact = null): array
     {
         abort_if($role === 'VIEWER', 403);
@@ -43,6 +43,14 @@ final class QuoteLinkIssuer
             }
             $company = $this->companyDetails($companyId);
             $latest = DB::table('TravelQuoteRevision')->where('bookingId', $bookingId)->max('version') ?? 0;
+            $legacyUnitPrice = round((float) $booking->listUnitPrice - (float) $booking->discountPerTraveler, 2);
+            $passengerTypes = [
+                ['type' => 'Adult', 'count' => (int) ($booking->adults ?? $booking->travelers), 'unitPrice' => (float) ($booking->adultUnitPrice ?? $legacyUnitPrice)],
+                ['type' => 'Child with Bed', 'count' => (int) ($booking->childrenWithBed ?? $booking->children ?? 0), 'unitPrice' => (float) ($booking->childWithBedUnitPrice ?? $legacyUnitPrice)],
+                ['type' => 'Child without bed', 'count' => (int) ($booking->childrenWithoutBed ?? 0), 'unitPrice' => (float) ($booking->childWithoutBedUnitPrice ?? $legacyUnitPrice)],
+                ['type' => 'Infant', 'count' => (int) ($booking->infants ?? 0), 'unitPrice' => (float) ($booking->infantUnitPrice ?? $legacyUnitPrice)],
+                ['type' => 'Single', 'count' => (int) ($booking->single ?? 0), 'unitPrice' => (float) ($booking->singleUnitPrice ?? $legacyUnitPrice)],
+            ];
             DB::table('TravelQuoteRevision')->where('bookingId', $bookingId)->whereIn('status', ['SENT', 'LINK_READY'])->update(['status' => 'SUPERSEDED']);
             DB::table('TravelQuoteRevision')->insert([
                 'id' => (string) Str::uuid(), 'bookingId' => $bookingId, 'version' => $latest + 1,
@@ -53,7 +61,14 @@ final class QuoteLinkIssuer
                     'packageName' => $package->name, 'destination' => $package->destination,
                     'departureDate' => $departure?->departureDate ?? $booking->requestedDepartureDate,
                     'travelers' => $booking->travelers,
-                    'unitPrice' => round((float) $booking->listUnitPrice - (float) $booking->discountPerTraveler, 2),
+                    'adults' => $booking->adults ?? $booking->travelers,
+                    'children' => $booking->children ?? 0,
+                    'childrenWithBed' => $booking->childrenWithBed ?? $booking->children ?? 0,
+                    'childrenWithoutBed' => $booking->childrenWithoutBed ?? 0,
+                    'infants' => $booking->infants ?? 0,
+                    'single' => $booking->single ?? 0,
+                    'passengerTypes' => $passengerTypes,
+                    'unitPrice' => $legacyUnitPrice,
                     'extras' => is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems,
                     'total' => (float) $booking->total, 'currency' => 'MYR',
                     'specialRequirements' => $package->specialRequirements,
@@ -62,7 +77,7 @@ final class QuoteLinkIssuer
                 'expiresAt' => now()->addDays(7), 'createdById' => $userId, 'createdAt' => now(),
             ]);
 
-            return ['reference' => $booking->reference, 'customer' => $customer->name, 'phone' => $customer->phone];
+            return ['reference' => $booking->reference, 'customer' => $customer->name, 'phone' => $customer->phone, 'email' => $customer->email];
         });
 
         return [

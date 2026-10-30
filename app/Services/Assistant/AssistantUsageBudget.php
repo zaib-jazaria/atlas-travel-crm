@@ -14,7 +14,8 @@ final class AssistantUsageBudget
         if ($budget <= 0) {
             throw new RuntimeException('The company monthly AI budget is not configured.');
         }
-        $estimated = $this->estimateMyr(8192, 1200);
+        // Reserve for a bounded multi-step tool run, not just the first model call.
+        $estimated = $this->estimateMyr(48_000, 8_000);
         $now = now('Asia/Kuala_Lumpur');
         $monthStart = $now->copy()->startOfMonth()->utc();
         $monthEnd = $monthStart->copy()->addMonth();
@@ -35,7 +36,7 @@ final class AssistantUsageBudget
             DB::table('atlas_ai_usage_entries')->insert([
                 'id' => $id, 'account_book_id' => $actor->companyId, 'user_id' => $actor->user->id,
                 'conversation_id' => $conversationId, 'provider' => (string) config('assistant.provider'),
-                'model' => (string) config('assistant.model'), 'input_tokens' => 8192, 'output_tokens' => 1200,
+                'model' => (string) config('assistant.model'), 'input_tokens' => 48_000, 'output_tokens' => 8_000,
                 'estimated_cost_myr' => $estimated, 'metadata' => json_encode(['reservation' => true, 'state' => 'RESERVED']),
                 'created_at' => now(), 'updated_at' => now(),
             ]);

@@ -44,6 +44,14 @@
         $acceptedAt = $acknowledgement['confirmedAt'] ?? $quote->respondedAt;
         $address = array_filter($company['address'] ?? []);
         $money = fn ($amount) => ($snapshot['currency'] ?? 'MYR').' '.number_format((float) $amount, 2);
+        $passengerTypes = $snapshot['passengerTypes'] ?? [
+            ['type' => 'Adult', 'count' => $snapshot['adults'] ?? $snapshot['travelers'] ?? 0, 'unitPrice' => $snapshot['unitPrice'] ?? 0],
+            ['type' => 'Child', 'count' => $snapshot['children'] ?? 0, 'unitPrice' => $snapshot['unitPrice'] ?? 0],
+            ['type' => 'Infant', 'count' => $snapshot['infants'] ?? 0, 'unitPrice' => $snapshot['unitPrice'] ?? 0],
+        ];
+        $passengerSummary = collect($passengerTypes)->filter(fn ($item) => (int) ($item['count'] ?? 0) > 0)
+            ->map(fn ($item) => ($item['count'] ?? 0).' '.strtolower($item['type'] ?? 'passenger'))
+            ->implode(' · ');
     @endphp
     <table class="top"><tr>
         <td class="brand">
@@ -60,9 +68,11 @@
         </td>
         <td class="document">
             <h1>TRAVEL QUOTATION</h1>
+            <span class="muted">Quotation No.</span><br>
             <strong>{{ $snapshot['reference'] ?? '—' }}</strong><br>
             <span class="muted">Version {{ $quote->version }}</span><br>
-            <span class="muted">Issued {{ \Illuminate\Support\Carbon::parse($issuedAt)->format('d M Y') }}</span>
+            <span class="muted">Issued {{ \Illuminate\Support\Carbon::parse($issuedAt)->format('d M Y') }}</span><br>
+            <span class="muted">Valid until {{ \Illuminate\Support\Carbon::parse($quote->expiresAt)->format('d M Y') }}</span>
         </td>
     </tr></table>
 
@@ -76,19 +86,27 @@
 
     <table class="facts"><tr>
         <td><h3>Departure</h3><strong>{{ !empty($snapshot['departureDate']) ? \Illuminate\Support\Carbon::parse($snapshot['departureDate'])->format('d M Y') : 'To be confirmed' }}</strong></td>
-        <td><h3>Travellers</h3><strong>{{ $snapshot['travelers'] ?? 0 }}</strong></td>
+        <td><h3>Travellers</h3><strong>{{ $snapshot['travelers'] ?? 0 }} total</strong><br><span class="muted">{{ $passengerSummary }}</span></td>
         <td><h3>Status</h3><strong>Accepted by customer</strong></td>
     </tr></table>
 
     <table class="items">
         <thead><tr><th>Description</th><th class="right">Quantity</th><th class="right">Unit price</th><th class="right">Amount</th></tr></thead>
         <tbody>
-            <tr>
-                <td><strong>{{ $snapshot['packageName'] ?? 'Travel package' }}</strong><br><span class="muted">{{ $snapshot['destination'] ?? '' }} travel package</span></td>
-                <td class="right">{{ $snapshot['travelers'] ?? 0 }}</td>
-                <td class="right">{{ $money($snapshot['unitPrice'] ?? 0) }}</td>
-                <td class="right">{{ $money(($snapshot['unitPrice'] ?? 0) * ($snapshot['travelers'] ?? 0)) }}</td>
-            </tr>
+            @foreach($passengerTypes as $passenger)
+                @if((int) ($passenger['count'] ?? 0) > 0)
+                    @php
+                        $passengerCount = (int) $passenger['count'];
+                        $passengerUnitPrice = (float) ($passenger['unitPrice'] ?? $snapshot['unitPrice'] ?? 0);
+                    @endphp
+                    <tr>
+                        <td><strong>{{ $snapshot['packageName'] ?? 'Travel package' }} · {{ $passenger['type'] ?? 'Passenger' }}</strong><br><span class="muted">{{ $snapshot['destination'] ?? '' }} travel package</span></td>
+                        <td class="right">{{ $passengerCount }}</td>
+                        <td class="right">{{ $money($passengerUnitPrice) }}</td>
+                        <td class="right">{{ $money($passengerUnitPrice * $passengerCount) }}</td>
+                    </tr>
+                @endif
+            @endforeach
             @foreach($extras as $item)
                 @php
                     $quantity = (float) ($item['quantity'] ?? 0);
@@ -114,7 +132,7 @@
             <td><span class="muted">Signed by</span><br><strong>{{ $acknowledgement['name'] ?? $quote->respondent ?? ($snapshot['customerName'] ?? 'Customer') }}</strong></td>
             <td><span class="muted">Customer signature</span><br>
                 @if(!empty($acknowledgement['signature']))<img class="signature" src="{{ $acknowledgement['signature'] }}" alt="Customer signature">
-                @else <em>Accepted through the secure quotation link.</em>@endif
+                @else <em>No signature image was recorded for this acceptance.</em>@endif
             </td>
         </tr></table>
     </section>

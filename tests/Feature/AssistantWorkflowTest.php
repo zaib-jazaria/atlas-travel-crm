@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Jobs\ExecuteAssistantProposal;
+use App\Ai\Agents\MyAtlasAssistant;
 use App\Models\User;
 use App\Services\Assistant\AssistantActionRegistry;
 use App\Services\Assistant\AssistantActorResolver;
 use App\Services\Assistant\AssistantDomainActions;
 use App\Services\Assistant\AssistantProposalExecutor;
+use App\Services\Assistant\AssistantToolActionRunner;
 use App\Services\Assistant\FakeModelClient;
 use App\Services\Assistant\ModelClient;
 use App\Services\Assistant\SqlReportExecutor;
@@ -18,13 +20,16 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia;
+use Laravel\Ai\Responses\Data\ToolCall;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 final class AssistantWorkflowTest extends TestCase
@@ -42,6 +47,7 @@ final class AssistantWorkflowTest extends TestCase
             'database.connections.sqlite.foreign_key_constraints' => true,
         ]);
         config(['assistant.enabled' => true, 'services.openai.api_key' => 'test-only', 'assistant.provider' => 'openai',
+            'assistant.engine' => 'responses',
             'sql_reporting.enabled' => false,
             'assistant.monthly_text_budget_myr' => 100, 'assistant.queue_connection' => 'sync',
             'assistant.openai.input_usd_per_million_tokens' => 0.25, 'assistant.openai.output_usd_per_million_tokens' => 1.5,
@@ -49,6 +55,8 @@ final class AssistantWorkflowTest extends TestCase
         $this->createCoreSchema();
         $migration = require base_path('database/migrations/2026_10_17_000002_create_atlas_ai_assistant_tables.php');
         $migration->up();
+        $tasksMigration = require base_path('database/migrations/2026_10_28_042842_create_atlas_ai_tasks_table.php');
+        $tasksMigration->up();
         DB::table('AccountBook')->insert(['id' => 'company-a', 'name' => 'Atlas', 'code' => 'AT', 'baseCurrency' => 'MYR', 'active' => true]);
         DB::table('User')->insert([
             ['id' => 'owner-a', 'email' => 'owner@example.test', 'name' => 'Owner', 'passwordHash' => bcrypt('password'), 'role' => 'OWNER', 'accountBookId' => 'company-a', 'active' => true],
@@ -57,6 +65,7 @@ final class AssistantWorkflowTest extends TestCase
         ]);
         DB::table('AccountBook')->insert(['id' => 'company-b', 'name' => 'Other', 'code' => 'OT', 'baseCurrency' => 'MYR', 'active' => true]);
         DB::table('TravelPackage')->insert(['id' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'accountBookId' => 'company-a', 'name' => 'Kashmir', 'destination' => 'India',
+            'code' => 'KASHMIR-01', 'region' => 'North India', 'defaultMinPax' => 1, 'defaultMaxPax' => 30,
             'durationDays' => 7, 'durationNights' => 6, 'listPrice' => 3000, 'promoPrice' => 2800,
             'commissionType' => 'PERCENT', 'commissionValue' => 5, 'commissionUnit' => 'PER_TRAVELER', 'active' => true]);
     }
@@ -140,6 +149,149 @@ final class AssistantWorkflowTest extends TestCase
         $this->assertSame(1, DB::table('TravelBooking')->count());
     }
 
+    public function test_open_quotation_amendment_uses_existing_update_rules_and_approval(): void
+    {
+        $service = app(\App\Services\Travel\BookingQuotationService::class);
+        $bookingId = $service->create('company-a', 'owner-a', 'OWNER', $service->validate([
+            'customerName' => 'Amina', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'travelers' => 2,
+        ]));
+        $booking = DB::table('TravelBooking')->where('id', $bookingId)->first();
+        DB::table('TravelQuoteRevision')->insert(['id' => 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'bookingId' => $bookingId, 'version' => 1, 'status' => 'ACCEPTED']);
+        $conversation = $this->createConversation('owner-a');
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Increase the open quotation to three travellers.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $result = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'booking.update_quote.v1', [
+            'bookingReference' => $booking->reference, 'travelers' => 3,
+        ]);
+
+        $this->assertSame('awaiting_approval', $result['outcome']);
+        $this->assertStringContainsString('customer must review and accept', strtolower(implode(' ', $result['warnings'])));
+        $this->assertSame(2, (int) DB::table('TravelBooking')->where('id', $bookingId)->value('travelers'));
+        $proposal = DB::table('atlas_ai_proposals')->where('id', $result['proposal_id'])->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash,
+        ])->assertOk();
+        $this->assertSame('SUCCEEDED', DB::table('atlas_ai_proposals')->where('id', $proposal->id)->value('status'));
+        $this->assertSame(3, (int) DB::table('TravelBooking')->where('id', $bookingId)->value('travelers'));
+        $this->assertEquals(8400, (float) DB::table('TravelBooking')->where('id', $bookingId)->value('total'));
+        $this->assertSame('SUPERSEDED', DB::table('TravelQuoteRevision')->where('id', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')->value('status'));
+    }
+
+    public function test_email_quote_delivery_uses_configured_mail_transport_and_records_actual_send(): void
+    {
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('id'); $table->string('accountBookId'); $table->string('name');
+            foreach (['registrationNumber', 'tin', 'tourismRegistrationNo', 'sstRegistrationNo', 'phonePrimary', 'email', 'website',
+                'legalAddress1', 'legalAddress2', 'legalPostCode', 'legalCity', 'legalState', 'legalCountry',
+                'mailingAddress1', 'mailingAddress2', 'mailingPostCode', 'mailingCity', 'mailingState', 'mailingCountry',
+                'logoData', 'logoMimeType'] as $column) $table->text($column)->nullable();
+        });
+        DB::table('TravelCompanyProfile')->insert(['id' => 'profile-a', 'accountBookId' => 'company-a', 'name' => 'Atlas Travel']);
+        Schema::table('TravelQuoteRevision', function (Blueprint $table): void {
+            $table->string('tokenHash')->nullable(); $table->text('snapshot')->nullable();
+            $table->dateTime('expiresAt')->nullable(); $table->string('createdById')->nullable(); $table->dateTime('createdAt')->nullable();
+        });
+        config(['mail.default' => 'smtp', 'atlas.public_url' => 'https://atlas.example.test']);
+        Mail::shouldReceive('raw')->once()->withArgs(function (string $body, callable $configure): bool {
+            $this->assertStringContainsString('https://atlas.example.test/quote/', $body);
+            $message = \Mockery::mock();
+            $message->shouldReceive('to')->once()->with('amina@example.test')->andReturn($message);
+            $message->shouldReceive('subject')->once()->withArgs(fn (string $subject): bool => str_starts_with($subject, 'Travel quotation ') && str_ends_with($subject, ' from Atlas Travel'))->andReturn($message);
+            $configure($message);
+            return true;
+        })->andReturnNull();
+        $service = app(\App\Services\Travel\BookingQuotationService::class);
+        $bookingId = $service->create('company-a', 'owner-a', 'OWNER', $service->validate([
+            'customerName' => 'Amina', 'customerEmail' => 'amina@example.test', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'travelers' => 2,
+        ]));
+        $booking = DB::table('TravelBooking')->where('id', $bookingId)->first();
+        $conversation = $this->createConversation('owner-a');
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Send the quotation by email.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $proposalResult = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'booking.share_quote_whatsapp.v1', [
+            'bookingReference' => $booking->reference, 'channel' => 'email',
+        ]);
+        $this->assertSame('awaiting_approval', $proposalResult['outcome']);
+        $proposal = DB::table('atlas_ai_proposals')->where('id', $proposalResult['proposal_id'])->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash,
+        ])->assertOk();
+
+        $revision = DB::table('TravelQuoteRevision')->where('bookingId', $bookingId)->first();
+        $snapshot = json_decode($revision->snapshot, true);
+        $this->assertSame('SENT', $revision->status);
+        $this->assertSame(['email'], $snapshot['delivery']['channels']);
+        $execution = json_decode(DB::table('atlas_ai_executions')->where('proposal_id', $proposal->id)->value('result'), true);
+        $this->assertSame('SENT', $execution['email_status']);
+        $this->assertSame('amina@example.test', $execution['email_recipient']);
+        $this->assertArrayNotHasKey('whatsapp_url', $execution);
+    }
+
+    public function test_travel_workflow_respects_passenger_and_commission_special_permissions(): void
+    {
+        $actions = app(\App\Services\Assistant\AssistantTravelWorkflowActions::class);
+        $owner = User::query()->findOrFail('owner-a');
+        $passengerActor = new \App\Services\Assistant\AssistantActor($owner, 'company-a', 'OWNER', ['use-assistant', 'travel.passengers.view']);
+        try {
+            $actions->authorizeRead($passengerActor, ['operation' => 'passengers']);
+            $this->fail('Passenger details should require the visa-pipeline permission used by the Travel screen.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+
+        $commissionActor = new \App\Services\Assistant\AssistantActor($owner, 'company-a', 'OWNER', ['use-assistant', 'travel.commissions.manage']);
+        try {
+            $actions->authorizeWrite($commissionActor, ['operation' => 'update_commission']);
+            $this->fail('Commission edits should require the commission override permission used by the Travel controller.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+    }
+
+    public function test_deposit_allocation_uses_an_approved_proposal_and_the_existing_finance_service(): void
+    {
+        Schema::create('TravelUnallocatedDeposit', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('customerId');
+            $table->string('financePaymentId'); $table->string('paymentNumber'); $table->decimal('amount', 18, 2);
+        });
+        Schema::create('CustomerPayment', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->decimal('amount', 18, 2);
+        });
+        Schema::create('CustomerInvoice', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('number'); $table->decimal('balance', 18, 2);
+        });
+        Schema::create('CustomerPaymentApplication', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('paymentId'); $table->decimal('amount', 18, 2);
+        });
+        Schema::create('TravelDepositAllocation', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('depositId'); $table->string('bookingId');
+        });
+        $bookingId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        DB::table('TravelCustomer')->insert(['id' => 'traveller-a', 'accountBookId' => 'company-a', 'name' => 'Amina']);
+        DB::table('TravelBooking')->insert(['id' => $bookingId, 'accountBookId' => 'company-a', 'reference' => 'AT-DEPOSIT-01',
+            'customerId' => 'traveller-a', 'financeInvoiceId' => 'invoice-a', 'status' => 'CONFIRMED', 'travelers' => 1]);
+        DB::table('TravelUnallocatedDeposit')->insert(['id' => 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'accountBookId' => 'company-a', 'customerId' => 'traveller-a',
+            'financePaymentId' => 'payment-a', 'paymentNumber' => 'RCP-0001', 'amount' => 500]);
+        DB::table('CustomerPayment')->insert(['id' => 'payment-a', 'accountBookId' => 'company-a', 'amount' => 500]);
+        DB::table('CustomerInvoice')->insert(['id' => 'invoice-a', 'accountBookId' => 'company-a', 'number' => 'INV-0001', 'balance' => 900]);
+        $service = \Mockery::mock(\App\Services\Travel\TravelDepositAllocationService::class);
+        $service->shouldReceive('allocate')->once()->with('company-a', 'owner-a', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', $bookingId, '200.00')
+            ->andReturn(['deposit_id' => 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'booking_id' => $bookingId, 'amount' => '200.00']);
+        $this->app->instance(\App\Services\Travel\TravelDepositAllocationService::class, $service);
+        $conversation = $this->createConversation('owner-a');
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Apply RM200 from receipt RCP-0001 to booking AT-DEPOSIT-01.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $prepared = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'payment.allocate_deposit.v1', [
+            'depositNumber' => 'RCP-0001', 'bookingReference' => 'AT-DEPOSIT-01', 'amount' => '200.00',
+        ]);
+        $this->assertSame('awaiting_approval', $prepared['outcome'], json_encode($prepared));
+        $proposal = DB::table('atlas_ai_proposals')->where('id', $prepared['proposal_id'])->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash,
+        ])->assertOk();
+        $this->assertSame('SUCCEEDED', DB::table('atlas_ai_proposals')->where('id', $proposal->id)->value('status'));
+    }
+
     public function test_old_revision_hash_cannot_be_approved_after_proposal_edit(): void
     {
         $this->useFake('booking.create_quote.v1', 'Prepare a quote.', [
@@ -157,6 +309,427 @@ final class AssistantWorkflowTest extends TestCase
             'revision' => 1, 'content_hash' => $proposal->content_hash,
         ])->assertStatus(409);
         $this->assertSame(0, DB::table('TravelBooking')->count());
+    }
+
+    public function test_package_creation_requests_missing_commercial_details_then_saves_after_approval(): void
+    {
+        $this->useFake('package.create.v1', 'I need the package code and commission settings before review.', [
+            'name' => 'Medan', 'destination' => 'Medan', 'durationDays' => 5, 'durationNights' => 4, 'listPrice' => 2500,
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $this->send($conversation, 'Please create a new package for Medan 5 days 4 nights at RM 2,500.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('conversation_id', $conversation)->first();
+        $this->assertSame('NEEDS_INPUT', $proposal->status);
+        $this->assertContains('code', json_decode($proposal->missing_fields, true));
+        $this->assertContains('commissionType', json_decode($proposal->missing_fields, true));
+        $this->assertSame(1, DB::table('TravelPackage')->where('accountBookId', 'company-a')->count());
+
+        $arguments = [
+            'code' => 'MEDAN-5D4N', 'name' => 'Medan Discovery', 'destination' => 'Medan', 'durationDays' => 5, 'durationNights' => 4,
+            'listPrice' => 2500, 'commissionType' => 'PERCENT', 'commissionValue' => 0, 'commissionUnit' => 'PER_TRAVELER',
+        ];
+        $updated = $this->actingAs(User::query()->findOrFail('owner-a'))->putJson('/assistant/proposals/'.$proposal->id, [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash, 'conversation_id' => $conversation,
+            'arguments' => $arguments,
+        ])->assertOk()->assertJsonPath('proposal.status', 'READY_FOR_REVIEW');
+
+        $newProposal = DB::table('atlas_ai_proposals')->where('id', $proposal->id)->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $newProposal->revision, 'content_hash' => $newProposal->content_hash, 'conversation_id' => $conversation,
+        ])->assertOk();
+
+        $this->assertSame('SUCCEEDED', DB::table('atlas_ai_proposals')->where('id', $proposal->id)->value('status'));
+        $this->assertDatabaseHas('TravelPackage', [
+            'accountBookId' => 'company-a', 'code' => 'MEDAN-5D4N', 'name' => 'Medan Discovery',
+            'durationDays' => 5, 'durationNights' => 4, 'listPrice' => 2500,
+        ]);
+    }
+
+    public function test_travel_enquiry_creation_checks_duplicates_and_saves_with_follow_up_after_approval(): void
+    {
+        DB::table('TravelCustomer')->insert(['id' => 'existing-customer', 'accountBookId' => 'company-a', 'name' => 'Amina Rahman',
+            'email' => 'amina@example.test', 'phone' => '+60123456789']);
+        $this->useFake('travel.enquiry.save.v1', 'Prepare the enquiry.', [
+            'customerName' => 'Amina Rahman', 'customerEmail' => 'amina@example.test', 'customerPhone' => '0123456789',
+            'requestedDestination' => 'Medan', 'travelers' => 2,
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $this->send($conversation, 'Create an enquiry for Amina Rahman to Medan for two travelers.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('conversation_id', $conversation)->first();
+        $this->assertSame('NEEDS_INPUT', $proposal->status);
+        $this->assertContains('confirmDuplicate', json_decode($proposal->missing_fields, true));
+        $this->assertSame(0, DB::table('TravelEnquiry')->count());
+
+        $this->actingAs(User::query()->findOrFail('owner-a'))->putJson('/assistant/proposals/'.$proposal->id, [
+            'revision' => 1, 'content_hash' => $proposal->content_hash,
+            'arguments' => [...json_decode($proposal->arguments, true), 'confirmDuplicate' => true],
+        ])->assertOk();
+        $proposal = DB::table('atlas_ai_proposals')->where('id', $proposal->id)->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash,
+        ])->assertOk();
+
+        $enquiry = DB::table('TravelEnquiry')->first();
+        $this->assertSame('Amina Rahman', $enquiry->customerName);
+        $this->assertSame('owner-a', $enquiry->assignedToUserId);
+        $this->assertSame('NEW', $enquiry->status);
+        $this->assertNotNull($enquiry->followUpAt);
+        $this->assertSame('SUCCEEDED', DB::table('atlas_ai_proposals')->where('id', $proposal->id)->value('status'));
+    }
+
+    public function test_quote_preparation_from_enquiry_reuses_known_customer_and_travel_details(): void
+    {
+        $enquiryId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        DB::table('TravelEnquiry')->insert(['id' => $enquiryId, 'accountBookId' => 'company-a', 'reference' => 'EN-2026-TEST0001',
+            'customerName' => 'Amina Rahman', 'email' => 'amina@example.test', 'phone' => '+60123456789', 'source' => 'Website',
+            'requestedDestination' => 'India', 'requestedTravelDate' => '2026-12-15', 'travelers' => 2, 'notes' => null,
+            'followUpAt' => now()->addDay(), 'status' => 'CONTACTED', 'assignedToUserId' => 'owner-a', 'createdAt' => now(), 'updatedAt' => now()]);
+        $this->useFake('booking.create_quote.v1', 'Prepare a quotation using this enquiry.', [
+            'enquiryReference' => 'EN-2026-TEST0001', 'packageName' => 'Kashmir',
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $this->send($conversation, 'Prepare a quote from enquiry EN-2026-TEST0001 for Kashmir.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('conversation_id', $conversation)->first();
+        $arguments = json_decode($proposal->arguments, true);
+        $this->assertSame('READY_FOR_REVIEW', $proposal->status);
+        $this->assertSame($enquiryId, $arguments['enquiryId']);
+        $this->assertSame('Amina Rahman', $arguments['customerName']);
+        $this->assertSame('amina@example.test', $arguments['customerEmail']);
+        $this->assertSame('+60123456789', $arguments['customerPhone']);
+        $this->assertSame(2, $arguments['travelers']);
+        $this->assertSame('2026-12-15', $arguments['departureDate']);
+    }
+
+    public function test_clerk_enquiry_assignment_is_forced_to_self_and_traveller_creation_remains_restricted(): void
+    {
+        DB::table('User')->insert(['id' => 'clerk-a', 'email' => 'clerk@example.test', 'name' => 'Travel Clerk',
+            'passwordHash' => bcrypt('password'), 'role' => 'CLERK', 'accountBookId' => 'company-a', 'active' => true]);
+        $actor = new \App\Services\Assistant\AssistantActor(User::query()->findOrFail('clerk-a'), 'company-a', 'CLERK');
+        $actions = app(\App\Services\Assistant\AssistantTravelContactActions::class);
+        $enquiry = $actions->validate('travel.enquiry.save.v1', $actor, [
+            'customerName' => 'Nadia', 'travelers' => 1, 'assignedToUserId' => 'owner-a',
+        ]);
+
+        $this->assertSame('clerk-a', $enquiry['assignedToUserId']);
+        $this->assertSame('Travel Clerk', $enquiry['assignedToName']);
+        try {
+            $actions->authorize('travel.enquiry.save.v1', $actor, ['enquiryId' => 'not-assigned-to-clerk']);
+            $this->fail('A clerk must not access an enquiry that is not assigned to them.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(404, $exception->getStatusCode());
+        }
+        try {
+            $actions->authorize('travel.traveller.save.v1', $actor, ['travelerName' => 'Nadia']);
+            $this->fail('A clerk must not create a traveller record.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+    }
+
+    public function test_package_update_preserves_unedited_values_and_requires_approval(): void
+    {
+        $this->useFake('package.update.v1', 'I prepared a package price update for review.', [
+            'packageName' => 'Kashmir', 'listPrice' => 3200,
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $this->send($conversation, 'Update the Kashmir package price to RM 3,200.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('conversation_id', $conversation)->first();
+        $this->assertSame('READY_FOR_REVIEW', $proposal->status);
+        $this->assertSame(3200.0, (float) json_decode($proposal->arguments, true)['listPrice']);
+        $this->assertSame(2800.0, (float) json_decode($proposal->arguments, true)['promoPrice']);
+        $this->assertSame(3000.0, (float) DB::table('TravelPackage')->where('id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')->value('listPrice'));
+
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash, 'conversation_id' => $conversation,
+        ])->assertOk();
+        $this->assertSame(3200.0, (float) DB::table('TravelPackage')->where('id', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')->value('listPrice'));
+    }
+
+    public function test_package_follow_up_fills_the_existing_proposal_without_starting_over(): void
+    {
+        $conversation = $this->createConversation('owner-a');
+        [$firstMessage, $firstTask] = $this->createAgentTask($conversation, 'Create a Medan package for 5 days and 4 nights at RM 2,500.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $runner = app(AssistantToolActionRunner::class);
+
+        $draft = $runner->run($actor, $firstMessage, $firstTask, 'package.create.v1', [
+            'name' => 'Medan', 'destination' => 'Medan', 'durationDays' => 5, 'durationNights' => 4, 'listPrice' => 2500,
+        ]);
+        $this->assertSame('needs_input', $draft['outcome']);
+
+        [$followUpMessage, $followUpTask] = $this->createAgentTask($conversation, 'Use code MEDAN-5D4N and 5 percent commission per traveler.');
+        $continued = $runner->run($actor, $followUpMessage, $followUpTask, 'package.create.v1', [
+            'continueProposalId' => $draft['proposal_id'], 'code' => 'MEDAN-5D4N',
+            'commissionType' => 'PERCENT', 'commissionValue' => 5, 'commissionUnit' => 'PER_TRAVELER',
+        ]);
+
+        $this->assertSame('awaiting_approval', $continued['outcome']);
+        $this->assertSame($draft['proposal_id'], $continued['proposal_id']);
+        $this->assertSame(2, (int) DB::table('atlas_ai_proposals')->where('id', $draft['proposal_id'])->value('revision'));
+        $this->assertSame('SUPERSEDED', DB::table('atlas_ai_tasks')->where('id', $firstTask)->value('status'));
+        $this->assertSame('AWAITING_APPROVAL', DB::table('atlas_ai_tasks')->where('id', $followUpTask)->value('status'));
+        $arguments = json_decode(DB::table('atlas_ai_proposals')->where('id', $draft['proposal_id'])->value('arguments'), true);
+        $this->assertSame('Medan', $arguments['name']);
+        $this->assertSame(2500.0, (float) $arguments['listPrice']);
+        $this->assertSame(1, DB::table('TravelPackage')->where('accountBookId', 'company-a')->count());
+        $this->assertSame(0, DB::table('TravelPackage')->where('accountBookId', 'company-a')->where('code', 'MEDAN-5D4N')->count());
+    }
+
+    public function test_package_itinerary_is_prepared_for_approval_and_appends_only_the_next_day(): void
+    {
+        $conversation = $this->createConversation('owner-a');
+        $this->useFake('package.itinerary.save.v1', 'I prepared itinerary day 1 for review.', [
+            'packageName' => 'Kashmir', 'itineraryTitle' => 'Arrival in Srinagar',
+            'itineraryDescription' => 'Meet the group at the airport and transfer to the hotel.', 'meals' => 'Dinner',
+        ]);
+        $this->send($conversation, 'Add an itinerary day to Kashmir: arrival in Srinagar, airport transfer and hotel check-in. Dinner included.');
+        $proposal = DB::table('atlas_ai_proposals')->where('conversation_id', $conversation)->first();
+
+        $this->assertSame('READY_FOR_REVIEW', $proposal->status);
+        $this->assertSame(0, DB::table('TravelItineraryDay')->count());
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash, 'conversation_id' => $conversation,
+        ])->assertOk();
+
+        $this->assertDatabaseHas('TravelItineraryDay', [
+            'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'dayNumber' => 1,
+            'title' => 'Arrival in Srinagar', 'meals' => 'Dinner',
+        ]);
+    }
+
+    public function test_travel_departure_availability_uses_company_departures_and_live_confirmed_seats(): void
+    {
+        Schema::table('TravelDeparture', function (Blueprint $table): void {
+            $table->string('packageId')->nullable();
+            $table->date('departureDate')->nullable();
+            $table->date('returnDate')->nullable();
+            $table->integer('minimumPax')->nullable();
+            $table->integer('maximumPax')->nullable();
+            $table->string('status')->nullable();
+        });
+        DB::table('TravelDeparture')->insert(['id' => 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'accountBookId' => 'company-a',
+            'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'departureDate' => '2026-11-20', 'returnDate' => '2026-11-26',
+            'minimumPax' => 2, 'maximumPax' => 10, 'status' => 'OPEN']);
+        DB::table('TravelBooking')->insert(['id' => 'booking-live', 'accountBookId' => 'company-a', 'reference' => 'AT-LIVE-01',
+            'departureId' => 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'status' => 'CONFIRMED', 'travelers' => 3]);
+        $conversation = $this->createConversation('owner-a');
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Check Kashmir departure seats.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+
+        $result = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'travel.workflow.read.v1', [
+            'operation' => 'departure_availability', 'query' => 'Kashmir',
+        ]);
+
+        $this->assertSame('read_complete', $result['outcome']);
+        $this->assertSame(3, $result['data']['departures'][0]['confirmedSeats']);
+        $this->assertSame(7, $result['data']['departures'][0]['remainingSeats']);
+    }
+
+    public function test_travel_allotment_is_only_saved_after_the_approved_proposal(): void
+    {
+        Schema::table('TravelDeparture', function (Blueprint $table): void {
+            $table->string('packageId')->nullable();
+            $table->date('departureDate')->nullable();
+        });
+        Schema::create('TourAllotment', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('departureId');
+            $table->string('type');
+            $table->string('supplierName');
+            $table->string('reference')->nullable();
+            $table->integer('blockedQuantity');
+            $table->integer('releasedQuantity');
+            $table->string('depositCurrency');
+            $table->decimal('depositAmount', 18, 2);
+            $table->date('materializationDate')->nullable();
+            $table->date('releaseDeadlineDate');
+            $table->string('status');
+            $table->text('notes')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+        DB::table('TravelDeparture')->insert(['id' => 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'accountBookId' => 'company-a',
+            'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'departureDate' => '2026-11-20']);
+        $conversation = $this->createConversation('owner-a');
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Add a hotel allotment for Kashmir.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $proposal = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'travel.workflow.prepare.v1', [
+            'operation' => 'save_allotment', 'departureId' => 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'type' => 'HOTEL',
+            'supplierName' => 'Kashmir Hotel', 'blockedQuantity' => 10, 'releasedQuantity' => 0,
+            'depositCurrency' => 'MYR', 'depositAmount' => 0, 'releaseDeadlineDate' => '2026-11-10', 'status' => 'ACTIVE',
+        ]);
+
+        $this->assertSame('awaiting_approval', $proposal['outcome']);
+        $this->assertSame(0, DB::table('TourAllotment')->count());
+        $record = DB::table('atlas_ai_proposals')->where('id', $proposal['proposal_id'])->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$record->id.'/approve', [
+            'revision' => $record->revision, 'content_hash' => $record->content_hash,
+        ])->assertOk();
+
+        $this->assertSame(1, DB::table('TourAllotment')->where('accountBookId', 'company-a')->count());
+        $this->assertSame('ACTIVE', DB::table('TourAllotment')->value('status'));
+    }
+
+    public function test_travel_departure_passenger_room_cost_commission_and_reminder_actions_use_approval_flow(): void
+    {
+        Schema::table('TravelDeparture', function (Blueprint $table): void {
+            $table->string('packageId')->nullable(); $table->date('departureDate')->nullable(); $table->date('returnDate')->nullable();
+            $table->integer('minimumPax')->nullable(); $table->integer('maximumPax')->nullable(); $table->string('status')->nullable();
+            $table->text('instructions')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::table('TravelPassenger', function (Blueprint $table): void {
+            $table->string('fullName')->nullable(); $table->string('category')->nullable(); $table->string('gender')->nullable();
+            $table->date('dateOfBirth')->nullable(); $table->string('nationality')->nullable(); $table->string('visaStatus')->nullable();
+            $table->boolean('passportChecked')->default(false); $table->boolean('visaDocsChecked')->default(false); $table->boolean('ticketChecked')->default(false);
+            $table->text('notes')->nullable(); $table->string('roomId')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelRoom', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('departureId'); $table->string('label'); $table->integer('capacity');
+            $table->string('type'); $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TourCostSheet', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('departureId');
+            $table->string('sellingCurrency')->default('MYR'); $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TourCostComponent', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('costSheetId'); $table->string('type'); $table->string('name');
+            $table->string('supplierName')->nullable(); $table->string('costBasis'); $table->decimal('quantity', 18, 4); $table->string('originalCurrency');
+            $table->decimal('unitCostOriginal', 18, 4); $table->decimal('lockedFxRate', 18, 6); $table->decimal('currentFxRate', 18, 6)->nullable();
+            $table->dateTime('fxCheckedAt')->nullable(); $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelReminder', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('key'); $table->string('kind');
+            $table->string('title'); $table->text('detail')->nullable(); $table->string('targetType'); $table->string('targetId');
+            $table->string('assigneeId')->nullable(); $table->dateTime('dueAt')->nullable(); $table->string('status');
+            $table->dateTime('closedAt')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TourAllotment', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('departureId'); $table->string('type');
+            $table->string('supplierName'); $table->string('reference')->nullable(); $table->integer('blockedQuantity');
+            $table->integer('releasedQuantity'); $table->string('depositCurrency'); $table->decimal('depositAmount', 18, 2);
+            $table->date('materializationDate')->nullable(); $table->date('releaseDeadlineDate'); $table->string('status');
+            $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelUnallocatedDeposit', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('customerId');
+            $table->string('financePaymentId'); $table->string('paymentNumber'); $table->decimal('amount', 18, 2); $table->date('date'); $table->string('method');
+        });
+        Schema::create('CustomerPaymentApplication', function (Blueprint $table): void {
+            $table->string('id')->primary(); $table->string('paymentId'); $table->decimal('amount', 18, 2);
+        });
+        $departureId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        DB::table('TravelDeparture')->insert(['id' => $departureId, 'accountBookId' => 'company-a', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            'departureDate' => '2026-11-20', 'returnDate' => '2026-11-26', 'minimumPax' => 2, 'maximumPax' => 10, 'status' => 'OPEN']);
+        $bookingId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        DB::table('TravelBooking')->insert(['id' => $bookingId, 'accountBookId' => 'company-a', 'reference' => 'AT-LIVE-02', 'customerId' => 'customer-a',
+            'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'departureId' => $departureId, 'salesUserId' => 'owner-a', 'status' => 'CONFIRMED',
+            'travelers' => 2, 'listUnitPrice' => 1000, 'discountPerTraveler' => 0, 'total' => 2000, 'commissionType' => 'PERCENT', 'commissionValue' => 5,
+            'commissionUnit' => 'PER_TRAVELER', 'commissionAmount' => 100, 'commissionStatus' => 'PENDING']);
+        DB::table('TravelCustomer')->insert(['id' => 'customer-a', 'accountBookId' => 'company-a', 'name' => 'Amina', 'createdAt' => now(), 'updatedAt' => now()]);
+        DB::table('TravelUnallocatedDeposit')->insert(['id' => 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'accountBookId' => 'company-a', 'customerId' => 'customer-a',
+            'financePaymentId' => 'payment-a', 'paymentNumber' => 'RCP-1001', 'amount' => 500, 'date' => '2026-10-01', 'method' => 'BANK']);
+        DB::table('CustomerPaymentApplication')->insert(['id' => 'application-a', 'paymentId' => 'payment-a', 'amount' => 100]);
+        DB::table('TravelReminder')->insert(['id' => 'reminder-a', 'accountBookId' => 'company-a', 'key' => 'test', 'kind' => 'ENQUIRY_FOLLOWUP',
+            'title' => 'Follow up Amina', 'detail' => 'Check quotation', 'targetType' => 'BOOKING', 'targetId' => 'booking-live', 'status' => 'OPEN']);
+        $conversation = $this->createConversation('owner-a');
+        DB::table('TravelBooking')->insert(['id' => 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'accountBookId' => 'company-a', 'reference' => 'AT-LIVE-OTHER',
+            'customerId' => 'customer-a', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'status' => 'QUOTED', 'travelers' => 1]);
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        [$readMessageId, $readTaskId] = $this->createAgentTask($conversation, 'Read all Travel workflow details.');
+        foreach ([
+            ['operation' => 'package_details', 'query' => 'Kashmir'],
+            ['operation' => 'passengers', 'bookingId' => $bookingId],
+            ['operation' => 'passenger_manifest', 'departureId' => $departureId],
+            ['operation' => 'tour_operations', 'departureId' => $departureId],
+            ['operation' => 'commissions', 'bookingReference' => 'AT-LIVE-02'],
+            ['operation' => 'reminders'],
+            ['operation' => 'deposits', 'query' => 'Amina'],
+            ['operation' => 'booking_documents', 'bookingId' => $bookingId],
+        ] as $readArguments) {
+            $read = app(AssistantToolActionRunner::class)->run($actor, $readMessageId, $readTaskId,
+                'travel.workflow.read.v1', $readArguments);
+            $this->assertSame('read_complete', $read['outcome'], $readArguments['operation']);
+            if ($readArguments['operation'] === 'deposits') {
+                $this->assertEquals(400, $read['data']['deposits'][0]['remainingAmount']);
+            }
+        }
+
+        $this->approveTravelOperation($conversation, ['operation' => 'save_departure', 'departureId' => $departureId,
+            'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'departureDate' => '2026-11-21', 'returnDate' => '2026-11-27',
+            'minimumPax' => 2, 'maximumPax' => 10, 'status' => 'OPEN']);
+        $this->assertSame('2026-11-21', DB::table('TravelDeparture')->where('id', $departureId)->value('departureDate'));
+
+        $this->approveTravelOperation($conversation, ['operation' => 'save_passenger', 'bookingId' => $bookingId, 'bookingReference' => 'AT-LIVE-02',
+            'fullName' => 'Amina Rahman', 'category' => 'ADULT', 'visaStatus' => 'PENDING_DOCS', 'passportChecked' => false,
+            'visaDocsChecked' => false, 'ticketChecked' => false]);
+        $this->assertSame('Amina Rahman', DB::table('TravelPassenger')->value('fullName'));
+
+        $this->approveTravelOperation($conversation, ['operation' => 'save_room', 'departureId' => $departureId,
+            'label' => 'Twin A', 'capacity' => 2, 'type' => 'TWIN']);
+        $this->assertSame(1, DB::table('TravelRoom')->count());
+        $passenger = DB::table('TravelPassenger')->first();
+        $this->approveTravelOperation($conversation, ['operation' => 'save_passenger', 'bookingId' => $bookingId,
+            'bookingReference' => 'AT-LIVE-02', 'passengerId' => $passenger->id, 'fullName' => 'Amina Rahman',
+            'category' => 'ADULT', 'visaStatus' => 'PENDING_DOCS', 'passportChecked' => false,
+            'visaDocsChecked' => false, 'ticketChecked' => false, 'roomId' => DB::table('TravelRoom')->value('id')]);
+        [$manifestMessageId, $manifestTaskId] = $this->createAgentTask($conversation, 'Show the departure manifest and rooming list.');
+        $manifest = app(AssistantToolActionRunner::class)->run($actor, $manifestMessageId, $manifestTaskId, 'travel.workflow.read.v1', [
+            'operation' => 'passenger_manifest', 'departureId' => $departureId,
+        ])['data'];
+        $this->assertSame(1, $manifest['passengerCount']);
+        $this->assertSame('Twin A', $manifest['rooming'][0]['roomLabel']);
+        $this->assertSame(1, $manifest['verificationOutstandingCount']);
+        [$monthlyMessageId, $monthlyTaskId] = $this->createAgentTask($conversation, 'Show total passenger count and passenger details for November 2026.');
+        $monthlyManifest = app(AssistantToolActionRunner::class)->run($actor, $monthlyMessageId, $monthlyTaskId, 'travel.workflow.read.v1', [
+            'operation' => 'passenger_manifest', 'departureMonth' => '2026-11',
+        ])['data'];
+        $this->assertSame('2026-11', $monthlyManifest['period']);
+        $this->assertSame(2, $monthlyManifest['totalConfirmedPax']);
+        $this->assertSame(1, $monthlyManifest['listedPassengerRecords']);
+        $this->assertSame(1, $monthlyManifest['passengerRecordsOutstanding']);
+        $this->assertSame('Amina Rahman', $monthlyManifest['passengers'][0]['fullName']);
+        $this->assertSame('Twin A', $monthlyManifest['passengers'][0]['room']);
+
+        $this->approveTravelOperation($conversation, ['operation' => 'save_cost_component', 'departureId' => $departureId,
+            'type' => 'HOTEL', 'name' => 'Hotel stay', 'supplierName' => 'Kashmir Hotel', 'costBasis' => 'PER_PAX',
+            'quantity' => 2, 'originalCurrency' => 'MYR', 'unitCostOriginal' => 500, 'lockedFxRate' => 1]);
+        $this->assertSame(1, DB::table('TourCostComponent')->count());
+        [$readMessageId, $readTaskId] = $this->createAgentTask($conversation, 'Recheck tour operations.');
+        $tourSummary = app(AssistantToolActionRunner::class)->run($actor, $readMessageId, $readTaskId, 'travel.workflow.read.v1', [
+            'operation' => 'tour_operations', 'departureId' => $departureId,
+        ])['data']['operations'][0];
+        $this->assertEquals(2000, $tourSummary['costTotalMyr']);
+        $this->assertEquals(2000, $tourSummary['confirmedRevenueMyr']);
+        $this->assertEquals(0, $tourSummary['liveMarginMyr']);
+
+        $this->approveTravelOperation($conversation, ['operation' => 'decide_commission', 'bookingId' => $bookingId,
+            'bookingReference' => 'AT-LIVE-02', 'status' => 'APPROVED']);
+        $this->assertSame('APPROVED', DB::table('TravelBooking')->where('id', $bookingId)->value('commissionStatus'));
+
+        $this->approveTravelOperation($conversation, ['operation' => 'close_reminder', 'reminderId' => 'reminder-a']);
+        $this->assertSame('DONE', DB::table('TravelReminder')->where('id', 'reminder-a')->value('status'));
+    }
+
+    private function approveTravelOperation(string $conversation, array $arguments): void
+    {
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Please prepare this Travel update.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $result = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'travel.workflow.prepare.v1', $arguments);
+        $this->assertSame('awaiting_approval', $result['outcome']);
+        $proposal = DB::table('atlas_ai_proposals')->where('id', $result['proposal_id'])->first();
+        $this->actingAs(User::query()->findOrFail('owner-a'))->postJson('/assistant/proposals/'.$proposal->id.'/approve', [
+            'revision' => $proposal->revision, 'content_hash' => $proposal->content_hash,
+        ])->assertOk();
+        $execution = DB::table('atlas_ai_executions')->where('proposal_id', $proposal->id)->first();
+        $status = DB::table('atlas_ai_proposals')->where('id', $proposal->id)->value('status');
+        if ($status !== 'SUCCEEDED') {
+            $this->fail(($arguments['operation'] ?? 'operation').' failed: '.($execution->failure_code ?? 'unknown').' '.($execution->result ?? ''));
+        }
     }
 
     public function test_conversation_and_proposal_data_are_company_scoped(): void
@@ -193,6 +766,252 @@ final class AssistantWorkflowTest extends TestCase
         $this->assertSame(0, DB::table('atlas_ai_messages')->count());
     }
 
+    public function test_laravel_ai_engine_uses_the_existing_queue_and_persists_a_company_scoped_task(): void
+    {
+        config(['assistant.engine' => 'laravel_ai']);
+        MyAtlasAssistant::fake(['Your Kashmir booking records show one matching result.']);
+        $conversation = $this->createConversation('owner-a');
+
+        $messageId = $this->send($conversation, 'Find my Kashmir bookings.');
+
+        $message = DB::table('atlas_ai_messages')->where('conversation_id', $conversation)->where('role', 'assistant')->first();
+        $task = DB::table('atlas_ai_tasks')->where('source_message_id', $messageId)->first();
+        $this->assertSame('COMPLETED', $message->status);
+        $this->assertSame('Your Kashmir booking records show one matching result.', $message->content);
+        $this->assertSame('owner-a', $task->requesting_user_id);
+        $this->assertSame('company-a', $task->account_book_id);
+        $this->assertSame('COMPLETED', $task->status);
+        $this->assertSame('laravel_ai', json_decode($message->response_metadata, true)['agent_engine']);
+        MyAtlasAssistant::assertPrompted(fn ($prompt) => str_contains($prompt->prompt, 'Find my Kashmir bookings'));
+    }
+
+    public function test_laravel_ai_executes_a_live_record_search_tool_and_returns_the_result_to_chat(): void
+    {
+        config(['assistant.engine' => 'laravel_ai']);
+        MyAtlasAssistant::fake([
+            new ToolCall('call_search', 'search_myatlas_travel_hr_records', [
+                'module' => 'travel', 'resource' => 'packages', 'query' => 'kashmir',
+            ]),
+            'I found the Kashmir package in your Travel records.',
+        ]);
+        $conversation = $this->createConversation('owner-a');
+
+        $messageId = $this->send($conversation, 'Find the Kashmir package.');
+
+        $reply = DB::table('atlas_ai_messages')->where('conversation_id', $conversation)->where('role', 'assistant')->first();
+        $metadata = json_decode($reply->response_metadata, true);
+        $task = DB::table('atlas_ai_tasks')->where('source_message_id', $messageId)->first();
+        $this->assertSame('I found the Kashmir package in your Travel records.', $reply->content);
+        $this->assertSame('Kashmir', $metadata['data']['packages'][0]['name']);
+        $this->assertSame('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', $metadata['data']['packages'][0]['id']);
+        $this->assertSame(['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'], json_decode($task->resolved_records, true));
+        $this->assertSame('COMPLETED', $task->status);
+        $this->assertSame($task->id, $metadata['task_id']);
+
+        $this->actingAs(User::query()->findOrFail('owner-a'))->getJson('/assistant/conversations/'.$conversation)
+            ->assertOk()->assertJsonPath('messages.1.task.status', 'COMPLETED');
+    }
+
+    public function test_laravel_ai_prepares_a_new_enquiry_proposal_instead_of_redirecting_to_the_travel_form(): void
+    {
+        config(['assistant.engine' => 'laravel_ai']);
+        MyAtlasAssistant::fake([
+            new ToolCall('call_enquiry', 'prepare_travel_enquiry', [
+                'customerName' => 'Zaib',
+                'requestedDestination' => 'DEMO Bali Island Escape',
+                'requestedTravelDate' => '2026-12-20',
+                'travelers' => 2,
+            ]),
+            'I prepared the enquiry proposal. Please review it before saving.',
+        ]);
+        $conversation = $this->createConversation('owner-a');
+
+        $messageId = $this->send($conversation, 'Zaib DEMO Bali Island Escape 2 pax prefer date 20/12/26 create enquiry.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('message_id', $messageId)->first();
+        $this->assertNotNull($proposal, 'The assistant should create an enquiry proposal, not direct the user to the Travel form.');
+        $this->assertSame('travel.enquiry.save.v1', $proposal->action_name);
+        $this->assertSame('READY_FOR_REVIEW', $proposal->status);
+        $arguments = json_decode($proposal->arguments, true);
+        $this->assertSame('Zaib', $arguments['customerName']);
+        $this->assertSame('DEMO Bali Island Escape', $arguments['requestedDestination']);
+        $this->assertSame('2026-12-20', $arguments['requestedTravelDate']);
+        $this->assertSame(2, $arguments['travelers']);
+        $this->assertNotEmpty($arguments['followUpDate']);
+        $this->assertSame(0, DB::table('TravelEnquiry')->count(), 'An enquiry must not be saved until the user approves the proposal.');
+
+        $assistantMessage = DB::table('atlas_ai_messages')->where('conversation_id', $conversation)->where('role', 'assistant')->first();
+        $metadata = json_decode($assistantMessage->response_metadata, true);
+        $this->assertSame($proposal->id, $metadata['proposal_id']);
+        $this->assertStringContainsString('proposal', mb_strtolower($assistantMessage->content));
+    }
+
+    public function test_laravel_ai_tool_search_returns_company_scoped_travel_records_on_sqlite(): void
+    {
+        config(['assistant.engine' => 'laravel_ai']);
+        $conversation = $this->createConversation('owner-a');
+        [$messageId, $taskId] = $this->createAgentTask($conversation, 'Find Kashmir packages.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+
+        $result = app(AssistantToolActionRunner::class)->run($actor, $messageId, $taskId, 'module.records.v1', [
+            'module' => 'travel', 'resource' => 'packages', 'query' => 'KASHMIR', 'status' => '',
+        ]);
+
+        $this->assertSame('read_complete', $result['outcome']);
+        $this->assertCount(1, $result['data']['packages']);
+        $this->assertSame('Kashmir', $result['data']['packages'][0]['name']);
+        $task = DB::table('atlas_ai_tasks')->where('id', $taskId)->first();
+        $this->assertSame('IN_PROGRESS', $task->status);
+        $this->assertSame('travel.packages', $task->workflow_key);
+        $this->assertSame('company-a', $task->account_book_id);
+    }
+
+    public function test_laravel_ai_follow_up_resumes_a_missing_information_proposal_without_creating_business_data(): void
+    {
+        $this->seedLeaveData();
+        config(['assistant.engine' => 'laravel_ai']);
+        $conversation = $this->createConversation('owner-a');
+        [$firstMessage, $firstTask] = $this->createAgentTask($conversation, 'Apply for annual leave.');
+        $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
+        $runner = app(AssistantToolActionRunner::class);
+
+        $draft = $runner->run($actor, $firstMessage, $firstTask, 'leave.apply.v1', ['employeeName' => 'Amina Rahman']);
+
+        $this->assertSame('needs_input', $draft['outcome']);
+        $this->assertNotEmpty($draft['missing_fields']);
+        $this->assertSame(0, DB::table('AtlasHrLeaveRequest')->count());
+
+        [$followUpMessage, $followUpTask] = $this->createAgentTask($conversation, 'Annual leave from 16 to 17 November 2026, for rest.');
+        $continued = $runner->run($actor, $followUpMessage, $followUpTask, 'leave.apply.v1', [
+            'continueProposalId' => $draft['proposal_id'], 'leaveType' => 'Annual',
+            'startDate' => '2026-11-16', 'endDate' => '2026-11-17', 'reason' => 'Rest.',
+        ]);
+
+        $this->assertSame('awaiting_approval', $continued['outcome'], json_encode([...$continued, 'proposal_arguments' => DB::table('atlas_ai_proposals')->where('id', $draft['proposal_id'])->value('arguments')]));
+        $this->assertSame($draft['proposal_id'], $continued['proposal_id']);
+        $this->assertSame(2, (int) DB::table('atlas_ai_proposals')->where('id', $draft['proposal_id'])->value('revision'));
+        $this->assertSame('SUPERSEDED', DB::table('atlas_ai_tasks')->where('id', $firstTask)->value('status'));
+        $this->assertSame('AWAITING_APPROVAL', DB::table('atlas_ai_tasks')->where('id', $followUpTask)->value('status'));
+        $this->assertSame(0, DB::table('AtlasHrLeaveRequest')->count());
+    }
+
+    public function test_laravel_ai_never_displays_json_as_a_chat_reply(): void
+    {
+        config(['assistant.engine' => 'laravel_ai']);
+        MyAtlasAssistant::fake(['{"result":"private raw payload"}']);
+        $conversation = $this->createConversation('owner-a');
+        $this->send($conversation, 'Find my pending work.');
+
+        $reply = DB::table('atlas_ai_messages')->where('conversation_id', $conversation)->where('role', 'assistant')->value('content');
+        $this->assertStringNotContainsString('{', $reply);
+        $this->assertStringNotContainsString('private raw payload', $reply);
+    }
+
+    #[Group('live-ai')]
+    public function test_bounded_live_openai_search_uses_only_synthetic_travel_data(): void
+    {
+        if (env('ATLAS_AI_LIVE_EVAL') !== '1' || ! filled(env('OPENAI_API_KEY'))) {
+            $this->markTestSkipped('Set ATLAS_AI_LIVE_EVAL=1 and provide the existing server-side OpenAI key to run this bounded live check.');
+        }
+
+        config([
+            'assistant.engine' => 'laravel_ai', 'assistant.monthly_text_budget_myr' => 0.06,
+            'assistant.model' => (string) env('ATLAS_AI_MODEL', 'gpt-6-luna'),
+            'assistant.openai.input_usd_per_million_tokens' => 0.10,
+            'assistant.openai.cached_input_usd_per_million_tokens' => 0.01,
+            'assistant.openai.output_usd_per_million_tokens' => 0.50,
+            'assistant.openai.usd_myr_rate' => 5,
+            'assistant.openai.budget_buffer_percent' => 20,
+            'services.openai.api_key' => (string) env('OPENAI_API_KEY'),
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $messageId = $this->send($conversation, 'Use the MyAtlas Travel record search to find the Kashmir package. Tell me its package name and destination in one short sentence.');
+
+        $reply = DB::table('atlas_ai_messages')->where('conversation_id', $conversation)->where('role', 'assistant')->first();
+        $metadata = json_decode($reply->response_metadata, true);
+        $this->assertSame('COMPLETED', $reply->status);
+        $this->assertStringContainsString('Kashmir', $reply->content);
+        $this->assertStringNotContainsString('{', $reply->content);
+        $this->assertSame('laravel_ai', $metadata['agent_engine']);
+        $this->assertSame('Kashmir', $metadata['data']['packages'][0]['name']);
+        $usage = DB::table('atlas_ai_usage_entries')->where('conversation_id', $conversation)->first();
+        $this->assertGreaterThan(0, (int) $usage->input_tokens);
+        $this->assertGreaterThan(0, (int) $usage->output_tokens);
+        $this->assertLessThanOrEqual(0.06, (float) $usage->estimated_cost_myr);
+        fwrite(STDOUT, sprintf("Live OpenAI synthetic search: %d input tokens, %d output tokens; app cost estimate RM %.6f (RM 0.06 reservation cap).\n",
+            $usage->input_tokens, $usage->output_tokens, $usage->estimated_cost_myr));
+        $this->assertSame('company-a', DB::table('atlas_ai_tasks')->where('source_message_id', $messageId)->value('account_book_id'));
+    }
+
+    #[Group('live-ai')]
+    public function test_bounded_live_openai_prepares_package_creation_and_does_not_write_before_approval(): void
+    {
+        if (env('ATLAS_AI_LIVE_EVAL') !== '1' || ! filled(env('OPENAI_API_KEY'))) {
+            $this->markTestSkipped('Set ATLAS_AI_LIVE_EVAL=1 and provide the existing server-side OpenAI key to run this bounded live check.');
+        }
+
+        config([
+            'assistant.engine' => 'laravel_ai', 'assistant.monthly_text_budget_myr' => 0.06,
+            'assistant.model' => (string) env('ATLAS_AI_MODEL', 'gpt-6-luna'),
+            'assistant.openai.input_usd_per_million_tokens' => 0.10,
+            'assistant.openai.cached_input_usd_per_million_tokens' => 0.01,
+            'assistant.openai.output_usd_per_million_tokens' => 0.50,
+            'assistant.openai.usd_myr_rate' => 5,
+            'assistant.openai.budget_buffer_percent' => 20,
+            'services.openai.api_key' => (string) env('OPENAI_API_KEY'),
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $messageId = $this->send($conversation, 'Create a MyAtlas Travel package named Medan Explorer for 5 days and 4 nights to Medan at RM 2,500. Use code MEDAN-5D4N and 5 percent commission per traveler.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('conversation_id', $conversation)->first();
+        $this->assertNotNull($proposal, DB::table('atlas_ai_messages')->where('id', $messageId)->value('content'));
+        $this->assertSame('package.create.v1', $proposal->action_name);
+        $this->assertSame('READY_FOR_REVIEW', $proposal->status);
+        $this->assertSame(1, DB::table('TravelPackage')->where('accountBookId', 'company-a')->count());
+        $usage = DB::table('atlas_ai_usage_entries')->where('conversation_id', $conversation)->first();
+        $this->assertLessThanOrEqual(0.06, (float) $usage->estimated_cost_myr);
+        fwrite(STDOUT, sprintf("Live OpenAI package preparation: action %s, proposal %s; app cost estimate RM %.6f (RM 0.06 reservation cap).\n",
+            $proposal->action_name, $proposal->status, $usage->estimated_cost_myr));
+    }
+
+    #[Group('live-ai')]
+    public function test_bounded_live_openai_prepares_an_enquiry_proposal_from_a_natural_language_request(): void
+    {
+        if (env('ATLAS_AI_LIVE_EVAL') !== '1' || ! filled(env('OPENAI_API_KEY'))) {
+            $this->markTestSkipped('Set ATLAS_AI_LIVE_EVAL=1 and provide the existing server-side OpenAI key to run this bounded live check.');
+        }
+
+        config([
+            'assistant.engine' => 'laravel_ai', 'assistant.monthly_text_budget_myr' => 0.06,
+            'assistant.model' => (string) env('ATLAS_AI_MODEL', 'gpt-6-luna'),
+            'assistant.openai.input_usd_per_million_tokens' => 0.10,
+            'assistant.openai.cached_input_usd_per_million_tokens' => 0.01,
+            'assistant.openai.output_usd_per_million_tokens' => 0.50,
+            'assistant.openai.usd_myr_rate' => 5,
+            'assistant.openai.budget_buffer_percent' => 20,
+            'services.openai.api_key' => (string) env('OPENAI_API_KEY'),
+        ]);
+        $conversation = $this->createConversation('owner-a');
+        $messageId = $this->send($conversation, 'Create a new Travel enquiry for Zaib, request DEMO Bali Island Escape for 2 travelers, preferred date 20 December 2026. Prepare it for review.');
+
+        $proposal = DB::table('atlas_ai_proposals')->where('message_id', $messageId)->first();
+        $this->assertNotNull($proposal, DB::table('atlas_ai_messages')->where('id', $messageId)->value('content'));
+        $this->assertSame('travel.enquiry.save.v1', $proposal->action_name);
+        $this->assertSame('READY_FOR_REVIEW', $proposal->status);
+        $arguments = json_decode($proposal->arguments, true);
+        $this->assertSame('Zaib', $arguments['customerName']);
+        $this->assertSame('DEMO Bali Island Escape', $arguments['requestedDestination']);
+        $this->assertSame('2026-12-20', $arguments['requestedTravelDate']);
+        $this->assertSame(2, $arguments['travelers']);
+        $this->assertNotEmpty($arguments['followUpDate']);
+        $this->assertSame(0, DB::table('TravelEnquiry')->count(), 'The live request must prepare a proposal, not save before approval.');
+
+        $usage = DB::table('atlas_ai_usage_entries')->where('conversation_id', $conversation)->first();
+        $this->assertLessThanOrEqual(0.06, (float) $usage->estimated_cost_myr);
+        fwrite(STDOUT, sprintf("Live OpenAI enquiry preparation: action %s, proposal %s; app cost estimate RM %.6f (RM 0.06 reservation cap).\n",
+            $proposal->action_name, $proposal->status, $usage->estimated_cost_myr));
+    }
+
     public function test_unknown_model_action_is_not_registered_as_a_proposal(): void
     {
         $this->useFake('database.drop_all.v1', 'Done.', []);
@@ -203,7 +1022,7 @@ final class AssistantWorkflowTest extends TestCase
         $this->assertSame(0, DB::table('TravelBooking')->count());
     }
 
-    public function test_today_is_the_default_authenticated_chat_page(): void
+    public function test_overview_is_the_default_authenticated_landing_page_and_today_remains_available(): void
     {
         Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
             $table->string('accountBookId');
@@ -211,13 +1030,14 @@ final class AssistantWorkflowTest extends TestCase
             $table->string('logoMimeType')->nullable();
         });
 
-        $this->get('/')->assertRedirect('/today');
+        $this->get('/')->assertRedirect('/dashboard');
+        $this->get('/dashboard')->assertRedirect('/login');
         $this->get('/today')->assertRedirect('/login');
 
         $this->actingAs(User::query()->findOrFail('owner-a'))->get('/today')
             ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('Today')->where('today.assistantEnabled', true));
-        $this->get('/login')->assertRedirect('/today');
+        $this->get('/login')->assertRedirect('/dashboard');
 
         config(['assistant.enabled' => false]);
         $this->get('/today')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
@@ -1113,6 +1933,28 @@ final class AssistantWorkflowTest extends TestCase
         return $messageId;
     }
 
+    /** @return array{string, string} */
+    private function createAgentTask(string $conversationId, string $content): array
+    {
+        $messageId = (string) Str::uuid();
+        $taskId = (string) Str::uuid();
+        $correlationId = (string) Str::uuid();
+        $timestamp = now();
+        DB::table('atlas_ai_messages')->insert([
+            'id' => $messageId, 'conversation_id' => $conversationId, 'role' => 'user', 'content' => $content,
+            'status' => 'PROCESSING', 'created_at' => $timestamp, 'updated_at' => $timestamp,
+        ]);
+        DB::table('atlas_ai_tasks')->insert([
+            'id' => $taskId, 'account_book_id' => 'company-a', 'requesting_user_id' => 'owner-a',
+            'conversation_id' => $conversationId, 'source_message_id' => $messageId, 'title' => $content,
+            'status' => 'IN_PROGRESS', 'resolved_records' => json_encode([]), 'supplied_fields' => json_encode([]),
+            'missing_fields' => json_encode([]), 'planned_steps' => json_encode([]), 'correlation_id' => $correlationId,
+            'created_at' => $timestamp, 'updated_at' => $timestamp,
+        ]);
+
+        return [$messageId, $taskId];
+    }
+
     private function createCoreSchema(): void
     {
         Schema::create('AccountBook', function (Blueprint $table): void {
@@ -1141,16 +1983,35 @@ final class AssistantWorkflowTest extends TestCase
         Schema::create('TravelPackage', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->string('code')->nullable();
             $table->string('name');
             $table->string('destination');
+            $table->string('region')->nullable();
             $table->integer('durationDays');
             $table->integer('durationNights');
             $table->decimal('listPrice', 18, 2);
             $table->decimal('promoPrice', 18, 2)->nullable();
+            $table->string('currency')->default('MYR');
+            $table->integer('defaultMinPax')->nullable();
+            $table->integer('defaultMaxPax')->nullable();
             $table->string('commissionType');
             $table->decimal('commissionValue', 18, 2);
             $table->string('commissionUnit');
+            $table->text('benefits')->nullable();
+            $table->text('exclusions')->nullable();
+            $table->text('specialRequirements')->nullable();
+            $table->text('route')->nullable();
             $table->boolean('active');
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('TravelItineraryDay', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('packageId');
+            $table->integer('dayNumber');
+            $table->string('title');
+            $table->text('description');
+            $table->string('meals')->nullable();
             $table->dateTime('createdAt')->nullable();
             $table->dateTime('updatedAt')->nullable();
         });
@@ -1160,6 +2021,7 @@ final class AssistantWorkflowTest extends TestCase
             $table->string('name');
             $table->string('email')->nullable();
             $table->string('phone')->nullable();
+            $table->text('notes')->nullable();
             $table->dateTime('createdAt')->nullable();
             $table->dateTime('updatedAt')->nullable();
         });
@@ -1175,6 +2037,9 @@ final class AssistantWorkflowTest extends TestCase
             $table->string('salesUserId')->nullable();
             $table->string('status');
             $table->integer('travelers')->nullable();
+            $table->integer('adults')->default(1);
+            $table->integer('children')->default(0);
+            $table->integer('infants')->default(0);
             $table->decimal('listUnitPrice', 18, 2)->nullable();
             $table->decimal('discountPerTraveler', 18, 2)->nullable();
             $table->text('extraItems')->nullable();
@@ -1193,6 +2058,11 @@ final class AssistantWorkflowTest extends TestCase
         Schema::create('TravelBookingPayment', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('bookingId');
+            $table->string('paymentNumber')->nullable();
+            $table->string('financePaymentId')->nullable();
+            $table->decimal('amount', 18, 2)->nullable();
+            $table->date('date')->nullable();
+            $table->string('method')->nullable();
         });
         Schema::create('TravelQuoteRevision', function (Blueprint $table): void {
             $table->string('id')->primary();
@@ -1211,6 +2081,20 @@ final class AssistantWorkflowTest extends TestCase
         Schema::create('TravelEnquiry', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->string('reference')->nullable();
+            $table->string('customerName')->nullable();
+            $table->string('email')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('source')->nullable();
+            $table->string('requestedDestination')->nullable();
+            $table->date('requestedTravelDate')->nullable();
+            $table->integer('travelers')->nullable();
+            $table->text('notes')->nullable();
+            $table->dateTime('followUpAt')->nullable();
+            $table->string('assignedToUserId')->nullable();
+            $table->string('status')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('AtlasEmployee', function (Blueprint $table): void {
             $table->string('id')->primary();

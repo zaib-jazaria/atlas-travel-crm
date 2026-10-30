@@ -30,7 +30,7 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->route('today');
+        return redirect()->route('dashboard');
     }
 
     public function destroy(Request $request): RedirectResponse

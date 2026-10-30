@@ -18,7 +18,7 @@ class AtlasAccessTest extends TestCase
         DB::table('User')->where('id', $user->id)->update(['passwordHash' => $nodeHash]);
 
         $this->post('/login', ['email' => strtoupper($user->email), 'password' => 'test-password'])
-            ->assertRedirect('/today');
+            ->assertRedirect('/dashboard');
         $this->assertAuthenticatedAs($user);
         $this->assertSame($nodeHash, DB::table('User')->where('id', $user->id)->value('passwordHash'));
     }
@@ -85,6 +85,22 @@ class AtlasAccessTest extends TestCase
                 'durationDays', 'durationNights', 'commissionType', 'commissionValue', 'commissionUnit',
             ]);
         $this->assertDatabaseCount('TravelPackage', 0);
+    }
+
+    public function test_package_saves_a_regular_list_price_for_each_passenger_category(): void
+    {
+        $user = $this->seedPackageAdmin();
+        $this->actingAs($user)->post('/travel/packages', $this->packageData([
+            'childWithBedListPrice' => 2800,
+            'childWithoutBedListPrice' => 2300,
+            'infantListPrice' => 500,
+            'singleListPrice' => 4100,
+        ]))->assertRedirect('/modules/travel/packages')->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('TravelPackage', [
+            'code' => 'PKG-001', 'listPrice' => 3500, 'childWithBedListPrice' => 2800,
+            'childWithoutBedListPrice' => 2300, 'infantListPrice' => 500, 'singleListPrice' => 4100,
+        ]);
     }
 
     public function test_package_duplicate_code_shows_a_friendly_field_error(): void
@@ -249,6 +265,10 @@ class AtlasAccessTest extends TestCase
             $table->integer('durationDays');
             $table->integer('durationNights');
             $table->decimal('listPrice', 14, 2);
+            $table->decimal('childWithBedListPrice', 14, 2)->nullable();
+            $table->decimal('childWithoutBedListPrice', 14, 2)->nullable();
+            $table->decimal('infantListPrice', 14, 2)->nullable();
+            $table->decimal('singleListPrice', 14, 2)->nullable();
             $table->decimal('promoPrice', 14, 2)->nullable();
             $table->integer('defaultMinPax')->nullable();
             $table->integer('defaultMaxPax')->nullable();

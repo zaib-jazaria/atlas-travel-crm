@@ -19,7 +19,7 @@ class BookingConfirmationController extends Controller
         $invoiceError = $result['invoice_error'];
         $invoiceId = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeInvoiceId');
         if (! $invoiceError && $invoiceId) {
-            return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'bookings'])
+            return redirect()->route('travel.invoices.show', ['id' => $invoiceId])
                 ->with('success', 'Booking confirmed and invoice issued.');
         }
 
@@ -38,7 +38,7 @@ class BookingConfirmationController extends Controller
         $invoiceError = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeSyncError');
         $invoiceId = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeInvoiceId');
         if (! $invoiceError && $invoiceId) {
-            return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'bookings'])->with('success', 'Invoice issued.');
+            return redirect()->route('travel.invoices.show', ['id' => $invoiceId])->with('success', 'Invoice issued.');
         }
 
         return back()->with('success', $invoiceError ? 'Invoice sync needs attention: '.$invoiceError : 'Finance invoice posted.');

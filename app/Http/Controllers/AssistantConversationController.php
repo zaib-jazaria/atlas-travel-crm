@@ -62,9 +62,13 @@ final class AssistantConversationController extends Controller
             ->map(function (object $message): array {
                 $metadata = is_string($message->response_metadata) ? json_decode($message->response_metadata, true) : $message->response_metadata;
                 $proposal = isset($metadata['proposal_id']) ? DB::table('atlas_ai_proposals')->where('id', $metadata['proposal_id'])->first() : null;
+                $task = isset($metadata['task_id']) ? DB::table('atlas_ai_tasks')->where('id', $metadata['task_id'])
+                    ->where('conversation_id', $message->conversation_id)->first(['status', 'workflow_key', 'next_step', 'pause_reason', 'completed_at']) : null;
 
                 return ['id' => $message->id, 'role' => $message->role, 'content' => $message->content, 'status' => $message->status,
                     'metadata' => $metadata, 'proposal' => $proposal ? $this->proposalPayload($proposal) : null,
+                    'task' => $task ? ['status' => $task->status, 'workflow' => $task->workflow_key, 'next_step' => $task->next_step,
+                        'pause_reason' => $task->pause_reason, 'completed_at' => $task->completed_at] : null,
                     'attachments' => DB::table('atlas_ai_attachments')->where('message_id', $message->id)->get(['id', 'original_name', 'mime_type', 'size_bytes'])];
             })->all();
 

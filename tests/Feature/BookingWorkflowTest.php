@@ -32,6 +32,73 @@ class BookingWorkflowTest extends TestCase
         $this->assertSame('amina@example.test', DB::table('TravelCustomer')->value('email'));
     }
 
+    public function test_new_booking_uses_the_package_list_price_for_each_passenger_category(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15',
+            'adults' => 1, 'childrenWithBed' => 1, 'childrenWithoutBed' => 1, 'infants' => 1, 'single' => 1,
+        ])->assertRedirect('/modules/travel/bookings');
+
+        $booking = DB::table('TravelBooking')->first();
+        $this->assertSame(5, $booking->travelers);
+        $this->assertEquals(900, $booking->adultUnitPrice);
+        $this->assertEquals(700, $booking->childWithBedUnitPrice);
+        $this->assertEquals(500, $booking->childWithoutBedUnitPrice);
+        $this->assertEquals(100, $booking->infantUnitPrice);
+        $this->assertEquals(1500, $booking->singleUnitPrice);
+        $this->assertEquals(3700, $booking->total);
+    }
+
+    public function test_quotation_saves_adult_child_and_infant_breakdown_and_prices_all_travellers(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'adults' => 2, 'children' => 1, 'infants' => 1,
+            'sellUnitPrice' => 900,
+        ])->assertRedirect('/modules/travel/bookings');
+
+        $booking = DB::table('TravelBooking')->first();
+        $this->assertSame(2, $booking->adults);
+        $this->assertSame(1, $booking->children);
+        $this->assertSame(1, $booking->infants);
+        $this->assertSame(4, $booking->travelers);
+        $this->assertEquals(3600, $booking->total);
+    }
+
+    public function test_quotation_saves_five_passenger_prices_and_customs_extra_details(): void
+    {
+        $this->seedData();
+        $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15',
+            'adults' => 1, 'childrenWithBed' => 1, 'childrenWithoutBed' => 1, 'infants' => 1, 'single' => 1,
+            'adultUnitPrice' => 1000, 'childWithBedUnitPrice' => 700, 'childWithoutBedUnitPrice' => 500,
+            'infantUnitPrice' => 100, 'singleUnitPrice' => 1200,
+            'extraItems' => [['type' => 'CUSTOMS', 'details' => 'Airport departure tax', 'quantity' => 1, 'unitPrice' => 50, 'perTraveler' => false]],
+        ])->assertRedirect('/modules/travel/bookings');
+
+        $booking = DB::table('TravelBooking')->first();
+        $this->assertSame(5, $booking->travelers);
+        $this->assertSame(2, $booking->children);
+        $this->assertSame(1, $booking->childrenWithBed);
+        $this->assertSame(1, $booking->childrenWithoutBed);
+        $this->assertEquals(3550, $booking->total);
+        $this->assertSame('Customs: Airport departure tax', json_decode($booking->extraItems, true)[0]['name']);
+        $this->assertSame('Airport departure tax', json_decode($booking->extraItems, true)[0]['details']);
+        $this->actingAs(User::query()->findOrFail('owner'))->post("/travel/bookings/{$booking->id}/quote-link")->assertRedirect();
+        $snapshot = json_decode(DB::table('TravelQuoteRevision')->value('snapshot'), true);
+        $this->assertSame(5, array_sum(array_column($snapshot['passengerTypes'], 'count')));
+        $this->assertSame(1200, $snapshot['passengerTypes'][4]['unitPrice']);
+        $this->assertSame('Airport departure tax', $snapshot['extras'][0]['details']);
+        $token = basename(parse_url((string) session('quoteUrl'), PHP_URL_PATH));
+        $signature = 'data:image/png;base64,'.base64_encode($this->signaturePng());
+        $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina', 'signature' => $signature])->assertRedirect();
+        $this->actingAs(User::query()->findOrFail('owner'))->post("/travel/bookings/{$booking->id}/confirm")->assertRedirect();
+        $this->assertEquals(3550, DB::table('CustomerInvoice')->value('total'), (string) DB::table('TravelBooking')->value('financeSyncError'));
+        $this->assertEquals(3550, DB::table('CustomerInvoiceLine')->sum('total'));
+    }
+
     public function test_cross_company_booking_cannot_be_edited(): void
     {
         $this->seedData();
@@ -53,14 +120,31 @@ class BookingWorkflowTest extends TestCase
         $this->assertIsString($url);
         $token = basename(parse_url($url, PHP_URL_PATH));
         $this->assertSame(hash('sha256', $token), DB::table('TravelQuoteRevision')->value('tokenHash'));
-        $this->get("/quote/{$token}")->assertOk();
+        $quote = DB::table('TravelQuoteRevision')->first();
+        $snapshot = json_decode($quote->snapshot, true);
+        $snapshot['company']['logo'] = 'data:image/png;base64,'.base64_encode($this->signaturePng());
+        DB::table('TravelQuoteRevision')->where('id', $quote->id)->update(['snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR)]);
+        $this->get("/quote/{$token}")->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Travel/PublicQuote')->has('quote.snapshot.passengerTypes', 1)
+            ->where('quote.snapshot.passengerTypes.0.type', 'Adult'));
         $signature = 'data:image/png;base64,'.base64_encode($this->signaturePng());
         $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina', 'signature' => $signature])
             ->assertRedirect("/quote/{$token}");
         $this->assertSame('ACCEPTED', DB::table('TravelQuoteRevision')->value('status'));
         $this->assertSame('QUOTED', DB::table('TravelBooking')->value('status'));
+        $reminder = DB::table('TravelReminder')->where('kind', 'QUOTE_RESPONSE')->first();
+        $this->assertNotNull($reminder);
+        $this->assertSame($booking->id, $reminder->targetId);
+        $this->assertSame('owner', $reminder->assigneeId);
+        $this->assertStringContainsString('accepted', strtolower($reminder->title));
+        $pdfResponse = $this->actingAs(User::query()->findOrFail('owner'))->get("/travel/bookings/{$booking->id}/accepted-quote/pdf")
+            ->assertOk()->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('pragma', 'no-cache')->assertSee('%PDF-', false);
+        $this->assertStringContainsString('no-store', $pdfResponse->headers->get('cache-control'));
+        $this->assertGreaterThanOrEqual(2, substr_count($pdfResponse->getContent(), '/Subtype /Image'), 'The accepted quotation PDF must embed both the company logo and customer signature.');
         $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina', 'signature' => $signature])
             ->assertSessionHasErrors('decision');
+        $this->assertSame(1, DB::table('TravelReminder')->where('kind', 'QUOTE_RESPONSE')->count());
     }
 
     public function test_confirmed_custom_date_creates_departure_and_posted_invoice_once(): void
@@ -168,18 +252,24 @@ class BookingWorkflowTest extends TestCase
         $response = $this->post('/travel/bookings/'.$bookingId.'/confirm');
         $invoiceId = DB::table('TravelBooking')->value('financeInvoiceId');
         $response->assertRedirect('/travel/invoices/'.$invoiceId);
+        DB::table('CustomerInvoiceLine')->insert([
+            'id' => 'zero-pax-invoice-line', 'invoiceId' => $invoiceId, 'description' => 'Child without bed',
+            'quantity' => 0, 'unitPrice' => 1000, 'discount' => 0, 'taxAmount' => 0, 'subtotal' => 0,
+            'total' => 0, 'lineNo' => 2,
+        ]);
 
         $this->get('/travel/invoices/'.$invoiceId)->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('Travel/Invoice')->where('invoice.number', 'INV-'.now('Asia/Kuala_Lumpur')->format('Ymd').'-01')
                 ->where('bookingInfo.packageCode', 'PKG')->where('bookingInfo.travelers', 2)
-                ->where('customer.name', 'Amina')->has('lines', 1));
+                ->where('customer.name', 'Amina')->has('lines', 1)
+                ->where('lines.0.description', fn ($description) => ! str_contains($description, 'Child without bed')));
         $this->get('/travel/invoices')->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('Travel/Invoices')->where('invoices.total', 1)->where('invoices.data.0.id', $invoiceId));
         $this->get('/travel/invoices?search=NO-MATCH')->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->where('invoices.total', 0));
-        $pdf = $this->get('/travel/invoices/'.$invoiceId.'/pdf')->assertOk()->assertHeader('content-type', 'application/pdf');
+        $pdf = $this->get('/travel/invoices/'.$invoiceId.'/pdf?download=1')->assertOk()->assertHeader('content-type', 'application/pdf');
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
         $this->assertStringContainsString('attachment;', $pdf->headers->get('content-disposition'));
         $this->assertDatabaseCount('CustomerInvoice', 1);
@@ -284,6 +374,10 @@ class BookingWorkflowTest extends TestCase
             $table->integer('defaultMinPax')->nullable();
             $table->integer('defaultMaxPax')->nullable();
             $table->decimal('listPrice');
+            $table->decimal('childWithBedListPrice')->nullable();
+            $table->decimal('childWithoutBedListPrice')->nullable();
+            $table->decimal('infantListPrice')->nullable();
+            $table->decimal('singleListPrice')->nullable();
             $table->decimal('promoPrice')->nullable();
             $table->string('commissionType');
             $table->decimal('commissionValue');
@@ -311,6 +405,17 @@ class BookingWorkflowTest extends TestCase
             $table->string('salesUserId')->nullable();
             $table->string('status');
             $table->integer('travelers')->nullable();
+            $table->integer('adults')->default(1);
+            $table->integer('children')->default(0);
+            $table->integer('childrenWithBed')->default(0);
+            $table->integer('childrenWithoutBed')->default(0);
+            $table->integer('infants')->default(0);
+            $table->integer('single')->default(0);
+            $table->decimal('adultUnitPrice')->nullable();
+            $table->decimal('childWithBedUnitPrice')->nullable();
+            $table->decimal('childWithoutBedUnitPrice')->nullable();
+            $table->decimal('infantUnitPrice')->nullable();
+            $table->decimal('singleUnitPrice')->nullable();
             $table->decimal('listUnitPrice')->nullable();
             $table->decimal('discountPerTraveler')->nullable();
             $table->text('extraItems')->nullable();
@@ -377,6 +482,22 @@ class BookingWorkflowTest extends TestCase
             $table->string('respondent')->nullable();
             $table->string('createdById');
             $table->dateTime('createdAt');
+        });
+        Schema::create('TravelReminder', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('key')->unique();
+            $table->string('kind');
+            $table->string('title');
+            $table->text('detail')->nullable();
+            $table->string('targetType');
+            $table->string('targetId');
+            $table->string('assigneeId')->nullable();
+            $table->dateTime('dueAt');
+            $table->string('status')->default('OPEN');
+            $table->dateTime('closedAt')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelPackageInvoiceComponent', function (Blueprint $table): void {
             $table->string('id');
@@ -535,7 +656,8 @@ class BookingWorkflowTest extends TestCase
         DB::table('AccountBook')->insert(['id' => 'company', 'name' => 'Atlas', 'code' => 'AT', 'baseCurrency' => 'MYR', 'active' => true]);
         DB::table('User')->insert(['id' => 'owner', 'name' => 'Owner', 'email' => 'owner@example.test', 'passwordHash' => 'hash', 'role' => 'OWNER', 'accountBookId' => 'company', 'active' => true]);
         DB::table('TravelPackage')->insert(['id' => self::PACKAGE_ID, 'accountBookId' => 'company', 'code' => 'PKG', 'name' => 'Korea', 'destination' => 'Seoul',
-            'listPrice' => 1000, 'promoPrice' => 900, 'commissionType' => 'PERCENT', 'commissionValue' => 5,
+            'listPrice' => 1000, 'childWithBedListPrice' => 700, 'childWithoutBedListPrice' => 500,
+            'infantListPrice' => 100, 'singleListPrice' => 1500, 'promoPrice' => 900, 'commissionType' => 'PERCENT', 'commissionValue' => 5,
             'commissionUnit' => 'PER_TRAVELER', 'active' => true]);
         DB::table('FiscalYear')->insert(['id' => 'fy', 'accountBookId' => 'company', 'startDate' => '2020-01-01', 'endDate' => '2040-12-31', 'closed' => false]);
         DB::table('Account')->insert([['id' => 'ar', 'accountBookId' => 'company', 'code' => '1200'],

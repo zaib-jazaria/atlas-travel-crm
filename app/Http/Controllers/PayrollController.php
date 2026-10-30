@@ -33,6 +33,7 @@ class PayrollController extends Controller
         $run = $runId !== '' ? DB::table('AtlasPayrollRun')->where('accountBookId', $companyId)->where('id', $runId)->first() : null;
         $employees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE')->orderBy('fullName')->get(['id', 'employeeNo', 'fullName', 'basicSalary', 'fixedAllowance', 'identityNumber', 'passportNumber', 'taxNumber']);
         $lines = $run ? DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('l.payrollRunId', $run->id)->orderBy('e.fullName')->get([...array_map(fn ($field) => 'l.'.$field, ['id', 'employeeId', ...self::LINE_AMOUNTS, 'source']), 'e.employeeNo', 'e.fullName']) : collect();
+        $attendance = $run ? $this->attendanceSummary($companyId, $run, $employees) : ['standardHours' => 8, 'employees' => [], 'unreviewed' => 0, 'open' => 0];
         $tp3 = DB::table('AtlasPayrollOpeningBalance as b')->join('AtlasEmployee as e', 'e.id', '=', 'b.employeeId')->where('b.accountBookId', $companyId)->where('b.year', $year)->orderBy('e.fullName')->get([...array_map(fn ($field) => 'b.'.$field, ['employeeId', ...self::TP3_AMOUNTS, 'source']), 'e.employeeNo', 'e.fullName']);
         $annualEmployees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->orderBy('fullName')->get(['id', 'employeeNo', 'fullName', 'employmentStatus', 'identityNumber', 'oldIdentityNumber', 'passportNumber', 'taxNumber', 'epfNumber', 'endDate']);
         $annualReports = DB::table('AtlasStatutoryAnnualReport')->where('accountBookId', $companyId)->where('year', $statutoryYear)->get(['employeeId', 'data', 'reviewedAt'])->keyBy('employeeId');
@@ -41,9 +42,102 @@ class PayrollController extends Controller
         return Inertia::render('Hr/Payroll', [
             'year' => $year, 'runs' => $runs, 'run' => $run, 'lines' => $lines,
             'employees' => $employees, 'tp3' => $tp3, 'annualEmployees' => $annualEmployees, 'annualReports' => $annualReports, 'statutoryYear' => $statutoryYear, 'statutoryFilings' => $statutoryFilings,
+            'attendance' => $attendance,
             'canManage' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
             'canApprove' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
         ]);
+    }
+
+    /**
+     * Approved attendance is the only clock data included in payroll summaries.
+     * The OT amount is an indicative weekday estimate for human review; it is
+     * never silently added to payroll or statutory figures.
+     *
+     * @param \Illuminate\Support\Collection<int, object> $employees
+     * @return array<string, mixed>
+     */
+    private function attendanceSummary(string $companyId, object $run, $employees): array
+    {
+        $attendanceSetting = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'attendance-general')->value('data');
+        $attendanceSetting = is_string($attendanceSetting) ? (json_decode($attendanceSetting, true) ?: []) : (is_array($attendanceSetting) ? $attendanceSetting : []);
+        $payrollSetting = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'payroll-overtime')->value('data');
+        $payrollSetting = is_string($payrollSetting) ? (json_decode($payrollSetting, true) ?: []) : (is_array($payrollSetting) ? $payrollSetting : []);
+        $standardHours = min(24.0, max(1.0, (float) ($attendanceSetting['standardHours'] ?? 8)));
+        $periodStart = Carbon::create((int) $run->year, (int) $run->month, 1, 0, 0, 0, 'Asia/Kuala_Lumpur')->startOfMonth();
+        $periodEnd = $periodStart->copy()->addMonth();
+        $attendanceStart = $periodStart->copy()->startOfWeek(Carbon::MONDAY);
+        $attendanceEnd = $periodEnd->copy()->subMicrosecond()->endOfWeek(Carbon::SUNDAY)->addDay();
+        $records = DB::table('AtlasHrAttendance')->where('accountBookId', $companyId)
+            ->where('clockIn', '>=', $attendanceStart)->where('clockIn', '<', $attendanceEnd)
+            ->where('mode', 'WORK')->get(['employeeId', 'clockIn', 'clockOut', 'workedMinutes', 'status']);
+        $employeeRows = $employees->keyBy('id');
+        $totals = [];
+        foreach ($employees as $employee) {
+            $totals[$employee->id] = [
+                'employeeId' => $employee->id, 'employeeNo' => $employee->employeeNo, 'employeeName' => $employee->fullName,
+                'workDays' => 0, 'approvedMinutes' => 0, 'overtimeMinutes' => 0,
+                'weeklyExcessMinutes' => 0,
+                'pendingRecords' => 0, 'openRecords' => 0, 'overtimeEstimate' => 0.0,
+            ];
+        }
+        $approvedByDay = [];
+        $approvedByWeek = [];
+        foreach ($records as $record) {
+            if (! isset($totals[$record->employeeId])) {
+                continue;
+            }
+            $date = Carbon::parse($record->clockIn)->timezone('Asia/Kuala_Lumpur')->toDateString();
+            $inPeriod = $date >= $periodStart->toDateString() && $date < $periodEnd->toDateString();
+            if ($record->clockOut === null) {
+                if ($inPeriod) {
+                    $totals[$record->employeeId]['openRecords']++;
+                }
+                continue;
+            }
+            if ($record->status === 'PENDING') {
+                if ($inPeriod) {
+                    $totals[$record->employeeId]['pendingRecords']++;
+                }
+                continue;
+            }
+            if ($record->status !== 'APPROVED' || $record->workedMinutes === null) {
+                continue;
+            }
+            $minutes = max(0, (int) $record->workedMinutes);
+            $week = Carbon::parse($date)->isoWeekYear().'-'.Carbon::parse($date)->isoWeek();
+            $approvedByWeek[$record->employeeId][$week] = ($approvedByWeek[$record->employeeId][$week] ?? 0) + $minutes;
+            if ($inPeriod) {
+                $approvedByDay[$record->employeeId][$date] = ($approvedByDay[$record->employeeId][$date] ?? 0) + $minutes;
+            }
+        }
+        $workingDays = max(1, (int) ($payrollSetting['workingDaysPerMonth'] ?? 26));
+        $rate = max(0.0, (float) ($payrollSetting['normalRate'] ?? 1.5));
+        foreach ($approvedByDay as $employeeId => $days) {
+            $totals[$employeeId]['workDays'] = count($days);
+            foreach ($days as $minutes) {
+                $totals[$employeeId]['approvedMinutes'] += $minutes;
+                $totals[$employeeId]['overtimeMinutes'] += max(0, $minutes - (int) round($standardHours * 60));
+            }
+            $employee = $employeeRows[$employeeId];
+            $wages = (float) ($employee->basicSalary ?? 0);
+            if (($payrollSetting['wagesBasis'] ?? 'salary-allowance') === 'salary-allowance') {
+                $wages += (float) ($employee->fixedAllowance ?? 0);
+            }
+            $hourlyRate = $wages / $workingDays / $standardHours;
+            $totals[$employeeId]['overtimeEstimate'] = round(($totals[$employeeId]['overtimeMinutes'] / 60) * $hourlyRate * $rate, 2);
+        }
+        foreach ($approvedByWeek as $employeeId => $weeks) {
+            foreach ($weeks as $minutes) {
+                $totals[$employeeId]['weeklyExcessMinutes'] += max(0, $minutes - (45 * 60));
+            }
+        }
+
+        return [
+            'standardHours' => $standardHours,
+            'employees' => array_values($totals),
+            'unreviewed' => array_sum(array_column($totals, 'pendingRecords')),
+            'open' => array_sum(array_column($totals, 'openRecords')),
+        ];
     }
 
     public function createPeriod(Request $request)

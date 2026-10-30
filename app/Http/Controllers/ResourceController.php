@@ -21,6 +21,89 @@ class ResourceController extends Controller
 
         $companyId = $request->attributes->get('atlas.company')->id;
         $query = DB::table($definition['table'])->where('accountBookId', $companyId);
+        $attention = trim((string) $request->query('attention', ''));
+
+        if ($module === 'finance' && $resource === 'invoices') {
+            if ($attention === 'overdue') {
+                $query->where('status', '<>', 'VOID')->where('balance', '>', 0)->where('dueDate', '<', now()->toDateString());
+            } elseif ($attention === 'einvoice') {
+                $query->where('status', '<>', 'VOID')->where('balance', '>', 0)->whereIn('einvoiceStatus', ['NOT_SUBMITTED', 'INVALID']);
+            }
+        }
+
+        if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true) && $attention === 'pending') {
+            $query->where('status', 'PENDING');
+        }
+
+        $attendanceFilters = ['employeeId' => '', 'date' => '', 'view' => 'today'];
+        $attendanceEmployees = [];
+        $attendanceView = 'today';
+        $absentEmployees = [];
+        $canViewPayroll = in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
+        if ($module === 'hr' && $resource === 'attendance') {
+            $attendanceScope = DB::table('AtlasEmployee')->where('accountBookId', $companyId);
+            if (in_array($role, ['CLERK', 'VIEWER'], true)) {
+                $attendanceScope->where('userId', $request->user()->id);
+                $query->whereIn('employeeId', (clone $attendanceScope)->select('id'));
+            }
+
+            $employeeId = trim((string) $request->query('employeeId', ''));
+            $attendanceView = (string) $request->query('view', 'today');
+            if (! in_array($attendanceView, ['today', 'absent', 'ot-request', 'ot-form'], true)) {
+                $attendanceView = 'today';
+            }
+            $date = trim((string) $request->query('date', now('Asia/Kuala_Lumpur')->toDateString()));
+            $validDate = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) === 1
+                && checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4));
+            if ($employeeId !== '') {
+                $query->whereIn('employeeId', (clone $attendanceScope)->where('id', $employeeId)->select('id'));
+            }
+            if ($validDate) {
+                $dayStartUtc = \Illuminate\Support\Carbon::parse($date, 'Asia/Kuala_Lumpur')->startOfDay()->utc();
+                $dayEndUtc = $dayStartUtc->copy()->addDay();
+                $query->where('clockIn', '>=', $dayStartUtc)->where('clockIn', '<', $dayEndUtc);
+            } else {
+                $date = now('Asia/Kuala_Lumpur')->toDateString();
+            }
+            $attendanceFilters = ['employeeId' => $employeeId, 'date' => $date, 'view' => $attendanceView];
+            $attendanceEmployees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE')
+                ->when(in_array($role, ['CLERK', 'VIEWER'], true), fn ($employees) => $employees->where('userId', $request->user()->id))
+                ->orderBy('fullName')->get(['id', 'fullName'])->map(fn ($employee): array => ['id' => $employee->id, 'name' => $employee->fullName])->all();
+
+            if ($attendanceView === 'ot-request') {
+                $settings = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'attendance-general')->value('data');
+                $settings = is_string($settings) ? (json_decode($settings, true) ?: []) : (is_array($settings) ? $settings : []);
+                $normalMinutes = (int) round(((float) ($settings['standardHours'] ?? 8)) * 60);
+                $query->whereNotNull('clockOut')->where('status', '<>', 'REJECTED')
+                    ->where(fn ($records) => $records->where('workedMinutes', '>', $normalMinutes)->orWhere('status', 'PENDING'));
+            }
+
+            if ($attendanceView === 'absent') {
+                $absences = DB::table('AtlasEmployee as employee')->where('employee.accountBookId', $companyId)
+                    ->where('employee.employmentStatus', 'ACTIVE')
+                    ->when(in_array($role, ['CLERK', 'VIEWER'], true), fn ($employees) => $employees->where('employee.userId', $request->user()->id))
+                    ->when($employeeId !== '', fn ($employees) => $employees->where('employee.id', $employeeId))
+                    ->whereNotExists(function ($attendance) use ($companyId, $date): void {
+                        $attendance->selectRaw('1')->from('AtlasHrAttendance as attendance')
+                            ->whereColumn('attendance.employeeId', 'employee.id')
+                            ->where('attendance.accountBookId', $companyId)->whereDate('attendance.clockIn', $date);
+                    })
+                    ->orderBy('employee.fullName')->get(['employee.id', 'employee.employeeNo', 'employee.fullName']);
+                $absentEmployees = $absences->map(fn ($employee): array => ['id' => $employee->id, 'employeeNo' => $employee->employeeNo, 'name' => $employee->fullName])->all();
+            }
+        }
+
+        if ($module === 'travel' && $resource === 'departures' && $attention === 'below-minimum') {
+            $confirmedPax = DB::table('TravelBooking as booking')->selectRaw('COALESCE(SUM(booking.travelers), 0)')
+                ->whereColumn('booking.departureId', 'departure.id')->where('booking.accountBookId', $companyId)->where('booking.status', 'CONFIRMED')
+                ->when($role === 'CLERK', fn ($bookings) => $bookings->where('booking.salesUserId', $request->user()->id));
+            $eligibleDepartures = DB::table('TravelDeparture as departure')->where('departure.accountBookId', $companyId)
+                ->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])
+                ->whereBetween('departure.departureDate', [now()->toDateString(), now()->addDays(90)->toDateString()])
+                ->whereRaw('('.$confirmedPax->toSql().') < '.DB::connection()->getQueryGrammar()->wrap('departure.minimumPax'), $confirmedPax->getBindings())
+                ->select('departure.id');
+            $query->whereIn('id', $eligibleDepartures);
+        }
 
         if ($role === 'CLERK') {
             if ($resource === 'enquiries') {
@@ -56,6 +139,9 @@ class ResourceController extends Controller
         }
 
         $rowColumns = ['id', ...$definition['columns']];
+        if ($module === 'hr' && $resource === 'attendance') {
+            $rowColumns = ['id', 'clockIn', 'clockOut', 'workedMinutes', 'status', 'mode'];
+        }
         if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
             $rowColumns = [...$rowColumns, 'employeeId', 'approvalStep'];
         }
@@ -67,6 +153,15 @@ class ResourceController extends Controller
             $query->selectSub(
                 DB::table('AtlasEmployee')->select('fullName')
                     ->whereColumn('AtlasEmployee.id', $requestTable.'.employeeId')
+                    ->where('AtlasEmployee.accountBookId', $companyId),
+                'employeeName',
+            );
+        }
+        if ($module === 'hr' && $resource === 'attendance') {
+            $columns = ['employeeName', ...$columns];
+            $query->selectSub(
+                DB::table('AtlasEmployee')->select('fullName')
+                    ->whereColumn('AtlasEmployee.id', 'AtlasHrAttendance.employeeId')
                     ->where('AtlasEmployee.accountBookId', $companyId),
                 'employeeName',
             );
@@ -84,8 +179,27 @@ class ResourceController extends Controller
             ->orderBy($definition['order'], in_array($definition['order'], ['fullName', 'name'], true) ? 'asc' : 'desc')
             ->paginate(25)
             ->withQueryString();
+        if ($module === 'hr' && $resource === 'attendance') {
+            $rows->getCollection()->transform(function (object $row): object {
+                $workedMinutes = $row->workedMinutes;
+                if ($workedMinutes === null && $row->clockOut === null) {
+                    $workedMinutes = \Illuminate\Support\Carbon::parse($row->clockIn)->diffInMinutes(now());
+                }
+                $row->workedHours = number_format(max(0, (float) $workedMinutes) / 60, 2).' hours';
+                unset($row->workedMinutes);
+                foreach (['clockIn', 'clockOut'] as $column) {
+                    if ($row->{$column} !== null) {
+                        $row->{$column} = \Illuminate\Support\Carbon::parse($row->{$column}, 'UTC')
+                            ->timezone('Asia/Kuala_Lumpur')->format('d/m/Y H:i:s');
+                    }
+                }
+
+                return $row;
+            });
+        }
 
         $canDecideIds = [];
+        $canDecideAttendanceIds = [];
         $canDeleteIds = [];
         $requiresDecisionReason = false;
         if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
@@ -124,16 +238,25 @@ class ResourceController extends Controller
                 }
             }
         }
+        if ($module === 'hr' && $resource === 'attendance' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)) {
+            foreach ($rows->getCollection() as $row) {
+                if (($row->status ?? '') === 'PENDING' && ! empty($row->clockOut)) {
+                    $canDecideAttendanceIds[] = (string) $row->id;
+                }
+            }
+        }
 
         $attendance = null;
         if ($module === 'hr' && $resource === 'attendance') {
             $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)
                 ->where('userId', $request->user()->id)->where('employmentStatus', 'ACTIVE')->first(['id', 'fullName']);
-            $attendance = $employee ? [
-                'employeeName' => $employee->fullName,
+            $attendance = [
+                'employeeName' => $employee?->fullName,
+                'canManageEmployees' => in_array($role, ['OWNER', 'ADMIN'], true),
                 'open' => DB::table('AtlasHrAttendance')->where('accountBookId', $companyId)
-                    ->where('employeeId', $employee->id)->whereNull('clockOut')->orderByDesc('clockIn')->first(['id', 'clockIn']),
-            ] : null;
+                    ->when($employee, fn ($query) => $query->where('employeeId', $employee->id), fn ($query) => $query->whereRaw('1 = 0'))
+                    ->whereNull('clockOut')->orderByDesc('clockIn')->first(['id', 'clockIn']),
+            ];
         }
 
         return Inertia::render('Modules/Resource', [
@@ -143,6 +266,12 @@ class ResourceController extends Controller
             'columns' => $columns,
             'rows' => $rows,
             'search' => $search,
+            'attendanceFilters' => $attendanceFilters,
+            'attendanceEmployees' => $attendanceEmployees,
+            'attendanceView' => $attendanceView,
+            'absentEmployees' => $absentEmployees,
+            'canViewPayroll' => $canViewPayroll,
+            'attention' => $attention,
             'canCreateEnquiry' => $resource === 'enquiries' && $role !== 'VIEWER',
             'canManageBranches' => $resource === 'branches' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canManagePackages' => $resource === 'packages' && in_array($role, ['OWNER', 'ADMIN'], true),
@@ -153,6 +282,7 @@ class ResourceController extends Controller
             'canCreateBooking' => $resource === 'bookings' && $role !== 'VIEWER',
             'canManageWhatsAppLines' => $module === 'settings' && $resource === 'whatsapp' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canDecideIds' => $canDecideIds,
+            'canDecideAttendanceIds' => $canDecideAttendanceIds,
             'requiresDecisionReason' => $requiresDecisionReason,
             'canDeleteIds' => $canDeleteIds,
             'attendance' => $attendance,
@@ -177,6 +307,11 @@ class ResourceController extends Controller
             ->leftJoin('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
             ->where('booking.accountBookId', $companyId)
             ->when($role === 'CLERK', fn ($filter) => $filter->where('booking.salesUserId', $request->user()->id));
+
+        $attention = trim((string) $request->query('attention', ''));
+        if ($attention === 'sync-error') {
+            $bookings->whereNotNull('booking.financeSyncError');
+        }
 
         $search = mb_substr(trim((string) $request->query('search', '')), 0, 100);
         if ($search !== '') {
@@ -224,6 +359,7 @@ class ResourceController extends Controller
         return Inertia::render('Travel/Bookings', [
             'bookings' => $rows,
             'search' => $search,
+            'attention' => $attention,
             'summary' => [
                 'quotations' => (int) ($summary->quotations ?? 0),
                 'confirmed' => (int) ($summary->confirmed ?? 0),

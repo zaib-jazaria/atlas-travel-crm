@@ -25,8 +25,6 @@ export function formPageFor(component: string, props: Record<string, unknown>, u
         }
         case 'Settings/BranchForm':
             return { title: `${action} branch`, returnHref: '/modules/settings/branches' };
-        case 'Settings/CompanyProfile':
-            return { title: 'Edit company profile', returnHref: '/modules/settings' };
         case 'Travel/WhatsAppLineForm':
             return { title: `${action} WhatsApp sender line`, returnHref: '/modules/settings/whatsapp' };
         case 'Hr/EmployeeForm':

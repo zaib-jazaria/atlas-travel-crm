@@ -3,15 +3,18 @@ import { computed, inject, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
-type Extra = { name: string; quantity: number; unitPrice: number; perTraveler: boolean };
-type Package = { id: string; code: string; name: string; destination: string; region: string | null; durationDays: number; durationNights: number; listPrice: number | string; promoPrice: number | string | null; defaultMinPax: number | null; specialRequirements: string | null };
+type Extra = { type: 'TIPPING' | 'VISA' | 'CUSTOMS'; details: string; name: string; quantity: number; unitPrice: number; perTraveler: boolean };
+type PassengerCountField = 'adults' | 'childrenWithBed' | 'childrenWithoutBed' | 'infants' | 'single';
+type PassengerPriceField = 'adultUnitPrice' | 'childWithBedUnitPrice' | 'childWithoutBedUnitPrice' | 'infantUnitPrice' | 'singleUnitPrice';
+type PassengerRow = { label: string; count: PassengerCountField; price: PassengerPriceField };
+type Package = { id: string; code: string; name: string; destination: string; region: string | null; durationDays: number; durationNights: number; listPrice: number | string; childWithBedListPrice?: number | string | null; childWithoutBedListPrice?: number | string | null; infantListPrice?: number | string | null; singleListPrice?: number | string | null; promoPrice: number | string | null; defaultMinPax: number | null; specialRequirements: string | null };
 type Departure = { id: string; packageId: string; departureDate: string; maximumPax: number | null };
 
 const props = defineProps<{
     canRetryInvoice: boolean;
     initialEnquiryId: string | null;
     initialPackageSearch: string;
-    booking: { id: string; reference: string; packageId: string; departureId: string | null; requestedDepartureDate: string | null; enquiryId: string | null; travelers: number; listUnitPrice: number | string; discountPerTraveler: number | string; extraItems: Extra[]; status: string; financeInvoiceId: string | null; financeInvoiceNumber: string | null; financeSyncError: string | null } | null;
+    booking: { id: string; reference: string; packageId: string; departureId: string | null; requestedDepartureDate: string | null; enquiryId: string | null; travelers: number; adults?: number | null; children?: number | null; childrenWithBed?: number | null; childrenWithoutBed?: number | null; infants?: number | null; single?: number | null; adultUnitPrice?: number | string | null; childWithBedUnitPrice?: number | string | null; childWithoutBedUnitPrice?: number | string | null; infantUnitPrice?: number | string | null; singleUnitPrice?: number | string | null; listUnitPrice: number | string; discountPerTraveler: number | string; extraItems: Extra[]; status: string; financeInvoiceId: string | null; financeInvoiceNumber: string | null; financeSyncError: string | null } | null;
     customer: { name: string; email: string | null; phone: string | null } | null;
     packages: Package[];
     departures: Departure[];
@@ -21,7 +24,7 @@ const props = defineProps<{
 const page = usePage();
 const closeTravelForm = inject<() => void>('closeTravelForm');
 const quoteUrl = computed(() => (page.props.flash as { quoteUrl?: string } | undefined)?.quoteUrl ?? '');
-const steps = ['Customer', 'Departure', 'Pax & pricing', 'Review'];
+const steps = ['Customer', 'Departure', 'Passengers & pricing', 'Review'];
 const activeStep = ref(0);
 const packageSearch = ref(props.initialPackageSearch);
 const customDepartureDateInput = ref<HTMLInputElement | null>(null);
@@ -36,9 +39,22 @@ const form = useForm({
     departureId: props.booking?.departureId ?? '',
     departureDate: props.booking?.requestedDepartureDate?.slice(0, 10) ?? '',
     enquiryId: props.booking?.enquiryId ?? props.initialEnquiryId ?? '',
-    travelers: props.booking?.travelers ?? 1,
-    sellUnitPrice: props.booking ? Number(props.booking.listUnitPrice) - Number(props.booking.discountPerTraveler) : null as number | null,
-    extraItems: props.booking?.extraItems ?? [] as Extra[],
+    adults: props.booking?.adults ?? props.booking?.travelers ?? 1,
+    childrenWithBed: props.booking?.childrenWithBed ?? props.booking?.children ?? 0,
+    childrenWithoutBed: props.booking?.childrenWithoutBed ?? 0,
+    infants: props.booking?.infants ?? 0,
+    single: props.booking?.single ?? 0,
+    adultUnitPrice: props.booking?.adultUnitPrice == null ? null as number | null : Number(props.booking.adultUnitPrice),
+    childWithBedUnitPrice: props.booking?.childWithBedUnitPrice == null ? null as number | null : Number(props.booking.childWithBedUnitPrice),
+    childWithoutBedUnitPrice: props.booking?.childWithoutBedUnitPrice == null ? null as number | null : Number(props.booking.childWithoutBedUnitPrice),
+    infantUnitPrice: props.booking?.infantUnitPrice == null ? null as number | null : Number(props.booking.infantUnitPrice),
+    singleUnitPrice: props.booking?.singleUnitPrice == null ? null as number | null : Number(props.booking.singleUnitPrice),
+    extraItems: (props.booking?.extraItems ?? []).map((item) => {
+        const legacyName = item.name?.toLowerCase() ?? '';
+        const type = item.type ?? (legacyName.includes('visa') ? 'VISA' : legacyName.includes('tip') ? 'TIPPING' : 'CUSTOMS');
+
+        return { ...item, type, details: item.details ?? (type === 'CUSTOMS' ? item.name ?? '' : '') };
+    }) as Extra[],
 });
 
 const selectedPackage = computed(() => props.packages.find((item) => item.id === form.packageId));
@@ -66,10 +82,57 @@ const departureDateOptions = computed(() => availableDepartures.value.map((depar
     ...departure,
     label: `${formatDepartureDate(departure.departureDate, { day: 'numeric', month: 'short', year: 'numeric' })} · ${departure.maximumPax ?? 'Open'} seats`,
 })));
-const unitPrice = computed(() => Number(form.sellUnitPrice ?? selectedPackage.value?.promoPrice ?? selectedPackage.value?.listPrice ?? 0));
-const extrasTotal = computed(() => form.extraItems.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0) * (item.perTraveler ? Number(form.travelers || 0) : 1), 0));
-const estimatedTotal = computed(() => unitPrice.value * Number(form.travelers || 0) + extrasTotal.value);
+const passengerRows: PassengerRow[] = [
+    { label: 'Adult', count: 'adults', price: 'adultUnitPrice' },
+    { label: 'Child with Bed', count: 'childrenWithBed', price: 'childWithBedUnitPrice' },
+    { label: 'Child without bed', count: 'childrenWithoutBed', price: 'childWithoutBedUnitPrice' },
+    { label: 'Infant', count: 'infants', price: 'infantUnitPrice' },
+    { label: 'Single', count: 'single', price: 'singleUnitPrice' },
+];
+const adultUnitPrice = computed(() => Number(form.adultUnitPrice ?? selectedPackage.value?.promoPrice ?? selectedPackage.value?.listPrice ?? 0));
+const passengerTotal = computed(() => passengerRows.reduce((sum, row) => sum + Number(form[row.count] || 0) * passengerPrice(row), 0));
+const totalTravelers = computed(() => passengerRows.reduce((sum, row) => sum + Number(form[row.count] || 0), 0));
+const extrasTotal = computed(() => form.extraItems.reduce((sum, item) => sum + extraAmount(item), 0));
+const estimatedTotal = computed(() => passengerTotal.value + extrasTotal.value);
 const formatMoney = (amount: number | string) => `RM ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function passengerPrice(row: PassengerRow): number {
+    if (row.price === 'adultUnitPrice') {
+        return adultUnitPrice.value;
+    }
+
+    return form[row.price] == null ? passengerListPrice(row) : Number(form[row.price] || 0);
+}
+
+function passengerListPrice(row: PassengerRow): number {
+    const packagePrice = selectedPackage.value;
+    if (!packagePrice) {
+        return 0;
+    }
+
+    const listPriceField = {
+        adults: 'listPrice',
+        childrenWithBed: 'childWithBedListPrice',
+        childrenWithoutBed: 'childWithoutBedListPrice',
+        infants: 'infantListPrice',
+        single: 'singleListPrice',
+    } as const;
+    const value = packagePrice[listPriceField[row.count]];
+
+    return Number(value ?? packagePrice.listPrice);
+}
+
+function passengerAmount(row: PassengerRow): number {
+    return Number(form[row.count] || 0) * passengerPrice(row);
+}
+
+function extraLabel(item: Extra): string {
+    return item.type === 'CUSTOMS' ? `Customs${item.details ? `: ${item.details}` : ''}` : item.type === 'VISA' ? 'Visa' : 'Tipping';
+}
+
+function extraAmount(item: Extra): number {
+    return Number(item.quantity || 0) * Number(item.unitPrice || 0) * (item.perTraveler ? totalTravelers.value : 1);
+}
 
 function openCustomDepartureCalendar(): void {
     const input = customDepartureDateInput.value as (HTMLInputElement & { showPicker?: () => void }) | null;
@@ -91,10 +154,14 @@ watch(() => form.packageId, (value, previous) => {
     if (!props.booking || value !== props.booking.packageId) {
         form.departureId = '';
         form.departureDate = '';
-        form.sellUnitPrice = null;
+        form.adultUnitPrice = null;
+        form.childWithBedUnitPrice = null;
+        form.childWithoutBedUnitPrice = null;
+        form.infantUnitPrice = null;
+        form.singleUnitPrice = null;
     }
     if (value !== previous) {
-        form.clearErrors('packageId', 'departureId', 'departureDate', 'sellUnitPrice');
+        form.clearErrors('packageId', 'departureId', 'departureDate', 'adultUnitPrice');
     }
 });
 watch(() => form.departureId, (value) => {
@@ -129,17 +196,21 @@ function validateStep(): boolean {
     }
 
     if (activeStep.value === 2) {
-        if (!Number.isInteger(Number(form.travelers)) || Number(form.travelers) < 1 || Number(form.travelers) > 50) {
-            form.setError('travelers', 'Enter a passenger count from 1 to 50.');
+        if (passengerRows.some((row) => !Number.isInteger(Number(form[row.count])) || Number(form[row.count]) < 0)
+            || totalTravelers.value < 1 || totalTravelers.value > 50) {
+            form.setError('adults', 'Enter at least one traveller and no more than 50 travellers in total.');
             return false;
         }
-        if (unitPrice.value < 0 || unitPrice.value > Number(selectedPackage.value?.listPrice ?? 0)) {
-            form.setError('sellUnitPrice', 'The selling price cannot exceed the package list price.');
-            return false;
+        for (const row of passengerRows) {
+            const price = passengerPrice(row);
+            if (!Number.isFinite(price) || price < 0 || price > passengerListPrice(row)) {
+                form.setError(row.price, row.count === 'single' ? 'Enter a valid passenger price.' : 'The passenger price cannot exceed the package list price.');
+                return false;
+            }
         }
-        const invalidExtra = form.extraItems.find((item) => !item.name.trim() || Number(item.quantity) <= 0 || Number(item.unitPrice) < 0);
+        const invalidExtra = form.extraItems.find((item) => !item.type || (item.type === 'CUSTOMS' && !item.details.trim()) || Number(item.quantity) <= 0 || Number(item.unitPrice) < 0);
         if (invalidExtra) {
-            form.setError('extraItems', 'Complete each travel extra with a name, positive quantity and valid price.');
+            form.setError('extraItems', 'Choose an extra, enter Customs details when selected, and provide a positive quantity and valid price.');
             return false;
         }
     }
@@ -181,7 +252,7 @@ function save(): void {
             activeStep.value = 0;
         } else if (fields.some((field) => ['packageId', 'departureId', 'departureDate'].includes(field))) {
             activeStep.value = 1;
-        } else if (fields.some((field) => ['travelers', 'sellUnitPrice', 'extraItems'].includes(field) || field.startsWith('extraItems.'))) {
+        } else if (fields.some((field) => ['travelers', 'adults', 'children', 'childrenWithBed', 'childrenWithoutBed', 'infants', 'single', 'adultUnitPrice', 'childWithBedUnitPrice', 'childWithoutBedUnitPrice', 'infantUnitPrice', 'singleUnitPrice', 'sellUnitPrice', 'extraItems'].includes(field) || field.startsWith('extraItems.'))) {
             activeStep.value = 2;
         }
     };
@@ -309,26 +380,38 @@ function submitConfirmation(): void {
                             <h2 id="step-pricing-title" class="text-xl font-semibold text-slate-900">Passengers & pricing</h2>
                             <p class="mt-1 text-sm text-slate-500">Set the passenger count and quotation amount. Add any travel-related items your customer needs.</p>
 
-                            <div class="mt-5 grid gap-4 sm:grid-cols-2">
-                                <label for="travellers" class="text-xs font-medium text-slate-600">Number of passengers
-                                    <input id="travellers" v-model.number="form.travelers" type="number" min="1" max="50" required :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
-                                </label>
-                                <label for="sell-price" class="text-xs font-medium text-slate-600">Price per passenger (MYR)
-                                    <input id="sell-price" v-model.number="form.sellUnitPrice" type="number" min="0" :max="selectedPackage?.listPrice" step="0.01" :placeholder="String(selectedPackage?.promoPrice ?? selectedPackage?.listPrice ?? '')" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
-                                    <span class="mt-1 block text-[11px] font-normal text-slate-400">Package list price: {{ formatMoney(selectedPackage?.listPrice ?? 0) }}</span>
-                                </label>
+                            <div class="mt-5 overflow-hidden rounded-xl border border-slate-200">
+                                <div class="grid grid-cols-[minmax(0,1.5fr)_minmax(90px,.7fr)_minmax(130px,1fr)_minmax(110px,.9fr)] gap-3 bg-slate-50 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:px-4">
+                                    <span>Passenger type</span><span>No pax</span><span>Price (MYR)</span><span class="text-right">Amount</span>
+                                </div>
+                                <div v-for="row in passengerRows" :key="row.count" class="grid grid-cols-[minmax(0,1.5fr)_minmax(90px,.7fr)_minmax(130px,1fr)_minmax(110px,.9fr)] items-center gap-3 border-t border-slate-100 px-3 py-2.5 sm:px-4">
+                                    <label :for="`pax-${row.count}`" class="text-xs font-medium text-slate-700">{{ row.label }}</label>
+                                    <input :id="`pax-${row.count}`" v-model.number="form[row.count]" type="number" min="0" max="50" :disabled="isReadOnly" class="h-9 w-full rounded-lg border border-slate-300 px-2.5 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    <div>
+                                        <input :id="`price-${row.price}`" v-model.number="form[row.price]" type="number" min="0" :max="passengerListPrice(row)" step="0.01" :placeholder="String(row.count === 'adults' ? (selectedPackage?.promoPrice ?? selectedPackage?.listPrice ?? '') : passengerListPrice(row))" :disabled="isReadOnly" :aria-label="`${row.label} price in MYR`" class="h-9 w-full rounded-lg border border-slate-300 px-2.5 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                        <span class="mt-1 block text-[10px] leading-3 text-slate-400">Package list: {{ formatMoney(passengerListPrice(row)) }}</span>
+                                    </div>
+                                    <span class="text-right text-xs font-medium text-slate-700">{{ formatMoney(passengerAmount(row)) }}</span>
+                                </div>
+                                <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-3 py-2.5 text-xs text-slate-600 sm:px-4">
+                                    <span>Total passengers <strong class="text-slate-800">{{ totalTravelers }}</strong></span>
+                                    <span>Passenger total <strong class="text-slate-800">{{ formatMoney(passengerTotal) }}</strong></span>
+                                </div>
                             </div>
 
                             <div class="mt-6 border-t border-slate-100 pt-4">
-                                <div class="flex items-center justify-between gap-3"><div><h3 class="text-sm font-semibold text-slate-800">Travel extras</h3><p class="mt-0.5 text-xs text-slate-500">Examples: tipping, infant seat, luggage or other travel items.</p></div><button type="button" :disabled="isReadOnly || form.extraItems.length >= 30" class="shrink-0 rounded-lg border border-atlas-200 px-3 py-2 text-xs font-semibold text-atlas-700 transition hover:bg-atlas-50 disabled:opacity-50" @click="form.extraItems.push({ name: '', quantity: 1, unitPrice: 0, perTraveler: false })">+ Add item</button></div>
-                                <div v-for="(item, index) in form.extraItems" :key="index" class="mt-3 grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[minmax(0,2fr)_minmax(88px,1fr)_minmax(108px,1fr)_auto]">
-                                    <label class="text-[11px] font-medium text-slate-500">Item<input v-model="item.name" :disabled="isReadOnly" placeholder="e.g. Tipping, infant seat" maxlength="120" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
+                                <div class="flex items-center justify-between gap-3"><div><h3 class="text-sm font-semibold text-slate-800">Travel extras</h3><p class="mt-0.5 text-xs text-slate-500">Add tipping, visa or customs charges to this quotation.</p></div><button type="button" :disabled="isReadOnly || form.extraItems.length >= 30" class="shrink-0 rounded-lg border border-atlas-200 px-3 py-2 text-xs font-semibold text-atlas-700 transition hover:bg-atlas-50 disabled:opacity-50" @click="form.extraItems.push({ type: 'TIPPING', details: '', name: 'Tipping', quantity: 1, unitPrice: 0, perTraveler: false })">+ Add item</button></div>
+                                <div v-for="(item, index) in form.extraItems" :key="index" class="mt-3 grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(78px,.65fr)_minmax(100px,.8fr)_minmax(100px,.8fr)_auto]">
+                                    <label :for="`extra-type-${index}`" class="text-[11px] font-medium text-slate-500">Extra item<select :id="`extra-type-${index}`" v-model="item.type" :disabled="isReadOnly" class="mt-1 h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"><option value="TIPPING">Tipping</option><option value="VISA">Visa</option><option value="CUSTOMS">Customs</option></select></label>
+                                    <label v-if="item.type === 'CUSTOMS'" :for="`extra-details-${index}`" class="text-[11px] font-medium text-slate-500">Customs details<input :id="`extra-details-${index}`" v-model="item.details" :disabled="isReadOnly" placeholder="Describe the customs item" maxlength="120" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
+                                    <div v-else aria-hidden="true" class="hidden sm:block"></div>
                                     <label class="text-[11px] font-medium text-slate-500">Quantity<input v-model.number="item.quantity" :disabled="isReadOnly" type="number" step="0.01" min="0.01" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
                                     <label class="text-[11px] font-medium text-slate-500">Unit price<input v-model.number="item.unitPrice" :disabled="isReadOnly" type="number" step="0.01" min="0" class="mt-1 h-9 w-full rounded-md border border-slate-300 px-2 text-sm outline-none focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50"></label>
-                                    <button v-if="!isReadOnly" type="button" :aria-label="`Remove ${item.name || 'travel extra'}`" class="self-end rounded-md px-2 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300" @click="form.extraItems.splice(index, 1)"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button>
-                                    <label :for="`extra-per-traveler-${index}`" class="inline-flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-xs text-slate-600 transition hover:bg-atlas-50 focus-within:ring-2 focus-within:ring-atlas-200 sm:col-span-4">
+                                    <div class="text-[11px] font-medium text-slate-500">Amount<span class="mt-1 flex h-9 items-center rounded-md bg-slate-50 px-2 text-sm font-semibold text-slate-800">{{ formatMoney(extraAmount(item)) }}</span></div>
+                                    <button v-if="!isReadOnly" type="button" :aria-label="`Remove ${extraLabel(item)}`" class="self-end rounded-md px-2 py-2 text-xs font-medium text-rose-700 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300" @click="form.extraItems.splice(index, 1)"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button>
+                                    <label :for="`extra-per-traveler-${index}`" class="inline-flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-xs text-slate-600 transition hover:bg-atlas-50 focus-within:ring-2 focus-within:ring-atlas-200 sm:col-span-6">
                                         <input :id="`extra-per-traveler-${index}`" v-model="item.perTraveler" type="checkbox" :disabled="isReadOnly" class="size-4 shrink-0 rounded border-slate-300 accent-atlas-600 disabled:opacity-60">
-                                        <span class="min-w-0 break-words">{{ item.name || `Item ${index + 1}` }} applies to each passenger</span>
+                                        <span class="min-w-0 break-words">{{ extraLabel(item) }} applies to each passenger</span>
                                     </label>
                                 </div>
                                 <p v-if="!form.extraItems.length" class="mt-3 rounded-lg bg-slate-50 px-3 py-3 text-xs text-slate-500">No additional items added.</p>
@@ -365,10 +448,12 @@ function submitConfirmation(): void {
                                         <h3 id="review-travelers-title" class="text-[10px] font-semibold uppercase tracking-[0.12em] text-atlas-700">Travellers</h3>
                                         <button v-if="!isReadOnly" type="button" class="text-xs font-semibold text-atlas-700 hover:underline" @click="goToStep(2)">Edit</button>
                                     </div>
-                                    <p class="mt-1.5 text-sm font-semibold text-slate-900">{{ form.travelers }}</p>
-                                    <p class="mt-1 text-xs text-slate-500">{{ formatMoney(unitPrice) }} per traveller · package {{ formatMoney(selectedPackage?.promoPrice ?? selectedPackage?.listPrice ?? 0) }}</p>
+                                    <p class="mt-1.5 text-sm font-semibold text-slate-900">{{ totalTravelers }} total passengers</p>
+                                    <ul class="mt-2 space-y-1 text-xs text-slate-500">
+                                        <li v-for="row in passengerRows.filter((item) => Number(form[item.count]) > 0)" :key="row.count">{{ row.label }} · {{ form[row.count] }} × {{ formatMoney(passengerPrice(row)) }} = {{ formatMoney(passengerAmount(row)) }}</li>
+                                    </ul>
                                     <ul v-if="form.extraItems.length" class="mt-2 space-y-1 text-xs text-slate-500">
-                                        <li v-for="(item, index) in form.extraItems" :key="index">{{ item.name || `Item ${index + 1}` }} · {{ item.quantity }} × {{ formatMoney(item.unitPrice) }}<span v-if="item.perTraveler"> per traveller</span></li>
+                                        <li v-for="(item, index) in form.extraItems" :key="index">{{ extraLabel(item) }} · {{ item.quantity }} × {{ formatMoney(item.unitPrice) }}<span v-if="item.perTraveler"> per traveller</span></li>
                                     </ul>
                                 </section>
 

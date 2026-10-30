@@ -22,6 +22,7 @@ type Message = {
     status: string;
     metadata?: Record<string, unknown> | null;
     proposal?: Proposal | null;
+    task?: { status: string; workflow?: string | null; next_step?: string | null; pause_reason?: string | null; completed_at?: string | null } | null;
     attachments?: Array<{ id: string; original_name: string; mime_type: string }>;
 };
 type Conversation = { id: string; title?: string | null; status: string };
@@ -261,6 +262,15 @@ function humanize(value: string): string {
     return value.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function readableMessage(content: string, role: Message['role']): string {
+    if (role !== 'assistant') return content;
+
+    return content
+        .replace(/\*\*(.*?)\*\*/gs, '$1')
+        .replace(/^\s*[-*]\s+/gm, '• ')
+        .replace(/`([^`]+)`/g, '$1');
+}
+
 function withoutLeaveRequestIds(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(withoutLeaveRequestIds);
     if (!value || typeof value !== 'object') return value;
@@ -271,6 +281,10 @@ function withoutLeaveRequestIds(value: unknown): unknown {
 
 function candidateText(proposal: Proposal, candidate: Record<string, unknown>): string {
     if (proposal.action_name === 'payroll.line.save.v1') return `${String(candidate.employeeName ?? '')} · ${String(candidate.employeeNo ?? '')}`;
+    if (['travel.enquiry.save.v1', 'travel.traveller.save.v1'].includes(proposal.action_name)) {
+        const details = [candidate.email, candidate.phone].filter((value) => typeof value === 'string' && value.trim()).join(' · ');
+        return `${String(candidate.name ?? 'Existing record')} · ${String(candidate.recordType ?? 'record')}${details ? ` · ${details}` : ''}`;
+    }
     return pretty(['leave.decide.v1', 'claim.decide.v1'].includes(proposal.action_name) ? withoutLeaveRequestIds(candidate) : candidate);
 }
 
@@ -283,7 +297,14 @@ function dataSections(metadata: Record<string, unknown> | null | undefined): Arr
     if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
     const actionName = String(metadata?.action_name ?? '');
 
-    return Object.entries(data as Record<string, unknown>).map(([key, value]) => {
+    const entries = Object.entries(data as Record<string, unknown>).flatMap(([key, value]) => {
+        const isActionEnvelope = /_v\d+$/.test(key) && value !== null && typeof value === 'object' && !Array.isArray(value);
+        if (!isActionEnvelope) return [[key, value] as [string, unknown]];
+
+        return Object.entries(value as Record<string, unknown>);
+    });
+
+    return entries.map(([key, value]) => {
         let rows = Array.isArray(value)
             ? value.map((item) => item !== null && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : { value: item })
             : [];
@@ -342,8 +363,9 @@ async function markQuoteWhatsAppSent(message: Message): Promise<void> {
 
 function dataColumns(rows: Array<Record<string, unknown>>): string[] {
     if (rows.length === 0) return [];
-    const preferred = ['reference', 'customer', 'invoice', 'currency', 'balance', 'dueDate'];
-    const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+    const preferred = ['reference', 'number', 'customer', 'invoice', 'name', 'packageName', 'departureDate', 'date', 'currency', 'balance', 'total', 'dueDate', 'status'];
+    const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) =>
+        !['id', 'accountBookId'].includes(key) && !/(?:Id|Uuid)$/i.test(key));
 
     return [...preferred.filter((key) => keys.includes(key)), ...keys.filter((key) => !preferred.includes(key))];
 }
@@ -453,6 +475,30 @@ async function startEditing(proposal: Proposal): Promise<void> {
             if (['requestId', 'employeeName', 'claimDate', 'category', 'decision', 'reason'].includes(field)) editedArguments.value[field] ??= '';
         }
     }
+    if (['package.create.v1', 'package.update.v1'].includes(proposal.action_name)) {
+        for (const field of proposal.missing_fields ?? []) {
+            if (['code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice', 'promoPrice', 'defaultMinPax', 'defaultMaxPax', 'commissionType', 'commissionValue', 'commissionUnit'].includes(field)) {
+                editedArguments.value[field] ??= '';
+            }
+        }
+    }
+    if (proposal.action_name === 'package.itinerary.save.v1') {
+        for (const field of proposal.missing_fields ?? []) {
+            if (['packageName', 'itineraryTitle', 'itineraryDescription', 'meals'].includes(field)) editedArguments.value[field] ??= '';
+        }
+    }
+    if (proposal.action_name === 'travel.enquiry.save.v1') {
+        for (const field of proposal.missing_fields ?? []) {
+            if (['customerName', 'customerEmail', 'customerPhone', 'source', 'requestedDestination', 'requestedTravelDate', 'travelers', 'notes', 'followUpDate', 'assignedToName'].includes(field)) editedArguments.value[field] ??= '';
+            if (field === 'confirmDuplicate') editedArguments.value.confirmDuplicate ??= false;
+        }
+    }
+    if (proposal.action_name === 'travel.traveller.save.v1') {
+        for (const field of proposal.missing_fields ?? []) {
+            if (['travelerName', 'customerEmail', 'customerPhone', 'notes'].includes(field)) editedArguments.value[field] ??= '';
+            if (field === 'confirmDuplicate') editedArguments.value.confirmDuplicate ??= false;
+        }
+    }
     if (editingProposal.value !== proposal.id) return;
     if (proposal.action_name.startsWith('leave.')) {
         for (const field of proposal.missing_fields ?? []) {
@@ -481,7 +527,9 @@ function selectPayrollPeriod(event: Event): void {
 function setEditedArgument(key: string, event: Event): void {
     const input = event.target as HTMLInputElement | HTMLTextAreaElement;
     const current = editedArguments.value[key];
-    if (typeof current === 'object') {
+    if (input instanceof HTMLInputElement && input.type === 'checkbox') {
+        editedArguments.value[key] = input.checked;
+    } else if (typeof current === 'object') {
         try {
             editedArguments.value[key] = JSON.parse(input.value);
         } catch {
@@ -524,6 +572,27 @@ function replaceProposal(updated: Proposal): void {
 
 async function selectCandidate(proposal: Proposal, candidate: Record<string, unknown>): Promise<void> {
     const argumentsCopy = { ...proposal.arguments };
+    if (proposal.action_name === 'travel.enquiry.save.v1' && typeof candidate.recordId === 'string') {
+        if (candidate.recordType === 'enquiry') {
+            argumentsCopy.enquiryId = candidate.recordId;
+            delete argumentsCopy.confirmDuplicate;
+        } else {
+            argumentsCopy.customerName = String(candidate.name ?? argumentsCopy.customerName ?? '');
+            argumentsCopy.customerEmail = String(candidate.email ?? argumentsCopy.customerEmail ?? '');
+            argumentsCopy.customerPhone = String(candidate.phone ?? argumentsCopy.customerPhone ?? '');
+            argumentsCopy.confirmDuplicate = true;
+        }
+    } else if (proposal.action_name === 'travel.traveller.save.v1' && typeof candidate.recordId === 'string') {
+        if (candidate.recordType === 'traveller') {
+            argumentsCopy.travellerId = candidate.recordId;
+            delete argumentsCopy.confirmDuplicate;
+        } else {
+            argumentsCopy.travelerName = String(candidate.name ?? argumentsCopy.travelerName ?? '');
+            argumentsCopy.customerEmail = String(candidate.email ?? argumentsCopy.customerEmail ?? '');
+            argumentsCopy.customerPhone = String(candidate.phone ?? argumentsCopy.customerPhone ?? '');
+            argumentsCopy.confirmDuplicate = true;
+        }
+    }
     for (const key of ['employeeId', 'package', 'customer', 'reference', 'requestId', 'employeeName', 'leaveType', 'startDate']) {
         if (typeof candidate[key] === 'string') {
             const targetKey = key === 'package' ? 'packageName' : key === 'customer' ? 'customerName' : key;
@@ -685,7 +754,8 @@ onMounted(() => {
                         </div>
                         <article v-for="message in messages" v-show="!supersededLeavePreview(message)" :key="message.id" class="mx-auto w-full max-w-[850px] space-y-3" :class="message.role === 'user' ? 'ml-8' : 'mr-4'">
                             <div class="rounded-2xl px-4 py-3 text-sm leading-6" :class="message.role === 'user' ? 'bg-atlas-700 text-white' : 'border border-slate-200 bg-white text-slate-800'">
-                                <p class="whitespace-pre-wrap">{{ message.proposal ? completedLeaveOutcome(message.proposal) ?? message.content : message.content }}</p>
+                                <p class="whitespace-pre-wrap">{{ readableMessage(message.proposal ? completedLeaveOutcome(message.proposal) ?? message.content : message.content, message.role) }}</p>
+                                <p v-if="message.task?.next_step && ['NEEDS_INPUT', 'AWAITING_APPROVAL', 'PARTIALLY_COMPLETED'].includes(message.task.status)" class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Next step: {{ message.task.next_step }}</p>
                                 <p v-if="['QUEUED', 'PROCESSING'].includes(message.status)" class="mt-2 text-xs opacity-70">Working…</p>
                                 <div v-if="dataSections(message.metadata).length" class="mt-3 space-y-3">
                                     <section v-for="section in dataSections(message.metadata)" :key="section.key" class="overflow-hidden rounded-xl border border-slate-200 bg-white text-xs text-slate-700">
@@ -733,7 +803,7 @@ onMounted(() => {
                                         </template>
                                     </template>
                                 </dl>
-                                <div v-if="Array.isArray(message.proposal.preview.candidate_selections) && message.proposal.preview.candidate_selections.length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs"><p class="mb-2 font-semibold">Choose a match</p><div class="space-y-1"><button v-for="(candidate, index) in (message.proposal.preview.candidate_selections as Record<string, unknown>[])" :key="index" type="button" class="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-slate-700 hover:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-500" @click="selectCandidate(message.proposal!, candidate)">{{ candidateText(message.proposal!, candidate) }}</button></div></div>
+                                <div v-if="Array.isArray(message.proposal.preview.candidate_selections) && message.proposal.preview.candidate_selections.length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs"><p class="mb-2 font-semibold">{{ ['travel.enquiry.save.v1', 'travel.traveller.save.v1'].includes(message.proposal.action_name) ? 'Possible existing records · select one to reuse its details' : 'Choose a match' }}</p><div class="space-y-1"><button v-for="(candidate, index) in (message.proposal.preview.candidate_selections as Record<string, unknown>[])" :key="index" type="button" class="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-slate-700 hover:border-atlas-500 focus:outline-none focus:ring-2 focus:ring-atlas-500" @click="selectCandidate(message.proposal!, candidate)">{{ candidateText(message.proposal!, candidate) }}</button></div></div>
                                 <ul v-if="message.proposal.warnings?.length" class="mt-3 list-disc space-y-1 pl-5 text-xs text-amber-800"><li v-for="warning in message.proposal.warnings" :key="warning">{{ warning }}</li></ul>
                                 <ul v-if="visibleSideEffects(message.proposal).length" class="mt-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><li v-for="effect in visibleSideEffects(message.proposal)" :key="effect">• {{ effect }}</li></ul>
                                 <p v-if="message.proposal.missing_fields?.length" class="mt-3 text-xs font-medium text-rose-700">Needed: {{ message.proposal.missing_fields.join(', ') }}</p>
@@ -783,10 +853,16 @@ onMounted(() => {
                                         <label v-for="field in payrollFields" :key="field" class="block text-xs font-medium text-slate-600">{{ payrollLabels[field] }} (RM) *<input v-model="editedArguments[field]" type="number" min="0" step="0.01" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
                                         <p class="text-xs text-slate-500 sm:col-span-2">Enter reviewed amounts for every field. Atlas will check deductions against gross wages.</p>
                                     </div>
-                                    <template v-else><label v-for="(value, key) in editedArguments" :key="key" class="block text-xs font-medium capitalize text-slate-600">
+                                    <template v-else><label v-for="(value, key) in editedArguments" :key="key" class="block text-xs font-medium capitalize text-slate-600" v-show="key !== 'packageId'">
                                         {{ String(key).replaceAll('_', ' ') }}
+                                        <select v-if="key === 'commissionType'" :value="String(value ?? '')" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="setEditedArgument(String(key), $event)"><option value="">Select commission type</option><option value="PERCENT">Percentage</option><option value="FIXED">Fixed amount</option></select>
+                                        <select v-else-if="key === 'commissionUnit'" :value="String(value ?? '')" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="setEditedArgument(String(key), $event)"><option value="">Select commission applies to</option><option value="PER_TRAVELER">Per traveler</option><option value="PER_BOOKING">Per booking</option></select>
+                                        <select v-else-if="key === 'status'" :value="String(value ?? 'NEW')" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" @change="setEditedArgument(String(key), $event)"><option value="NEW">New</option><option value="CONTACTED">Contacted</option><option value="QUOTED">Quoted</option><option value="WON">Won</option><option value="LOST">Lost</option></select>
+                                        <div v-else-if="key === 'confirmDuplicate'" class="mt-1 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><input type="checkbox" :checked="Boolean(value)" @change="setEditedArgument(String(key), $event)"><span>I confirmed this is a separate record</span></div>
+                                        <input v-else-if="key === 'followUpDate' || key === 'requestedTravelDate'" :value="String(value ?? '')" type="date" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" @input="setEditedArgument(String(key), $event)">
                                         <textarea v-if="typeof value === 'object'" :value="editValue(value)" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" @input="setEditedArgument(String(key), $event)" />
-                                        <input v-else :value="String(value ?? '')" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" :type="typeof value === 'number' ? 'number' : 'text'" @input="setEditedArgument(String(key), $event)">
+                                        <textarea v-else-if="key === 'itineraryDescription' || key === 'notes'" :value="String(value ?? '')" rows="4" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" @input="setEditedArgument(String(key), $event)" />
+                                        <input v-else-if="!['commissionType', 'commissionUnit', 'status', 'confirmDuplicate', 'followUpDate', 'requestedTravelDate'].includes(String(key))" :value="String(value ?? '')" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" :type="typeof value === 'number' || ['durationDays', 'durationNights', 'dayNumber', 'travelers', 'listPrice', 'promoPrice', 'defaultMinPax', 'defaultMaxPax', 'commissionValue'].includes(String(key)) ? 'number' : 'text'" :step="['listPrice', 'promoPrice', 'commissionValue'].includes(String(key)) ? '0.01' : undefined" @input="setEditedArgument(String(key), $event)">
                                     </label></template>
                                     <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs" @click="editingProposal = null">Cancel</button><button type="button" :disabled="loadingLeaveOptions || savingEdits" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" @click="saveEdits(message.proposal)">Save</button></div>
                                 </div>

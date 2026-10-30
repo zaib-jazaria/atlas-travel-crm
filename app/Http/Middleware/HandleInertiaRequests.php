@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use Carbon\CarbonImmutable;
 use App\Support\AdministrationAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -36,12 +37,38 @@ class HandleInertiaRequests extends Middleware
                 'assistantEnabled' => (bool) config('assistant.enabled'),
                 'inactivityTimeoutMinutes' => max(0, (int) config('session.idle_logout_minutes')),
             ],
+            'attendanceWidget' => fn (): array => $this->attendanceWidget($request),
             'flash' => [
                 'success' => fn (): ?string => $request->session()->get('success'),
                 'status' => fn (): ?string => $request->session()->get('status'),
                 'quoteUrl' => fn (): ?string => $request->session()->get('quoteUrl'),
                 'quoteDelivery' => fn (): ?array => $request->session()->get('quoteDelivery'),
             ],
+        ];
+    }
+
+    private function attendanceWidget(Request $request): array
+    {
+        $user = $request->user();
+        $companyId = $request->attributes->get('atlas.company')?->id;
+        if (! $user || ! $companyId) {
+            return ['employeeName' => null, 'clockIn' => null, 'canManageEmployees' => false];
+        }
+
+        $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)
+            ->where('userId', $user->id)->where('employmentStatus', 'ACTIVE')->first(['id', 'fullName']);
+        if (! $employee) {
+            return ['employeeName' => null, 'clockIn' => null,
+                'canManageEmployees' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true)];
+        }
+
+        $open = DB::table('AtlasHrAttendance')->where('accountBookId', $companyId)->where('employeeId', $employee->id)
+            ->whereNull('clockOut')->orderByDesc('clockIn')->first(['clockIn']);
+
+        return [
+            'employeeName' => $employee->fullName,
+            'clockIn' => $open ? CarbonImmutable::parse($open->clockIn, 'UTC')->timezone('Asia/Kuala_Lumpur')->toIso8601String() : null,
+            'canManageEmployees' => false,
         ];
     }
 

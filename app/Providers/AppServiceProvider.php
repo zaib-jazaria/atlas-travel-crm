@@ -9,6 +9,7 @@ use App\Services\Assistant\OpenAiResponsesModelClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\DevCommands;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -28,6 +29,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $caBundle = config('assistant.tls_ca_bundle');
+        if (is_string($caBundle) && is_file($caBundle)) {
+            Http::globalOptions(['verify' => $caBundle]);
+        }
+
         if ($this->app->runningInConsole()) {
             DevCommands::artisan(sprintf(
                 'queue:work %s --queue=%s --tries=2 --timeout=55 --sleep=2',

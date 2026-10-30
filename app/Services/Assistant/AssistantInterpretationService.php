@@ -20,6 +20,12 @@ final class AssistantInterpretationService
 
     public function handle(string $messageId): void
     {
+        if (config('assistant.engine') === 'laravel_ai') {
+            app(AssistantLaravelAiService::class)->handle($messageId);
+
+            return;
+        }
+
         $message = DB::table('atlas_ai_messages as message')->join('atlas_ai_conversations as conversation', 'conversation.id', '=', 'message.conversation_id')
             ->where('message.id', $messageId)->first(['message.id', 'message.content', 'message.status', 'message.conversation_id',
                 'conversation.account_book_id', 'conversation.user_id']);
@@ -44,6 +50,13 @@ final class AssistantInterpretationService
                 $context[str_starts_with($pendingLeave->action_name, 'claim.') ? 'pending_claim_action' : 'pending_leave_action'] = ['proposalId' => $pendingLeave->id, 'action' => $pendingLeave->action_name,
                     'arguments' => json_decode($pendingLeave->arguments, true), 'missing_fields' => json_decode($pendingLeave->missing_fields, true)];
             }
+            $pendingProposal = DB::table('atlas_ai_proposals')->where('account_book_id', $actor->companyId)->where('requesting_user_id', $actor->user->id)
+                ->where('conversation_id', $message->conversation_id)->where('status', 'NEEDS_INPUT')->where('expires_at', '>', now())
+                ->orderByDesc('created_at')->first(['id', 'action_name', 'arguments', 'missing_fields']);
+            if ($pendingProposal) {
+                $context['pending_proposal'] = ['proposalId' => $pendingProposal->id, 'action' => $pendingProposal->action_name,
+                    'arguments' => json_decode($pendingProposal->arguments, true), 'missing_fields' => json_decode($pendingProposal->missing_fields, true)];
+            }
             $context['recent_conversation'] = DB::table('atlas_ai_messages')
                 ->where('conversation_id', $message->conversation_id)
                 ->where('id', '!=', $messageId)
@@ -62,7 +75,8 @@ final class AssistantInterpretationService
                 ->where('execution.status', 'SUCCEEDED')
                 ->whereIn('proposal.action_name', [
                     'booking.create_quote.v1', 'booking.confirm.v1', 'booking.share_quote_whatsapp.v1',
-                    'payment.record_receipt.v1', 'leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1',
+                    'payment.record_receipt.v1', 'payment.allocate_deposit.v1', 'leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1',
+                    'travel.enquiry.save.v1', 'travel.traveller.save.v1',
                 ])
                 ->orderByDesc('execution.finished_at')->limit(5)->get(['proposal.action_name', 'execution.result'])
                 ->map(function (object $entry): array {
@@ -76,11 +90,16 @@ final class AssistantInterpretationService
                         'bookingReference' => $result['reference'] ?? $result['booking_reference'] ?? null,
                         'leaveRequestId' => $result['leave_request_id'] ?? null,
                         'claimId' => $result['claim_id'] ?? null,
+                        'enquiryReference' => $result['reference'] ?? null,
+                        'enquiryId' => $result['enquiryId'] ?? null,
+                        'travellerId' => $result['travellerId'] ?? null,
+                        'travelerName' => $result['travelerName'] ?? null,
                         'paymentRecorded' => ($result['status'] ?? null) === 'POSTED',
                         'status' => $result['status'] ?? null,
                     ];
                 })->filter(fn (array $entry): bool => (is_string($entry['bookingReference'] ?? null) && $entry['bookingReference'] !== '')
-                    || is_string($entry['claimId'] ?? null) || is_string($entry['leaveRequestId'] ?? null) || ($entry['paymentRecorded'] ?? false))
+                    || is_string($entry['claimId'] ?? null) || is_string($entry['leaveRequestId'] ?? null)
+                    || is_string($entry['enquiryReference'] ?? null) || is_string($entry['travellerId'] ?? null) || ($entry['paymentRecorded'] ?? false))
                 ->values()->all();
             $generated = $this->model->interpret($message->content, $context);
             $this->usageBudget->settle($usageId, $generated['usage']);
@@ -485,7 +504,7 @@ final class AssistantInterpretationService
     private function requiredPermission(string $action): string
     {
         return match ($action) {
-            'payment.record_receipt.v1' => 'travel.payment.record', 'leave.apply.v1' => 'hr.leave.apply',
+            'payment.record_receipt.v1' => 'travel.payment.record', 'payment.allocate_deposit.v1' => 'travel.deposit.allocate', 'leave.apply.v1' => 'hr.leave.apply',
             'claim.apply.v1', 'claim.decide.v1' => 'hr.claims.manage', 'payroll.period.open.v1', 'payroll.line.save.v1' => 'hr.payroll.manage',
             'leave.decide.v1' => 'hr.leave.decide', 'booking.confirm.v1' => 'travel.booking.confirm',
             default => 'travel.booking.create_quote',
@@ -494,6 +513,6 @@ final class AssistantInterpretationService
 
     private function riskLevel(string $action): string
     {
-        return $action === 'payment.record_receipt.v1' || str_starts_with($action, 'payroll.') ? 'FINANCIAL' : ((str_starts_with($action, 'leave.') || str_starts_with($action, 'claim.')) ? 'HR' : 'STANDARD');
+        return in_array($action, ['payment.record_receipt.v1', 'payment.allocate_deposit.v1'], true) || str_starts_with($action, 'payroll.') ? 'FINANCIAL' : ((str_starts_with($action, 'leave.') || str_starts_with($action, 'claim.')) ? 'HR' : 'STANDARD');
     }
 }

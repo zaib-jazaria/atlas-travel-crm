@@ -124,6 +124,16 @@ final class AssistantProposalController extends Controller
                 'side_effects' => json_encode($preview['side_effects'] ?? []), 'target_fingerprint' => json_encode($fingerprint),
                 'revision' => $revision, 'content_hash' => $hash, 'status' => $missing === [] ? 'READY_FOR_REVIEW' : 'NEEDS_INPUT', 'updated_at' => now(),
             ]);
+            if ($row->task_id) {
+                $taskStatus = $missing === [] ? 'AWAITING_APPROVAL' : 'NEEDS_INPUT';
+                DB::table('atlas_ai_tasks')->where('id', $row->task_id)->update([
+                    'status' => $taskStatus, 'supplied_fields' => json_encode($arguments), 'missing_fields' => json_encode($missing),
+                    'planned_steps' => json_encode([['action' => $row->action_name, 'status' => $taskStatus]]),
+                    'next_step' => $missing === [] ? 'Review the updated proposal and approve it if correct.' : 'Provide the missing information to complete the proposal.',
+                    'pause_reason' => $missing === [] ? 'Approval is required before execution.' : 'Information is needed before review.',
+                    'updated_at' => now(),
+                ]);
+            }
 
             return response()->json(['proposal' => $this->payload($this->proposal($request, $proposal))]);
         }, 3);
@@ -156,6 +166,11 @@ final class AssistantProposalController extends Controller
                 'revision' => $row->revision, 'content_hash' => $row->content_hash, 'decision' => 'APPROVED',
                 'decided_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
             DB::table('atlas_ai_proposals')->where('id', $row->id)->update(['status' => 'APPROVED', 'updated_at' => $now]);
+            if ($row->task_id) {
+                DB::table('atlas_ai_tasks')->where('id', $row->task_id)->update([
+                    'status' => 'QUEUED', 'pause_reason' => null, 'next_step' => 'The approved action is queued for execution.', 'updated_at' => $now,
+                ]);
+            }
 
             return $row;
         }, 3);
@@ -179,6 +194,12 @@ final class AssistantProposalController extends Controller
                 'revision' => $row->revision, 'content_hash' => $row->content_hash, 'decision' => 'REJECTED',
                 'decided_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
             DB::table('atlas_ai_proposals')->where('id', $row->id)->update(['status' => 'REJECTED', 'updated_at' => $now]);
+            if ($row->task_id) {
+                DB::table('atlas_ai_tasks')->where('id', $row->task_id)->update([
+                    'status' => 'REJECTED', 'pause_reason' => 'The proposal was rejected by an authorised user.',
+                    'completed_at' => $now, 'updated_at' => $now,
+                ]);
+            }
 
             return $row;
         }, 3);

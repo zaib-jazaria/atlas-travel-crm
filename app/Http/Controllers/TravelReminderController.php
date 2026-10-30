@@ -17,10 +17,12 @@ class TravelReminderController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $this->refresh($companyId);
         $reminders = DB::table('TravelReminder')->where('accountBookId', $companyId)->where('status', 'OPEN')
+            ->when($request->query('attention') === 'due', fn ($query) => $query->where('dueAt', '<=', now()))
             ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assigneeId', $request->user()->id))
             ->orderBy('dueAt')->limit(100)->get();
 
         return Inertia::render('Travel/Reminders', ['reminders' => $reminders,
+            'attention' => $request->query('attention') === 'due' ? 'due' : null,
             'canClose' => $request->attributes->get('atlas.role') !== 'VIEWER']);
     }
 
@@ -96,7 +98,7 @@ class TravelReminderController extends Controller
                 DB::table('TravelReminder')->upsert(array_values($pending), ['key'], ['kind', 'title', 'detail', 'targetType', 'targetId', 'assigneeId', 'dueAt', 'updatedAt']);
             }
             $stale = DB::table('TravelReminder')->where('accountBookId', $companyId)->where('status', 'OPEN')
-                ->whereNotIn('key', array_keys($pending));
+                ->where('kind', '!=', 'QUOTE_RESPONSE')->whereNotIn('key', array_keys($pending));
             $stale->update(['status' => 'RESOLVED', 'closedAt' => $now, 'updatedAt' => $now]);
         });
     }

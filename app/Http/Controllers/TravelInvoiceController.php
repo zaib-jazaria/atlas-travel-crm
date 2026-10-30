@@ -184,6 +184,7 @@ class TravelInvoiceController extends Controller
             'invoice' => $invoice,
             'customer' => DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->first(['name', 'code', 'email', 'phone']),
             'lines' => DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->orderBy('lineNo')
+                ->where('quantity', '!=', 0)
                 ->get(['description', 'quantity', 'unitPrice', 'discount', 'taxAmount', 'total']),
             'bookingInfo' => [...(array) $booking, 'packageCode' => $package?->code, 'packageName' => $package?->name,
                 'destination' => $package?->destination, 'departureDate' => $departure?->departureDate, 'returnDate' => $departure?->returnDate],

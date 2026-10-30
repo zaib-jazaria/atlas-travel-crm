@@ -65,6 +65,15 @@ class EmployeeController extends Controller
                 ->orderByDesc('isHeadOffice')->orderBy('name')->get(['id', 'code', 'name', 'isHeadOffice']),
             'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
+            'userAccounts' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
+                ->where(function ($query) use ($companyId, $employee): void {
+                    $query->whereNotIn('id', DB::table('AtlasEmployee')->where('accountBookId', $companyId)
+                        ->when($employee, fn ($query) => $query->where('id', '<>', $employee->id))
+                        ->whereNotNull('userId')->select('userId'));
+                    if ($employee?->userId) {
+                        $query->orWhere('id', $employee->userId);
+                    }
+                })->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -78,6 +87,7 @@ class EmployeeController extends Controller
             'startDate' => ['nullable', 'date_format:Y-m-d'], 'endDate' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:startDate'],
             'department' => ['nullable', 'string', 'max:100'], 'jobTitle' => ['nullable', 'string', 'max:120'],
             'managerUserId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true)],
+            'userId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true), Rule::unique('AtlasEmployee', 'userId')->where('accountBookId', $companyId)->ignore($id)],
             'basicSalary' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'fixedAllowance' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'identityNumber' => ['nullable', 'string', 'max:40'], 'taxNumber' => ['nullable', 'string', 'max:40'],

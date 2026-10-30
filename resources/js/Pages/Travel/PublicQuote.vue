@@ -22,6 +22,13 @@ type Snapshot = {
     destination: string;
     departureDate: string | null;
     travelers: number;
+    adults?: number;
+    children?: number;
+    childrenWithBed?: number;
+    childrenWithoutBed?: number;
+    infants?: number;
+    single?: number;
+    passengerTypes?: { type: string; count: number; unitPrice: number }[];
     unitPrice: number;
     extras?: Extra[] | null;
     total: number;
@@ -39,6 +46,16 @@ const hasSignature = ref(false);
 const isDrawing = ref(false);
 const signatureError = ref('');
 const extras = computed(() => Array.isArray(props.quote.snapshot.extras) ? props.quote.snapshot.extras : []);
+const passengerTypes = computed(() => {
+    const types = Array.isArray(props.quote.snapshot.passengerTypes) ? props.quote.snapshot.passengerTypes : [
+        { type: 'Adult', count: props.quote.snapshot.adults ?? props.quote.snapshot.travelers, unitPrice: props.quote.snapshot.unitPrice },
+        { type: 'Child', count: props.quote.snapshot.children ?? 0, unitPrice: props.quote.snapshot.unitPrice },
+        { type: 'Infant', count: props.quote.snapshot.infants ?? 0, unitPrice: props.quote.snapshot.unitPrice },
+    ];
+
+    return types.filter((item) => Number(item.count) > 0);
+});
+const passengerSummary = computed(() => passengerTypes.value.map((item) => `${item.count} ${item.type.toLowerCase()}${item.count === 1 ? '' : 's'}`).join(' · '));
 const money = (amount: number) => `${props.quote.snapshot.currency || 'MYR'} ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (value?: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' }) : 'To be confirmed';
 const issuedDate = computed(() => date(props.quote.snapshot.issuedAt));
@@ -175,7 +192,7 @@ function clearSignature() {
 
                 <section class="grid gap-4 py-6 sm:grid-cols-3">
                     <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Departure</p><p class="mt-1 font-semibold">{{ date(quote.snapshot.departureDate) }}</p></div>
-                    <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Travellers</p><p class="mt-1 font-semibold">{{ quote.snapshot.travelers }} {{ quote.snapshot.travelers === 1 ? 'traveller' : 'travellers' }}</p></div>
+                    <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Travellers</p><p class="mt-1 font-semibold">{{ quote.snapshot.travelers }} total</p><p class="mt-1 text-xs text-slate-600">{{ passengerSummary }}</p></div>
                     <div class="rounded-xl bg-slate-50 p-4"><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Quotation status</p><p class="mt-1 font-semibold">{{ quote.active ? 'Awaiting your response' : quote.status.replaceAll('_', ' ') }}</p></div>
                 </section>
 
@@ -183,7 +200,7 @@ function clearSignature() {
                     <table class="w-full min-w-[520px] text-left text-sm">
                         <thead class="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th class="px-4 py-3">Description</th><th class="px-4 py-3 text-right">Quantity</th><th class="px-4 py-3 text-right">Unit price</th><th class="px-4 py-3 text-right">Amount</th></tr></thead>
                         <tbody class="divide-y divide-slate-100">
-                            <tr><td class="px-4 py-4"><p class="font-semibold text-slate-800">{{ quote.snapshot.packageName }}</p><p class="mt-1 text-xs text-slate-500">{{ quote.snapshot.destination }} travel package</p></td><td class="px-4 py-4 text-right">{{ quote.snapshot.travelers }}</td><td class="whitespace-nowrap px-4 py-4 text-right">{{ money(quote.snapshot.unitPrice) }}</td><td class="whitespace-nowrap px-4 py-4 text-right font-medium">{{ money(quote.snapshot.unitPrice * quote.snapshot.travelers) }}</td></tr>
+                            <tr v-for="passenger in passengerTypes" :key="passenger.type"><td class="px-4 py-4"><p class="font-semibold text-slate-800">{{ quote.snapshot.packageName }} · {{ passenger.type }}</p><p class="mt-1 text-xs text-slate-500">{{ quote.snapshot.destination }} travel package</p></td><td class="px-4 py-4 text-right">{{ passenger.count }}</td><td class="whitespace-nowrap px-4 py-4 text-right">{{ money(passenger.unitPrice) }}</td><td class="whitespace-nowrap px-4 py-4 text-right font-medium">{{ money(passenger.unitPrice * passenger.count) }}</td></tr>
                             <tr v-for="item in extras" :key="item.name"><td class="px-4 py-4 font-medium text-slate-700">{{ item.name }}</td><td class="px-4 py-4 text-right">{{ item.quantity }}<span v-if="item.perTraveler" class="block text-xs text-slate-500">per traveller</span></td><td class="whitespace-nowrap px-4 py-4 text-right">{{ money(item.unitPrice) }}</td><td class="whitespace-nowrap px-4 py-4 text-right font-medium">{{ money(extraTotal(item)) }}</td></tr>
                         </tbody>
                     </table>
@@ -206,7 +223,7 @@ function clearSignature() {
                     </div>
                     <div class="mt-4 grid gap-4 border-t border-emerald-200 pt-4 sm:grid-cols-2">
                         <div><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Signed by</p><p class="mt-1 font-semibold text-slate-900">{{ quote.snapshot.acknowledgement?.name || quote.respondent || quote.snapshot.customerName }}</p></div>
-                        <div><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Customer signature</p><img v-if="quote.snapshot.acknowledgement?.signature" :src="quote.snapshot.acknowledgement.signature" alt="Customer signature" class="mt-1 h-16 max-w-64 object-contain object-left"><p v-else class="mt-2 text-sm italic text-slate-500">Accepted through the secure quotation link.</p></div>
+                        <div><p class="text-xs font-medium uppercase tracking-wide text-slate-500">Customer signature</p><img v-if="quote.snapshot.acknowledgement?.signature" :src="quote.snapshot.acknowledgement.signature" alt="Customer signature" class="mt-1 h-16 max-w-64 object-contain object-left"><p v-else class="mt-2 text-sm italic text-slate-500">No signature image was recorded for this acceptance.</p></div>
                     </div>
                 </section>
 

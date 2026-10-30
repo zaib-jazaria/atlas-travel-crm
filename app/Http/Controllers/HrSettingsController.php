@@ -169,7 +169,7 @@ final class HrSettingsController extends Controller
                 default => $this->approvalRules(),
             },
             'attendance' => match ($tab) {
-                'general' => ['autoApproveClockOut' => ['required', 'boolean'], 'standardHours' => ['required', 'numeric', 'between:1,24'], 'weekendDays' => ['required', 'array', 'max:2'], 'weekendDays.*' => ['required', 'integer', 'between:0,6'], 'timeRoundingMinutes' => ['required', 'integer', 'in:0,5,10,15,30'], 'allowManualEntry' => ['required', 'boolean']],
+                'general' => ['standardHours' => ['required', 'numeric', 'between:1,24'], 'weekendDays' => ['required', 'array', 'max:2'], 'weekendDays.*' => ['required', 'integer', 'between:0,6'], 'timeRoundingMinutes' => ['required', 'integer', 'in:0,5,10,15,30'], 'allowManualEntry' => ['required', 'boolean']],
                 'rules' => ['clockInStart' => ['nullable', 'date_format:H:i'], 'clockInEnd' => ['nullable', 'date_format:H:i'], 'clockOutStart' => ['nullable', 'date_format:H:i'], 'clockOutEnd' => ['nullable', 'date_format:H:i'], 'lateGraceMinutes' => ['required', 'integer', 'between:0,240'], 'requireNoteForManualEntry' => ['required', 'boolean'], 'allowRemoteClockIn' => ['required', 'boolean']],
                 default => $this->approvalRules(),
             },
@@ -197,7 +197,7 @@ final class HrSettingsController extends Controller
             'payroll.payslip' => ['format' => 'A4_NO_YTD', 'enableSignature' => false, 'showOvertime' => false, 'showLeaveBalance' => false, 'includePaymentDate' => false, 'includeCutoffPeriod' => false, 'showEpfAddon' => false, 'showHrdf' => true, 'showRemarks' => false, 'includeRecommendationEmail' => true, 'allPayslipsDelivery' => 'email'],
             'claims.general' => ['requireAttachment' => false, 'mileageEnabled' => false, 'mileageCategory' => '', 'mileageRate' => 0, 'limitCutoffDay' => 1, 'categories' => [['name' => 'Travel', 'transactionLimit' => 0, 'monthlyLimit' => 0, 'yearlyLimit' => 0, 'enabled' => true]]],
             'claims.fields' => ['fields' => []],
-            'attendance.general' => ['autoApproveClockOut' => false, 'standardHours' => 8, 'weekendDays' => [0, 6], 'timeRoundingMinutes' => 0, 'allowManualEntry' => true],
+            'attendance.general' => ['standardHours' => 8, 'weekendDays' => [0, 6], 'timeRoundingMinutes' => 0, 'allowManualEntry' => true],
             'attendance.rules' => ['clockInStart' => '', 'clockInEnd' => '', 'clockOutStart' => '', 'clockOutEnd' => '', 'lateGraceMinutes' => 0, 'requireNoteForManualEntry' => true, 'allowRemoteClockIn' => true],
             default => ['enabled' => true, 'supervisors' => [], 'steps' => [['role' => 'DIRECT_MANAGER'], ['role' => 'ADMIN']], 'requireReason' => false],
         };

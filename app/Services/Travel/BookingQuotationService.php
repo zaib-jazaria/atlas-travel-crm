@@ -11,15 +11,55 @@ final class BookingQuotationService
     /** @return array<string, mixed> */
     public function validate(array $input): array
     {
+        // Keep accepting legacy assistant/API payloads that only send `travelers`.
+        $input['adults'] ??= $input['travelers'] ?? 1;
+        $input['childrenWithBed'] ??= $input['children'] ?? 0;
+        $input['childrenWithoutBed'] ??= 0;
+        $input['single'] ??= 0;
+        $input['children'] = (int) $input['childrenWithBed'] + (int) $input['childrenWithoutBed'];
+        $input['infants'] ??= 0;
+        if (array_key_exists('sellUnitPrice', $input)) {
+            foreach (['childWithBedUnitPrice', 'childWithoutBedUnitPrice', 'infantUnitPrice', 'singleUnitPrice'] as $legacyPriceField) {
+                $input[$legacyPriceField] ??= $input['sellUnitPrice'];
+            }
+        }
+        foreach ($input['extraItems'] ?? [] as $index => $item) {
+            $type = strtoupper((string) ($item['type'] ?? ''));
+            if (in_array($type, ['TIPPING', 'VISA', 'CUSTOMS'], true)) {
+                $details = trim((string) ($item['details'] ?? ''));
+                $input['extraItems'][$index]['name'] = match ($type) {
+                    'CUSTOMS' => 'Customs'.($details !== '' ? ': '.$details : ''),
+                    'VISA' => 'Visa',
+                    default => 'Tipping',
+                };
+            }
+        }
+        $input['adultUnitPrice'] ??= $input['sellUnitPrice'] ?? null;
         $data = validator($input, [
             'customerName' => ['required', 'string', 'min:2', 'max:160'], 'customerEmail' => ['nullable', 'email', 'max:255'],
             'customerPhone' => ['nullable', 'string', 'max:40'], 'packageId' => ['required', 'uuid'],
             'departureId' => ['nullable', 'uuid'], 'departureDate' => ['nullable', 'date_format:Y-m-d'], 'enquiryId' => ['nullable', 'uuid'],
-            'travelers' => ['required', 'integer', 'between:1,50'], 'sellUnitPrice' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'adults' => ['required', 'integer', 'between:0,50'], 'childrenWithBed' => ['required', 'integer', 'between:0,50'],
+            'childrenWithoutBed' => ['required', 'integer', 'between:0,50'], 'single' => ['required', 'integer', 'between:0,50'],
+            'children' => ['required', 'integer', 'between:0,100'], 'infants' => ['required', 'integer', 'between:0,50'],
+            'sellUnitPrice' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'adultUnitPrice' => ['nullable', 'numeric', 'between:0,10000000', 'decimal:0,2'],
+            'childWithBedUnitPrice' => ['nullable', 'numeric', 'between:0,10000000', 'decimal:0,2'],
+            'childWithoutBedUnitPrice' => ['nullable', 'numeric', 'between:0,10000000', 'decimal:0,2'],
+            'infantUnitPrice' => ['nullable', 'numeric', 'between:0,10000000', 'decimal:0,2'],
+            'singleUnitPrice' => ['nullable', 'numeric', 'between:0,10000000', 'decimal:0,2'],
             'extraItems' => ['array', 'max:30'], 'extraItems.*.name' => ['required', 'string', 'min:1', 'max:120'],
+            'extraItems.*.type' => ['nullable', 'in:TIPPING,VISA,CUSTOMS'],
+            'extraItems.*.details' => ['nullable', 'string', 'max:120', 'required_if:extraItems.*.type,CUSTOMS'],
             'extraItems.*.quantity' => ['required', 'numeric', 'between:0.01,10000'],
             'extraItems.*.unitPrice' => ['required', 'numeric', 'between:0,10000000'], 'extraItems.*.perTraveler' => ['required', 'boolean'],
         ])->validate();
+
+        $data['travelers'] = (int) $data['adults'] + (int) $data['childrenWithBed'] + (int) $data['childrenWithoutBed']
+            + (int) $data['infants'] + (int) $data['single'];
+        if ($data['travelers'] < 1 || $data['travelers'] > 50) {
+            throw ValidationException::withMessages(['adults' => 'Enter at least one traveller and no more than 50 travellers in total.']);
+        }
 
         return [...$data, 'customerEmail' => trim($data['customerEmail'] ?? '') ?: null,
             'customerPhone' => trim($data['customerPhone'] ?? '') ?: null, 'departureId' => $data['departureId'] ?? null,
@@ -105,18 +145,55 @@ final class BookingQuotationService
             }
         }
         $listCents = (int) round((float) $package->listPrice * 100);
-        $sellCents = (int) round((float) ($data['sellUnitPrice'] ?? $package->promoPrice ?? $package->listPrice) * 100);
-        if ($sellCents < 0 || $sellCents > $listCents) {
-            throw ValidationException::withMessages(['sellUnitPrice' => 'The selling price must be between zero and the package list price.']);
+        $packagePrices = [
+            'adults' => (float) ($package->promoPrice ?? $package->listPrice),
+            'childrenWithBed' => (float) ($package->childWithBedListPrice ?? $package->listPrice),
+            'childrenWithoutBed' => (float) ($package->childWithoutBedListPrice ?? $package->listPrice),
+            'infants' => (float) ($package->infantListPrice ?? $package->listPrice),
+            'single' => (float) ($package->singleListPrice ?? $package->listPrice),
+        ];
+        $categoryListPrices = [
+            'adults' => (float) $package->listPrice,
+            'childrenWithBed' => (float) ($package->childWithBedListPrice ?? $package->listPrice),
+            'childrenWithoutBed' => (float) ($package->childWithoutBedListPrice ?? $package->listPrice),
+            'infants' => (float) ($package->infantListPrice ?? $package->listPrice),
+            'single' => (float) ($package->singleListPrice ?? $package->listPrice),
+        ];
+        $defaultSellCents = (int) round((float) ($data['adultUnitPrice'] ?? $packagePrices['adults']) * 100);
+        $categoryCounts = [
+            'adults' => (int) $data['adults'],
+            'childrenWithBed' => (int) $data['childrenWithBed'],
+            'childrenWithoutBed' => (int) $data['childrenWithoutBed'],
+            'infants' => (int) $data['infants'],
+            'single' => (int) $data['single'],
+        ];
+        $priceFields = [
+            'adults' => 'adultUnitPrice', 'childrenWithBed' => 'childWithBedUnitPrice',
+            'childrenWithoutBed' => 'childWithoutBedUnitPrice', 'infants' => 'infantUnitPrice', 'single' => 'singleUnitPrice',
+        ];
+        $categoryPrices = [];
+        $usesLegacyUniformPrice = ($data['sellUnitPrice'] ?? null) !== null;
+        foreach ($priceFields as $category => $field) {
+            $categoryPrices[$category] = (int) round((float) ($data[$field] ?? $packagePrices[$category]) * 100);
+            $categoryLimitCents = $usesLegacyUniformPrice
+                ? $listCents
+                : (int) round($categoryListPrices[$category] * 100);
+            if ($categoryPrices[$category] > $categoryLimitCents) {
+                throw ValidationException::withMessages([$field => 'The passenger price cannot exceed the package list price for this category.']);
+            }
         }
-        $extras = collect($data['extraItems'] ?? [])->map(fn ($item) => ['name' => trim($item['name']), 'quantity' => (float) $item['quantity'],
-            'unitPrice' => (float) $item['unitPrice'], 'perTraveler' => (bool) $item['perTraveler']])->all();
+        $packageSalesCents = collect($categoryCounts)->sum(fn ($count, $category) => $count * $categoryPrices[$category]);
+        $extras = collect($data['extraItems'] ?? [])->map(fn ($item) => [
+            'type' => $item['type'] ?? null, 'details' => trim((string) ($item['details'] ?? '')) ?: null,
+            'name' => trim($item['name']), 'quantity' => (float) $item['quantity'],
+            'unitPrice' => (float) $item['unitPrice'], 'perTraveler' => (bool) $item['perTraveler'],
+        ])->all();
         $extrasCents = collect($extras)->sum(fn ($item) => (int) round($item['quantity'] * $item['unitPrice'] * ($item['perTraveler'] ? $data['travelers'] : 1) * 100));
-        $totalCents = $sellCents * $data['travelers'] + $extrasCents;
-        $commissionFactor = $listCents > 0 ? $sellCents / $listCents : 0;
+        $totalCents = $packageSalesCents + $extrasCents;
+        $commissionFactor = $listCents > 0 ? $packageSalesCents / ($listCents * $data['travelers']) : 0;
         $base = $package->commissionUnit === 'PER_TRAVELER' ? (float) $package->commissionValue * $data['travelers'] : (float) $package->commissionValue;
         $commission = $package->commissionType === 'PERCENT'
-            ? round($sellCents * $data['travelers'] * (float) $package->commissionValue / 10000, 2)
+            ? round($packageSalesCents * (float) $package->commissionValue / 10000, 2)
             : round($base * $commissionFactor, 2);
         $customer = $booking ? DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $booking->customerId)->first() : null;
         $email = $data['customerEmail'] ? strtolower(trim($data['customerEmail'])) : null;
@@ -139,7 +216,13 @@ final class BookingQuotationService
         }
         $values = ['customerId' => $customerId, 'packageId' => $package->id, 'departureId' => $data['departureId'],
             'requestedDepartureDate' => $data['departureDate'], 'enquiryId' => $data['enquiryId'], 'travelers' => $data['travelers'],
-            'listUnitPrice' => $listCents / 100, 'discountPerTraveler' => ($listCents - $sellCents) / 100,
+            'adults' => $data['adults'], 'children' => $data['children'], 'childrenWithBed' => $data['childrenWithBed'],
+            'childrenWithoutBed' => $data['childrenWithoutBed'], 'infants' => $data['infants'], 'single' => $data['single'],
+            'adultUnitPrice' => $categoryPrices['adults'] / 100, 'childWithBedUnitPrice' => $categoryPrices['childrenWithBed'] / 100,
+            'childWithoutBedUnitPrice' => $categoryPrices['childrenWithoutBed'] / 100, 'infantUnitPrice' => $categoryPrices['infants'] / 100,
+            'singleUnitPrice' => $categoryPrices['single'] / 100,
+            'listUnitPrice' => $listCents / 100,
+            'discountPerTraveler' => $data['travelers'] > 0 ? round(($listCents * $data['travelers'] - $packageSalesCents) / $data['travelers']) / 100 : 0,
             'extraItems' => json_encode($extras), 'total' => $totalCents / 100, 'commissionType' => $package->commissionType,
             'commissionValue' => $package->commissionValue, 'commissionUnit' => $package->commissionUnit,
             'commissionAmount' => $commission, 'updatedAt' => $now];

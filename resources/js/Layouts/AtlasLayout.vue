@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Link, router, usePage } from '@inertiajs/vue3';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AssistantDrawer from '../Components/Assistant/AssistantDrawer.vue';
 import BrandLogo from '../Components/BrandLogo.vue';
 import CustomerFeatureTabs from '../Components/Finance/CustomerFeatureTabs.vue';
@@ -10,6 +10,43 @@ import type { SharedPageProps } from '../types';
 const props = defineProps<{ fullScreen?: boolean }>();
 const page = usePage<SharedPageProps>();
 const company = computed(() => page.props.atlas.company);
+const attendanceClock = computed(() => page.props.attendanceWidget);
+const attendanceClockForm = useForm({ mode: 'WORK' });
+const attendanceClockError = ref('');
+const attendanceClockPanelOpen = ref(false);
+const clockNow = ref(Date.now());
+let attendanceClockTimer: number | null = null;
+const attendanceElapsed = computed(() => {
+    const startedAt = attendanceClock.value?.clockIn ? Date.parse(attendanceClock.value.clockIn) : NaN;
+    if (!Number.isFinite(startedAt)) return '00:00:00';
+    const totalSeconds = Math.max(0, Math.floor((clockNow.value - startedAt) / 1000));
+    const hours = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
+    const minutes = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
+    const seconds = (totalSeconds % 60).toString().padStart(2, '0');
+    return `${hours}:${minutes}:${seconds}`;
+});
+function toggleAttendanceClock() {
+    attendanceClockError.value = '';
+    attendanceClockForm.clearErrors();
+    attendanceClockPanelOpen.value = !attendanceClockPanelOpen.value;
+}
+function submitAttendanceClock() {
+    attendanceClockError.value = '';
+    const clockingOut = Boolean(attendanceClock.value?.clockIn);
+    attendanceClockForm.transform((data) => ({
+        ...data,
+        breakMinutes: 0,
+    })).post(clockingOut ? '/hr/attendance/clock-out' : '/hr/attendance/clock-in', {
+        preserveScroll: true,
+        onSuccess: () => {
+            attendanceClockError.value = '';
+            attendanceClockPanelOpen.value = false;
+        },
+        onError: (errors) => {
+            attendanceClockError.value = Object.values(errors).flat().join(' ');
+        },
+    });
+}
 const currentPath = computed(() => page.url.split('?')[0]);
 const searchText = ref('');
 const searchOpen = ref(false);
@@ -156,6 +193,7 @@ function restoreNavigationState() {
 
 onMounted(() => {
     window.addEventListener('keydown', handleSearchShortcut);
+    attendanceClockTimer = window.setInterval(() => { clockNow.value = Date.now(); }, 1000);
     restoreNavigationState();
     if (page.props.auth.user && inactivityTimeoutMs > 0) {
         window.addEventListener('pointerdown', recordUserActivity, { passive: true });
@@ -170,6 +208,7 @@ onMounted(() => {
     }
 });
 onBeforeUnmount(() => {
+    if (attendanceClockTimer !== null) window.clearInterval(attendanceClockTimer);
     if (navigationSaveFrame !== null) window.cancelAnimationFrame(navigationSaveFrame);
     if (inactivityTimer !== null) window.clearTimeout(inactivityTimer);
     saveNavigationState();
@@ -192,7 +231,7 @@ const modules = [
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
     { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['banks', 'Bank'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
-    { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
+    { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['whatsapp-business', 'WhatsApp Business API'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
 const hrSettingsGroups = [
     { key: 'leave', label: 'Leave Settings', icon: 'calendar', tabs: [['general', 'General'], ['policies', 'Leave Policies'], ['approval', 'Leave Approval']] },
@@ -215,6 +254,11 @@ function visibleItems(moduleKey: string, items: string[][]): string[][] {
     const role = page.props.atlas.role;
     const permissions = page.props.atlas.permissions;
     if (permissions) {
+        if (moduleKey === 'settings') {
+            return items.filter(([key]) => key === 'whatsapp-business'
+                ? ['OWNER', 'ADMIN'].includes(role ?? '')
+                : permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`));
+        }
         if (moduleKey === 'finance') {
             const customerFinancePermissions = ['customers', 'invoices', 'receipts', 'adjustments', 'recurring', 'orders'];
             const hasCustomerFinanceAccess = customerFinancePermissions.some((resource) => permissions.includes(`finance.${resource}.view`) || permissions.includes(`finance.${resource}.manage`));
@@ -256,6 +300,7 @@ function moduleHref(moduleKey: string, key: string): string {
     }
     if (moduleKey === 'hr' && key === 'payroll') return '/hr/payroll';
     if (moduleKey === 'settings' && key === 'company') return '/settings/company-profile';
+    if (moduleKey === 'settings' && key === 'whatsapp-business') return '/settings/whatsapp-business';
     const travelPaths: Record<string, string> = {
         payments: '/travel/payments', passengers: '/travel/passengers', reminders: '/travel/reminders', commissions: '/travel/commissions', whatsapp: '/travel/whatsapp',
         'tour-load': '/travel/tour-load', itinerary: '/modules/travel/packages', trips: '/modules/travel/bookings',
@@ -313,6 +358,7 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
     if (moduleKey === 'finance' && href.startsWith('/finance/')) return currentPath.value === href || currentPath.value.startsWith(`${href}/`);
     return (key === 'payroll' && currentPath.value.startsWith('/hr/payroll'))
         || (key === 'company' && currentPath.value.startsWith('/settings/company-profile'))
+        || (key === 'whatsapp-business' && currentPath.value.startsWith('/settings/whatsapp-business'))
         || (key === 'myinvois' && currentPath.value.startsWith('/finance/myinvois'));
 }
 
@@ -442,6 +488,24 @@ function switchCompany(event: Event) {
             <div class="sticky top-0 z-20 flex h-[62px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7">
                 <div class="flex items-center gap-2 text-xs"><Link href="/dashboard" class="text-slate-500 hover:text-atlas-700" aria-label="MyAtlas dashboard"><BrandLogo class="w-[58px]" /></Link><span class="text-slate-300">›</span><span class="font-medium text-slate-800">{{ currentPath === '/dashboard' ? 'Overview' : currentPath.split('/').filter(Boolean).at(-1)?.replaceAll('-', ' ') }}</span></div>
                 <div class="flex items-center gap-3">
+                    <div v-if="page.props.auth.user" class="flex shrink-0 items-center gap-2">
+                        <template v-if="attendanceClock?.employeeName">
+                            <div class="relative flex items-center gap-2">
+                                <span v-if="attendanceClock.clockIn" class="rounded-lg bg-emerald-50 px-2.5 py-2 font-mono text-xs font-semibold tabular-nums text-emerald-800" :aria-label="`Time since clock in: ${attendanceElapsed}`" :title="`Clocked in at ${new Date(attendanceClock.clockIn).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' })}`">{{ attendanceElapsed }}</span>
+                                <button type="button" :aria-expanded="attendanceClockPanelOpen" :disabled="attendanceClockForm.processing" class="rounded-lg px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition disabled:opacity-60" :class="attendanceClock.clockIn ? 'bg-rose-600 hover:bg-rose-700' : 'bg-atlas-600 hover:bg-atlas-700'" @click="toggleAttendanceClock">{{ attendanceClock.clockIn ? 'Clock out' : 'Clock in' }}</button>
+                                <form v-if="attendanceClockPanelOpen" class="absolute right-0 top-11 z-40 w-80 space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-left shadow-xl" @submit.prevent="submitAttendanceClock">
+                                    <template v-if="!attendanceClock.clockIn">
+                                        <p class="text-sm font-semibold text-slate-900">Start Your Day</p>
+                                    </template>
+                                    <p v-if="attendanceClockError" role="alert" class="text-xs text-rose-700">{{ attendanceClockError }}</p>
+                                    <p v-else-if="Object.keys(attendanceClockForm.errors).length" role="alert" class="text-xs text-rose-700">{{ Object.values(attendanceClockForm.errors).flat().join(' ') }}</p>
+                                    <div class="flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700" @click="attendanceClockPanelOpen = false">Cancel</button><button :disabled="attendanceClockForm.processing" class="rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50" :class="attendanceClock.clockIn ? 'bg-rose-600 hover:bg-rose-700' : 'bg-atlas-600 hover:bg-atlas-700'">{{ attendanceClockForm.processing ? 'Saving…' : attendanceClock.clockIn ? 'Clock out now' : 'Clock in now' }}</button></div>
+                                </form>
+                            </div>
+                        </template>
+                        <Link v-else-if="attendanceClock?.canManageEmployees" href="/modules/hr/employees" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100" title="Link your employee record to your MyAtlas login">Set up clock</Link>
+                        <span v-else-if="attendanceClock" class="hidden text-xs text-slate-500 xl:inline" title="Ask your HR administrator to link your employee record">Clock not linked</span>
+                    </div>
                     <div class="relative hidden w-56 md:block lg:w-72">
                         <input ref="searchInput" v-model="searchText" type="search" placeholder="Search this view…" aria-label="Search this application" class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-12 text-xs text-slate-700 placeholder:text-slate-400 focus:border-atlas-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-atlas-100" @focus="searchOpen = true" @keydown.esc="searchOpen = false">
                         <span class="pointer-events-none absolute left-3 top-2.5 text-slate-400" aria-hidden="true">⌕</span><kbd class="absolute right-2 top-2 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-400">⌘ K</kbd>
@@ -452,6 +516,7 @@ function switchCompany(event: Event) {
                     <button type="button" aria-label="Refresh this view" title="Refresh this view" class="grid size-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-atlas-700" @click="router.reload()">⟳</button>
                 </div>
             </div>
+            <div v-if="attendanceClockError" role="alert" class="border-b border-rose-200 bg-rose-50 px-5 py-2 text-xs text-rose-800 sm:px-7">{{ attendanceClockError }} <Link href="/modules/hr/attendance" class="ml-1 font-semibold underline">Open Attendance</Link></div>
             <div v-if="page.props.flash.success" class="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 {{ page.props.flash.success }}
             </div>

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 final class AtlasAiConversation extends Model
 {
@@ -13,5 +14,10 @@ final class AtlasAiConversation extends Model
     protected function casts(): array
     {
         return ['created_at' => 'immutable_datetime', 'updated_at' => 'immutable_datetime'];
+    }
+
+    public function tasks(): HasMany
+    {
+        return $this->hasMany(AtlasAiTask::class, 'conversation_id');
     }
 }

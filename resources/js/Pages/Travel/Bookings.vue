@@ -29,6 +29,7 @@ interface Booking {
 const props = defineProps<{
     bookings: { data: Booking[]; total: number; prev_page_url: string | null; next_page_url: string | null };
     search: string;
+    attention: 'sync-error' | null;
     summary: { quotations: number; confirmed: number; invoicesWithBalance: number };
     canCreateBooking: boolean;
     canRetryInvoice: boolean;
@@ -95,7 +96,7 @@ const statusTone = (booking: Booking) => {
 };
 
 function searchBookings() {
-    router.get('/modules/travel/bookings', { search: query.value }, { preserveState: true, replace: true });
+    router.get('/modules/travel/bookings', { search: query.value, attention: props.attention || undefined }, { preserveState: true, replace: true });
 }
 
 function whatsappUrl(booking: Booking): string | null {
@@ -267,7 +268,8 @@ function closeSendDialog() {
 
 function openAcceptedQuote(booking: Booking) {
     selectedAcceptedQuote.value = booking;
-    acceptedQuotePreviewUrl.value = `/travel/bookings/${booking.id}/accepted-quote/pdf`;
+    // Each open requests a fresh PDF; browsers may otherwise reuse an older iframe response.
+    acceptedQuotePreviewUrl.value = `/travel/bookings/${booking.id}/accepted-quote/pdf?_=${Date.now()}`;
 }
 
 function closeAcceptedQuote() {
@@ -289,6 +291,11 @@ function closeAcceptedQuote() {
                     <Link v-if="canCreateBooking" href="/travel/bookings/create" class="rounded-lg bg-atlas-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-atlas-800">New booking</Link>
                 </div>
             </header>
+
+            <div v-if="props.attention === 'sync-error'" class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
+                <span>Showing only bookings with a finance synchronisation error.</span>
+                <Link href="/modules/travel/bookings" class="font-semibold text-atlas-700 hover:underline">Show all bookings</Link>
+            </div>
 
             <form class="flex flex-wrap gap-2 border-b border-slate-100 px-5 py-3" @submit.prevent="searchBookings">
                 <label for="booking-search" class="sr-only">Search bookings and quotations</label>
@@ -314,12 +321,12 @@ function closeAcceptedQuote() {
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{{ formatMoney(booking.invoiceBalance) }}</td>
                             <td class="px-5 py-3">
                                 <div class="flex flex-wrap items-center gap-1 text-[11px] font-medium text-atlas-700">
-                                    <button v-if="booking.status === 'QUOTED' && booking.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" @click="openSendDialog(booking)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link'" :title="booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link'"><ActionIcon name="send" /></button>
+                                    <button v-if="booking.status === 'QUOTED' && booking.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" @click="openSendDialog(booking)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link'" :title="booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link'"><ActionIcon name="link" /></button>
                                     <button v-if="booking.status === 'QUOTED' && canCreateBooking" type="button" @click="confirmBooking(booking)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" aria-label="Confirm booking" title="Confirm booking"><ActionIcon name="approve" /></button>
                                     <Link v-if="booking.status === 'QUOTED' && canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit quote" title="Edit quote"><ActionIcon name="edit" /></Link>
                                     <button v-if="booking.latestQuoteStatus === 'ACCEPTED'" type="button" @click="openAcceptedQuote(booking)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Accepted quote" title="Accepted quote"><ActionIcon name="document" /></button>
                                     <button v-if="booking.financeInvoiceId" type="button" @click="openInvoiceDialog(booking)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Open invoice" title="Open invoice"><ActionIcon name="document" /></button>
-                                    <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="WhatsApp" title="WhatsApp"><ActionIcon name="send" /></a>
+                                    <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" aria-label="WhatsApp" title="WhatsApp"><ActionIcon name="whatsapp" /></a>
                                     <button v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" type="button" @click="openPaymentDialog(booking)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Record payment" title="Record payment"><ActionIcon name="payment" /></button>
                                     <Link v-if="booking.status === 'CONFIRMED'" :href="`/travel/bookings/${booking.id}/passengers`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Passengers" title="Passengers"><ActionIcon name="people" /></Link>
                                     <button v-if="booking.financeSyncError && canRetryInvoice" type="button" @click="router.post(`/travel/bookings/${booking.id}/retry-invoice`, {}, { preserveScroll: true })" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Retry invoice" title="Retry invoice"><ActionIcon name="refresh" /></button>
@@ -335,13 +342,13 @@ function closeAcceptedQuote() {
             <div v-if="selectedAcceptedQuote" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-6" role="presentation" @click.self="closeAcceptedQuote">
                 <section class="my-auto flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="accepted-quote-title">
                     <header class="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
-                        <div class="min-w-0"><h2 id="accepted-quote-title" class="text-lg font-semibold text-slate-900">Accepted quotation</h2><p class="mt-1 truncate text-sm text-slate-500">{{ selectedAcceptedQuote.reference }} · {{ selectedAcceptedQuote.packageName }} · {{ selectedAcceptedQuote.travelerName }}</p></div>
+                        <div class="min-w-0"><h2 id="accepted-quote-title" class="text-lg font-semibold text-slate-900">Accepted quotation</h2><p class="mt-1 truncate text-sm text-slate-500">Quotation No. {{ selectedAcceptedQuote.reference }} · {{ selectedAcceptedQuote.packageName }} · {{ selectedAcceptedQuote.travelerName }}</p></div>
                         <button type="button" aria-label="Close accepted quotation preview" class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl bg-slate-100 text-slate-700 transition hover:bg-slate-200 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 disabled:cursor-default disabled:opacity-40" @click="closeAcceptedQuote"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" class="size-6"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
                     </header>
                     <iframe :src="acceptedQuotePreviewUrl" :title="`Accepted quotation ${selectedAcceptedQuote.reference}`" class="min-h-[55vh] flex-1 bg-slate-100 sm:min-h-[68vh]" />
                     <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-4 sm:px-6">
                         <p class="text-xs text-slate-500">Customer acknowledgement and acceptance timestamp are included in this document.</p>
-                        <div class="flex items-center gap-2"><button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeAcceptedQuote">Close</button><a :href="`${acceptedQuotePreviewUrl}?download=1`" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800">Download PDF</a></div>
+                        <div class="flex items-center gap-2"><button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeAcceptedQuote">Close</button><a :href="`${acceptedQuotePreviewUrl}&download=1`" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800">Download PDF</a></div>
                     </footer>
                 </section>
             </div>

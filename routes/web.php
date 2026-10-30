@@ -56,11 +56,12 @@ use App\Http\Controllers\TravelPaymentController;
 use App\Http\Controllers\TravelReminderController;
 use App\Http\Controllers\UserAdministrationController;
 use App\Http\Controllers\WhatsAppAnalyticsController;
+use App\Http\Controllers\WhatsAppBusinessSettingsController;
 use App\Http\Controllers\WhatsAppConversationController;
 use App\Http\Controllers\WhatsAppLineController;
 use Illuminate\Support\Facades\Route;
 
-Route::redirect('/', '/today');
+Route::redirect('/', '/dashboard');
 Route::get('/quote/{token}', [QuoteAcceptanceController::class, 'show'])->name('quotes.public');
 Route::post('/quote/{token}/respond', [QuoteAcceptanceController::class, 'respond'])->middleware('throttle:10,1')->name('quotes.respond');
 Route::get('/shared/travel-invoices/{id}', [TravelInvoiceController::class, 'sharedShow'])
@@ -92,6 +93,10 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/settings/company-profile/matrix', [CompanyProfileSettingsController::class, 'show'])->name('settings.company-matrix.show');
         Route::put('/settings/company-profile/matrix', [CompanyProfileSettingsController::class, 'update'])->name('settings.company-matrix.update');
         Route::redirect('/modules/settings/company', '/settings/company-profile')->name('settings.company-resource.redirect');
+        Route::get('/settings/whatsapp-business', [WhatsAppBusinessSettingsController::class, 'index'])->name('settings.whatsapp-business');
+        Route::post('/settings/whatsapp-business/connect', [WhatsAppBusinessSettingsController::class, 'connect'])->middleware('throttle:10,1')->name('settings.whatsapp-business.connect');
+        Route::post('/settings/whatsapp-business/test-message', [WhatsAppBusinessSettingsController::class, 'testMessage'])->middleware('throttle:5,1')->name('settings.whatsapp-business.test-message');
+        Route::post('/settings/whatsapp-business/sender-lines', [WhatsAppBusinessSettingsController::class, 'addSenderLine'])->name('settings.whatsapp-business.sender-lines');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
         Route::get('/today', TodayController::class)->middleware('can:use-assistant')->name('today');
         Route::middleware('can:use-assistant')->prefix('/assistant')->name('assistant.')->group(function (): void {
@@ -172,6 +177,7 @@ Route::middleware('auth')->group(function (): void {
         Route::delete('/travel/travellers/{id}', [TravelerController::class, 'destroy'])->name('travellers.destroy');
         Route::post('/hr/attendance/clock-in', [AttendanceController::class, 'clockIn'])->name('attendance.clock-in');
         Route::post('/hr/attendance/clock-out', [AttendanceController::class, 'clockOut'])->name('attendance.clock-out');
+        Route::post('/hr/attendance/{id}/decision', [AttendanceController::class, 'decide'])->name('attendance.decision');
         Route::get('/hr/payroll', [PayrollController::class, 'index'])->name('payroll.index');
         Route::get('/hr/settings/{section}/{tab}', [HrSettingsController::class, 'show'])->name('hr.settings.show');
         Route::put('/hr/settings/{section}/{tab}', [HrSettingsController::class, 'update'])->name('hr.settings.update');

@@ -72,7 +72,9 @@ class PackageController extends Controller
     private function findPackage(Request $request, string $id): object
     {
         return DB::table('TravelPackage')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)
-            ->firstOrFail(['id', 'accountBookId', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice', 'promoPrice', 'defaultMinPax', 'defaultMaxPax', 'commissionType', 'commissionValue', 'commissionUnit', 'active']);
+            ->firstOrFail(['id', 'accountBookId', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice',
+                'childWithBedListPrice', 'childWithoutBedListPrice', 'infantListPrice', 'singleListPrice', 'promoPrice', 'defaultMinPax',
+                'defaultMaxPax', 'commissionType', 'commissionValue', 'commissionUnit', 'active']);
     }
 
     private function validatedData(Request $request, ?string $id = null): array
@@ -91,6 +93,10 @@ class PackageController extends Controller
             'durationDays' => ['required', 'integer', 'between:1,60'],
             'durationNights' => ['required', 'integer', 'between:0,59'],
             'listPrice' => ['required', 'numeric', 'min:0', 'max:999999999'],
+            'childWithBedListPrice' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'childWithoutBedListPrice' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'infantListPrice' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'singleListPrice' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'promoPrice' => ['nullable', 'numeric', 'min:0', 'lte:listPrice'],
             'defaultMinPax' => ['nullable', 'integer', 'between:1,10000'],
             'defaultMaxPax' => ['nullable', 'integer', 'between:1,10000'],
@@ -126,6 +132,10 @@ class PackageController extends Controller
             'name' => trim($data['name']),
             'destination' => trim($data['destination']),
             'region' => isset($data['region']) ? trim($data['region']) : null,
+            'childWithBedListPrice' => $data['childWithBedListPrice'] ?? $data['listPrice'],
+            'childWithoutBedListPrice' => $data['childWithoutBedListPrice'] ?? $data['listPrice'],
+            'infantListPrice' => $data['infantListPrice'] ?? $data['listPrice'],
+            'singleListPrice' => $data['singleListPrice'] ?? $data['listPrice'],
             'promoPrice' => $data['promoPrice'] ?? null,
             'defaultMinPax' => $data['defaultMinPax'] ?? null,
             'defaultMaxPax' => $data['defaultMaxPax'] ?? null,

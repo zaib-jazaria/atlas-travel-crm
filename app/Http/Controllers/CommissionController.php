@@ -21,6 +21,7 @@ class CommissionController extends Controller
             ->join('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
             ->where('booking.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->where('package.accountBookId', $companyId)->where('booking.status', '!=', 'CANCELLED')
+            ->when($request->query('attention') === 'pending', fn ($query) => $query->where('booking.commissionStatus', 'PENDING'))
             ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->orderByDesc('booking.createdAt')
             ->paginate(25, ['booking.id', 'booking.reference', 'booking.travelers', 'booking.listUnitPrice', 'booking.discountPerTraveler',
@@ -29,6 +30,7 @@ class CommissionController extends Controller
                 'package.name as packageName', 'salesperson.name as salespersonName']);
 
         return Inertia::render('Travel/Commissions', ['bookings' => $bookings,
+            'attention' => $request->query('attention') === 'pending' ? 'pending' : null,
             'canManage' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)]);
     }
 
@@ -48,7 +50,7 @@ class CommissionController extends Controller
                 throw ValidationException::withMessages(['commissionValue' => 'Percentage commission cannot exceed 100%.']);
             }
             $listTotal = (float) $booking->listUnitPrice * $booking->travelers;
-            $saleTotal = ((float) $booking->listUnitPrice - (float) $booking->discountPerTraveler) * $booking->travelers;
+            $saleTotal = $this->passengerSales($booking);
             $factor = $listTotal > 0 ? $saleTotal / $listTotal : 0;
             $fixedBase = $data['commissionUnit'] === 'PER_TRAVELER' ? $data['commissionValue'] * $booking->travelers : $data['commissionValue'];
             $amount = $data['commissionType'] === 'PERCENT' ? $saleTotal * $data['commissionValue'] / 100 : $fixedBase * $factor;
@@ -88,5 +90,19 @@ class CommissionController extends Controller
     private function authorizeManage(Request $request): void
     {
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+    }
+
+    private function passengerSales(object $booking): float
+    {
+        $legacyPrice = (float) $booking->listUnitPrice - (float) $booking->discountPerTraveler;
+        $categories = [
+            [(int) ($booking->adults ?? $booking->travelers), $booking->adultUnitPrice ?? null],
+            [(int) ($booking->childrenWithBed ?? $booking->children ?? 0), $booking->childWithBedUnitPrice ?? null],
+            [(int) ($booking->childrenWithoutBed ?? 0), $booking->childWithoutBedUnitPrice ?? null],
+            [(int) ($booking->infants ?? 0), $booking->infantUnitPrice ?? null],
+            [(int) ($booking->single ?? 0), $booking->singleUnitPrice ?? null],
+        ];
+
+        return array_sum(array_map(fn (array $category): float => $category[0] * (float) ($category[1] ?? $legacyPrice), $categories));
     }
 }

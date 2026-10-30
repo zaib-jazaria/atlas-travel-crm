@@ -73,7 +73,8 @@ class BookingController extends Controller
             'initialEnquiryId' => $enquiry?->id,
             'initialPackageSearch' => $enquiry?->requestedDestination ?? '',
             'packages' => DB::table('TravelPackage')->where('accountBookId', $companyId)->where('active', true)
-                ->orderBy('name')->get(['id', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice', 'promoPrice', 'defaultMinPax', 'specialRequirements']),
+                ->orderBy('name')->get(['id', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice',
+                    'childWithBedListPrice', 'childWithoutBedListPrice', 'infantListPrice', 'singleListPrice', 'promoPrice', 'defaultMinPax', 'specialRequirements']),
             'departures' => DB::table('TravelDeparture')->where('accountBookId', $companyId)
                 ->whereNotIn('status', ['CANCELLED', 'COMPLETED', 'FULL'])->orderBy('departureDate')
                 ->get(['id', 'packageId', 'departureDate', 'maximumPax']),

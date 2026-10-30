@@ -17,5 +17,6 @@ export interface AtlasCompany {
 export interface SharedPageProps {
     auth: { user: AtlasUser | null };
     atlas: { company: AtlasCompany | null; companies: AtlasCompany[]; role: string | null; roleLabel?: string | null; branding: { logoData: string | null }; permissions?: string[] | null; canManageUsers?: boolean; assistantEnabled: boolean; inactivityTimeoutMinutes?: number };
+    attendanceWidget: { employeeName: string | null; clockIn: string | null; canManageEmployees: boolean };
     flash: { success: string | null };
 }

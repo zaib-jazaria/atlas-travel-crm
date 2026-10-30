@@ -31,6 +31,7 @@ class FinanceDocumentController extends Controller
         $party = DB::table($definition['partyTable'])->where('id', $document->{$definition['partyKey']})
             ->where('accountBookId', $companyId)->first(['name', 'code', 'email', 'phone']);
         $lines = $definition['lineTable'] ? DB::table($definition['lineTable'])->where('invoiceId', $id)
+            ->when($kind === 'invoices', fn ($query) => $query->where('quantity', '!=', 0))
             ->orderBy('lineNo')->get(['description', 'quantity', 'unitPrice', 'discount', 'taxAmount', 'total'])->all() : [];
         $applicationForeignKey = $definition['lineTable'] ? 'invoiceId' : 'paymentId';
         $applications = DB::table($definition['applicationTable'].' as a')
@@ -64,7 +65,7 @@ class FinanceDocumentController extends Controller
         $invoice = DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $id)->first();
         abort_unless($invoice, 404);
         $customer = DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->first();
-        $lines = DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->orderBy('lineNo')->get();
+        $lines = DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->where('quantity', '!=', 0)->orderBy('lineNo')->get();
         $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first();
         $companyName = $profile?->name ?: DB::table('AccountBook')->where('id', $companyId)->value('name');
         $logo = null;

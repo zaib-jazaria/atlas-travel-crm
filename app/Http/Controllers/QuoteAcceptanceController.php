@@ -7,6 +7,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -35,14 +36,45 @@ class QuoteAcceptanceController extends Controller
         $snapshot = json_decode($quote->snapshot, true, flags: JSON_THROW_ON_ERROR);
         $snapshot['acknowledgement']['confirmedAt'] ??= $quote->respondedAt;
 
-        $pdf = Pdf::loadView('travel.quote-pdf', [
+        $companyDirectory = preg_replace('/[^A-Za-z0-9_-]/', '_', (string) $companyId) ?: 'company';
+        $referenceDirectory = preg_replace('/[^A-Za-z0-9_-]/', '-', (string) $booking->reference) ?: 'quotation';
+        $archiveDirectory = storage_path('app/accepted-quotations/'.$companyDirectory.'/'.$referenceDirectory.'/version-'.(int) $quote->version);
+        $tempDirectory = storage_path('app/dompdf-temp');
+        File::ensureDirectoryExists($archiveDirectory, 0700, true);
+        File::ensureDirectoryExists($tempDirectory, 0700, true);
+        $snapshot['company']['logo'] = $this->storePdfImage(
+            $snapshot['company']['logo'] ?? null,
+            $archiveDirectory,
+            'company-logo',
+            ['image/png', 'image/jpeg', 'image/webp'],
+        );
+        $snapshot['acknowledgement']['signature'] = $this->storePdfImage(
+            $snapshot['acknowledgement']['signature'] ?? null,
+            $archiveDirectory,
+            'customer-signature',
+            ['image/png'],
+        );
+        // Dompdf's PDF canvas captures the temp directory when it is created.
+        // setOptions recreates that canvas with a writable directory before
+        // transparent PNGs are processed.
+        $pdf = Pdf::setOptions(['temp_dir' => $tempDirectory], true)->loadView('travel.quote-pdf', [
             'quote' => $quote,
             'snapshot' => $snapshot,
             'extras' => is_array($snapshot['extras'] ?? null) ? $snapshot['extras'] : [],
         ])->setPaper('a4');
         $filename = 'Accepted-Quotation-'.preg_replace('/[^A-Za-z0-9_-]/', '-', $booking->reference).'.pdf';
 
-        return $request->boolean('download') ? $pdf->download($filename) : $pdf->stream($filename);
+        $content = $pdf->output();
+        $pdfPath = $archiveDirectory.'/'.$filename;
+        File::put($pdfPath, $content);
+        @chmod($pdfPath, 0600);
+
+        return response($content, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => ($request->boolean('download') ? 'attachment' : 'inline').'; filename="'.$filename.'"',
+            'Cache-Control' => 'private, no-store, no-cache, must-revalidate, max-age=0',
+            'Pragma' => 'no-cache',
+        ]);
     }
 
     public function createLink(Request $request, string $id): RedirectResponse
@@ -123,6 +155,12 @@ class QuoteAcceptanceController extends Controller
         $quote = $this->find($token);
         $booking = DB::table('TravelBooking')->where('id', $quote->bookingId)->first(['status', 'accountBookId']);
         $snapshot = json_decode($quote->snapshot, true);
+        if (is_array($snapshot['passengerTypes'] ?? null)) {
+            $snapshot['passengerTypes'] = array_values(array_filter(
+                $snapshot['passengerTypes'],
+                fn (array $passenger): bool => (int) ($passenger['count'] ?? 0) > 0,
+            ));
+        }
         $snapshot['issuedAt'] ??= $quote->createdAt;
         if (empty($snapshot['company']) && $booking) {
             $snapshot['company'] = $this->companyDetails($booking->accountBookId);
@@ -167,14 +205,33 @@ class QuoteAcceptanceController extends Controller
             ];
             $updates['snapshot'] = json_encode($snapshot, JSON_THROW_ON_ERROR);
         }
-        $updated = DB::table('TravelQuoteRevision')->where('id', $quote->id)->whereIn('status', ['SENT', 'LINK_READY'])
-            ->where('expiresAt', '>', now())
-            ->whereExists(fn ($query) => $query->selectRaw('1')->from('TravelBooking')
-                ->whereColumn('TravelBooking.id', 'TravelQuoteRevision.bookingId')->where('TravelBooking.status', 'QUOTED'))
-            ->update($updates);
-        if ($updated !== 1) {
-            throw ValidationException::withMessages(['decision' => 'This quotation has expired or has already been answered.']);
-        }
+        DB::transaction(function () use ($quote, $updates, $data): void {
+            $updated = DB::table('TravelQuoteRevision')->where('id', $quote->id)->whereIn('status', ['SENT', 'LINK_READY'])
+                ->where('expiresAt', '>', now())
+                ->whereExists(fn ($query) => $query->selectRaw('1')->from('TravelBooking')
+                    ->whereColumn('TravelBooking.id', 'TravelQuoteRevision.bookingId')->where('TravelBooking.status', 'QUOTED'))
+                ->update($updates);
+            if ($updated !== 1) {
+                throw ValidationException::withMessages(['decision' => 'This quotation has expired or has already been answered.']);
+            }
+
+            $booking = DB::table('TravelBooking')->where('id', $quote->bookingId)
+                ->first(['id', 'accountBookId', 'reference', 'salesUserId']);
+            if (! $booking) {
+                return;
+            }
+            $now = now();
+            $decision = $data['decision'] === 'ACCEPTED' ? 'accepted' : 'declined';
+            DB::table('TravelReminder')->upsert([[
+                'id' => (string) \Illuminate\Support\Str::uuid(), 'accountBookId' => $booking->accountBookId,
+                'key' => 'QUOTE_RESPONSE:'.$quote->id, 'kind' => 'QUOTE_RESPONSE',
+                'title' => "Customer {$decision} quote {$booking->reference}",
+                'detail' => 'Quotation version '.$quote->version.' · '.$decision.' by '.trim($data['respondent']),
+                'targetType' => 'BOOKING', 'targetId' => $booking->id, 'assigneeId' => $booking->salesUserId,
+                'dueAt' => $now, 'status' => 'OPEN', 'closedAt' => null,
+                'createdAt' => $now, 'updatedAt' => $now,
+            ]], ['key'], ['kind', 'title', 'detail', 'targetType', 'targetId', 'assigneeId', 'dueAt', 'status', 'closedAt', 'updatedAt']);
+        });
 
         return redirect()->route('quotes.public', ['token' => $token]);
     }
@@ -253,6 +310,46 @@ class QuoteAcceptanceController extends Controller
         abort_unless(preg_match('/^[A-Za-z0-9_-]{40,100}$/D', $token) === 1, 404);
 
         return DB::table('TravelQuoteRevision')->where('tokenHash', hash('sha256', $token))->firstOrFail();
+    }
+
+    /**
+     * Persist validated inline images beside the accepted quotation PDF and
+     * return local paths so Dompdf can embed the exact archived assets.
+     *
+     * @param list<string> $allowedMimeTypes
+     */
+    private function storePdfImage(?string $dataUri, string $directory, string $prefix, array $allowedMimeTypes): ?string
+    {
+        if (! is_string($dataUri)
+            || preg_match('/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/D', $dataUri, $matches) !== 1
+            || ! in_array($matches[1], $allowedMimeTypes, true)) {
+            return null;
+        }
+
+        $bytes = base64_decode($matches[2], true);
+        $image = is_string($bytes) ? @getimagesizefromstring($bytes) : false;
+        if (! is_array($image) || ! in_array($image['mime'] ?? null, $allowedMimeTypes, true)) {
+            return null;
+        }
+
+        $extension = match ($image['mime']) {
+            'image/png' => 'png',
+            'image/jpeg' => 'jpg',
+            'image/webp' => 'webp',
+            default => null,
+        };
+        if ($extension === null) {
+            return null;
+        }
+
+        $path = $directory.'/'.$prefix.'-'.substr(hash('sha256', $bytes), 0, 16).'.'.$extension;
+        if (! is_file($path) && file_put_contents($path, $bytes, LOCK_EX) === false) {
+            return null;
+        }
+        @chmod($path, 0600);
+
+        // The validated file sits inside the project's private storage tree.
+        return $path;
     }
 
     /** @return array<string, mixed> */

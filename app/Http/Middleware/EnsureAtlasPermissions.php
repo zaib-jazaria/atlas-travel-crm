@@ -28,7 +28,9 @@ class EnsureAtlasPermissions
             $canManage = str_ends_with($permission, '.view') && in_array(substr($permission, 0, -5).'.manage', $permissions, true);
             abort_unless(in_array($permission, $permissions, true) || $canManage, 403);
             // Adapt granted permissions for workflow services that still accept legacy role codes.
-            if ($role !== null && ! in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true)) {
+            if ($request->path() === 'dashboard' && $role !== null) {
+                $request->attributes->set('atlas.role', AccessPermissions::legacyRole($role->name));
+            } elseif ($role !== null && ! in_array($role->name, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK', 'VIEWER'], true)) {
                 $request->attributes->set('atlas.role', 'ADMIN');
             }
         }
@@ -38,6 +40,10 @@ class EnsureAtlasPermissions
 
     private function permission(Request $request): ?string
     {
+        // The WhatsApp Business settings controller applies its own strict owner/admin check.
+        if (str_starts_with($request->path(), 'settings/whatsapp-business')) {
+            return null;
+        }
         $segments = $request->segments();
         $module = $segments[0] ?? '';
         if ($request->path() === 'modules/settings/team') {

@@ -83,22 +83,43 @@ final class TravelInvoiceSync
         if (! $fiscalYear || ! $receivable || ! $sales) {
             throw ValidationException::withMessages(['invoice' => 'An open fiscal year and Finance accounts 1200/4000 are required for invoice posting.']);
         }
-        $rows = $components->isNotEmpty() ? $components->all() : [(object) ['type' => 'OTHER', 'description' => 'Travel package — classification pending', 'unitListPrice' => $booking->listUnitPrice]];
-        $discountCents = GeneralLedgerService::toCents((string) $booking->discountPerTraveler) * (int) $booking->travelers;
-        $allocatedDiscount = 0;
+        $legacyUnitPrice = GeneralLedgerService::toCents((string) $booking->listUnitPrice)
+            - GeneralLedgerService::toCents((string) $booking->discountPerTraveler);
+        $passengerRows = [
+            ['label' => 'Adult', 'count' => (int) ($booking->adults ?? $booking->travelers), 'price' => $booking->adultUnitPrice ?? null],
+            ['label' => 'Child with bed', 'count' => (int) ($booking->childrenWithBed ?? $booking->children ?? 0), 'price' => $booking->childWithBedUnitPrice ?? null],
+            ['label' => 'Child without bed', 'count' => (int) ($booking->childrenWithoutBed ?? 0), 'price' => $booking->childWithoutBedUnitPrice ?? null],
+            ['label' => 'Infant', 'count' => (int) ($booking->infants ?? 0), 'price' => $booking->infantUnitPrice ?? null],
+            ['label' => 'Single', 'count' => (int) ($booking->single ?? 0), 'price' => $booking->singleUnitPrice ?? null],
+        ];
+        foreach ($passengerRows as &$passenger) {
+            $passenger['unitCents'] = $passenger['price'] === null
+                ? $legacyUnitPrice
+                : GeneralLedgerService::toCents((string) $passenger['price']);
+        }
+        unset($passenger);
         $lines = [];
-        foreach ($rows as $index => $component) {
-            $unitCents = GeneralLedgerService::toCents((string) $component->unitListPrice);
-            $baseCents = $unitCents * $booking->travelers;
-            $discount = $index === count($rows) - 1
-                ? $discountCents - $allocatedDiscount
-                : ($listCents > 0 ? GeneralLedgerService::proportionCents($discountCents, $unitCents, $listCents) : 0);
-            $discount = min($baseCents, $discount);
-            $allocatedDiscount += $discount;
-            $lines[] = ['description' => str_replace('_', ' ', $component->type).' · '.$component->description.' · '.$package->name.' · '.$booking->reference,
-                'quantity' => $booking->travelers, 'unitPrice' => GeneralLedgerService::fromCents($unitCents),
-                'discount' => GeneralLedgerService::fromCents($discount), 'subtotal' => GeneralLedgerService::fromCents($baseCents - $discount),
-                'subtotalCents' => $baseCents - $discount];
+        $rows = $components->isNotEmpty() ? $components->all() : [(object) ['type' => 'OTHER', 'description' => 'Travel package — classification pending', 'unitListPrice' => $booking->listUnitPrice]];
+        foreach ($passengerRows as $passenger) {
+            if ($passenger['count'] < 1) {
+                continue;
+            }
+            $allocatedPassengerCents = 0;
+            foreach ($rows as $index => $component) {
+                $componentListCents = GeneralLedgerService::toCents((string) $component->unitListPrice);
+                $componentPassengerCents = $index === count($rows) - 1
+                    ? ($passenger['unitCents'] - $allocatedPassengerCents)
+                    : ($listCents > 0 ? GeneralLedgerService::proportionCents($passenger['unitCents'], $componentListCents, $listCents) : 0);
+                $allocatedPassengerCents += $componentPassengerCents;
+                $lineTotalCents = $componentPassengerCents * $passenger['count'];
+                $componentDescription = $components->isNotEmpty()
+                    ? str_replace('_', ' ', $component->type).' · '.$component->description.' · '
+                    : $component->description.' · ';
+                $lines[] = ['description' => $passenger['label'].' · '.$componentDescription.$package->name.' · '.$booking->reference,
+                    'quantity' => $passenger['count'], 'unitPrice' => GeneralLedgerService::fromCents($componentPassengerCents),
+                    'discount' => '0.00', 'subtotal' => GeneralLedgerService::fromCents($lineTotalCents),
+                    'subtotalCents' => $lineTotalCents];
+            }
         }
         $extras = is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems;
         foreach ((is_array($extras) ? $extras : []) as $item) {
