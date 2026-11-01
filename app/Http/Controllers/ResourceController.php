@@ -364,6 +364,9 @@ class ResourceController extends Controller
             ->leftJoin('CustomerInvoice as invoice', function (JoinClause $join): void {
                 $join->on('invoice.id', '=', 'booking.financeInvoiceId')->on('invoice.accountBookId', '=', 'booking.accountBookId');
             })
+            ->leftJoin('Customer as invoiceCustomer', function (JoinClause $join): void {
+                $join->on('invoiceCustomer.id', '=', 'invoice.customerId')->on('invoiceCustomer.accountBookId', '=', 'booking.accountBookId');
+            })
             ->leftJoin('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
             ->where('booking.accountBookId', $companyId)
             ->when($role === 'CLERK', fn ($filter) => $filter->where('booking.salesUserId', $request->user()->id));
@@ -394,9 +397,23 @@ class ResourceController extends Controller
                 'booking.id', 'booking.reference', 'booking.status', 'booking.travelers', 'booking.total',
                 'booking.financeInvoiceId', 'booking.financeSyncError', 'traveler.name as travelerName', 'traveler.email as travelerEmail',
                 'traveler.phone as travelerPhone', 'package.name as packageName', 'package.destination',
-                'salesperson.name as salesName', 'invoice.number as invoiceNumber', 'invoice.dueDate as invoiceDueDate',
-                'invoice.balance as invoiceBalance',
+                'salesperson.name as salesName', 'invoice.number as invoiceNumber', 'invoice.date as invoiceDate',
+                'invoice.createdAt as invoiceIssuedAt', 'invoice.dueDate as invoiceDueDate',
+                'invoice.total as invoiceTotal', 'invoice.paid as invoicePaid', 'invoice.balance as invoiceBalance',
+                'invoice.currency as invoiceCurrency', 'invoice.status as invoiceStatus',
+                'invoiceCustomer.name as invoiceCustomerName',
             ])
+            ->selectSub(
+                DB::table('AtlasBookingRefundDebitNote')->selectRaw('COALESCE(SUM(amount), 0)')
+                    ->whereColumn('invoiceId', 'invoice.id')->whereColumn('accountBookId', 'booking.accountBookId'),
+                'invoiceRefundedAmount',
+            )
+            ->selectSub(
+                DB::table('AtlasBookingRefund')->selectRaw('COALESCE(SUM(amount), 0)')
+                    ->whereColumn('invoiceId', 'invoice.id')->whereColumn('accountBookId', 'booking.accountBookId')
+                    ->where('status', 'PENDING'),
+                'invoicePendingRefundAmount',
+            )
             ->selectRaw('COALESCE('.$grammar->wrap('departure.departureDate').', '.$grammar->wrap('booking.requestedDepartureDate').') as '.$grammar->wrap('departureDate'))
             ->selectSub(
                 DB::table('TravelQuoteRevision')->select('status')->whereColumn('bookingId', 'booking.id')
@@ -426,6 +443,7 @@ class ResourceController extends Controller
                 'invoicesWithBalance' => (int) ($summary->invoices_with_balance ?? 0),
             ],
             'canCreateBooking' => $role !== 'VIEWER',
+            'canRefundBooking' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
             'canRetryInvoice' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
             'deliveryConfig' => [
                 'emailAvailable' => ! in_array(config('mail.default'), ['log', 'array'], true),

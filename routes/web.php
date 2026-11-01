@@ -7,6 +7,8 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordRecoveryController;
 use App\Http\Controllers\BookingConfirmationController;
 use App\Http\Controllers\BookingController;
+use App\Http\Controllers\BookingRefundController;
+use App\Http\Controllers\BookingRefundDebitNoteController;
 use App\Http\Controllers\BranchController;
 use App\Http\Controllers\ClaimController;
 use App\Http\Controllers\ClaimImportController;
@@ -169,6 +171,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/travel/bookings/{id}/quote-link', [QuoteAcceptanceController::class, 'createLink'])->name('bookings.quote-link');
         Route::post('/travel/bookings/{id}/quote-link/mark-sent', [QuoteAcceptanceController::class, 'markWhatsAppClickToChatSent'])->name('bookings.quote-link.mark-sent');
         Route::post('/travel/bookings/{id}/confirm', [BookingConfirmationController::class, 'confirm'])->name('bookings.confirm');
+        Route::post('/travel/bookings/{bookingId}/refunds', [BookingRefundController::class, 'store'])->name('bookings.refunds.store');
         Route::post('/travel/bookings/{id}/retry-invoice', [BookingConfirmationController::class, 'retryInvoice'])->name('bookings.retry-invoice');
         Route::get('/travel/bookings/{bookingId}/passengers', [PassengerController::class, 'index'])->name('bookings.passengers');
         Route::post('/travel/bookings/{bookingId}/passengers', [PassengerController::class, 'store'])->name('bookings.passengers.store');
@@ -299,6 +302,10 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/finance/recurring-invoices/{id}', [FinanceRecurringInvoiceController::class, 'update'])->name('finance.recurring.update');
         Route::post('/finance/recurring-invoices/{id}/run', [FinanceRecurringInvoiceController::class, 'run'])->name('finance.recurring.run');
         Route::get('/finance/adjustments', [FinanceAdjustmentController::class, 'index'])->name('finance.adjustments');
+        Route::get('/finance/debit-notes', [BookingRefundDebitNoteController::class, 'index'])->name('finance.booking-refund-debit-notes.index');
+        Route::get('/finance/refunds', [BookingRefundController::class, 'index'])->name('finance.refunds.index');
+        Route::post('/finance/refunds/{id}/approve', [BookingRefundController::class, 'approve'])->name('finance.refunds.approve');
+        Route::post('/finance/refunds/{id}/reject', [BookingRefundController::class, 'reject'])->name('finance.refunds.reject');
         Route::post('/finance/adjustments/{kind}', [FinanceAdjustmentController::class, 'store'])->whereIn('kind', ['credit-notes', 'debit-notes'])->name('finance.adjustments.store');
         Route::post('/finance/adjustments/{kind}/{id}/apply', [FinanceAdjustmentController::class, 'apply'])->whereIn('kind', ['credit-notes', 'debit-notes'])->name('finance.adjustments.apply');
         Route::get('/finance/myinvois', [MyInvoisController::class, 'index'])->name('finance.myinvois');

@@ -229,7 +229,7 @@ const modules = [
     { key: 'travel', name: 'Travel', items: [['enquiries', 'Enquiries'], ['bookings', 'Bookings'], ['payments', 'Receipt'], ['passengers', 'Passengers'], ['tour-load', 'Tour Load'], ['commissions', 'Commissions'], ['reminders', 'Reminders'], ['packages', 'Packages'], ['departures', 'Departures'], ['whatsapp', 'WhatsApp']] },
     { key: 'marketing', name: 'Atlas Marketing', items: [] },
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
-    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['banks', 'Bank'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
+    { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['refunds', 'Refunds'], ['debit-notes', 'Debit Notes'], ['banks', 'Bank'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
     { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['whatsapp-business', 'WhatsApp Business API'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
@@ -268,6 +268,7 @@ function visibleItems(moduleKey: string, items: string[][]): string[][] {
             return items.filter(([key]) => {
                 if (key === 'customers') return hasCustomerFinanceAccess;
                 if (key === 'suppliers') return hasSupplierFinanceAccess;
+                if (key === 'debit-notes' || key === 'refunds') return ['OWNER', 'ADMIN', 'ACCOUNTANT'].includes(role ?? '');
                 return permissions.includes(`${moduleKey}.${key}.view`) || permissions.includes(`${moduleKey}.${key}.manage`);
             });
         }
@@ -309,6 +310,8 @@ function moduleHref(moduleKey: string, key: string): string {
     if (moduleKey === 'travel' && travelPaths[key]) return travelPaths[key];
     if (moduleKey === 'finance' && key === 'myinvois') return '/finance/myinvois';
     if (moduleKey === 'finance' && key === 'banks') return '/finance/banks';
+    if (moduleKey === 'finance' && key === 'debit-notes') return '/finance/debit-notes';
+    if (moduleKey === 'finance' && key === 'refunds') return '/finance/refunds';
     if (moduleKey === 'finance' && ['customers', 'suppliers'].includes(key)) return `/finance/parties/${key}`;
     const financePaths: Record<string, string> = { journals: '/finance/journals', 'finance-settings': '/finance/settings', reports: '/finance/reports', inventory: '/finance/inventory', orders: '/finance/orders', adjustments: '/finance/adjustments', recurring: '/finance/recurring-invoices' };
     if (moduleKey === 'finance' && financePaths[key]) return financePaths[key];

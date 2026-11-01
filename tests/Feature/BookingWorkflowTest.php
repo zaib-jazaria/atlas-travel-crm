@@ -15,6 +15,57 @@ class BookingWorkflowTest extends TestCase
 {
     private const PACKAGE_ID = '11111111-1111-4111-8111-111111111111';
 
+    public function test_booking_refund_requires_approval_before_creating_a_debit_note(): void
+    {
+        $this->seedData();
+        (require database_path('migrations/2026_11_01_171925_create_atlas_booking_refund_debit_notes_table.php'))->up();
+        (require database_path('migrations/2026_11_01_173529_create_atlas_booking_refunds_table.php'))->up();
+        $owner = User::query()->findOrFail('owner');
+        $this->actingAs($owner)->post('/travel/bookings', [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->post('/travel/bookings/'.$bookingId.'/confirm')->assertRedirect();
+        $invoice = DB::table('CustomerInvoice')->first();
+        DB::table('CustomerInvoice')->where('id', $invoice->id)->update(['paid' => '100.00', 'balance' => '1700.00']);
+
+        $firstRequestId = '22222222-2222-4222-8222-222222222222';
+        $this->post("/travel/bookings/{$bookingId}/refunds", [
+            'requestId' => $firstRequestId, 'amount' => '60.00', 'reason' => 'Customer refund',
+        ])->assertRedirect('/finance/refunds');
+        $refund = DB::table('AtlasBookingRefund')->first();
+        $this->assertSame('PENDING', $refund->status);
+        $this->assertSame($bookingId, $refund->bookingId);
+        $this->assertSame($invoice->id, $refund->invoiceId);
+        $this->assertSame($invoice->customerId, $refund->customerId);
+        $this->assertSame(0, DB::table('AtlasBookingRefundDebitNote')->count());
+
+        $this->post("/travel/bookings/{$bookingId}/refunds", [
+            'requestId' => $firstRequestId, 'amount' => '60.00',
+        ])->assertRedirect('/finance/refunds');
+        $this->assertSame(1, DB::table('AtlasBookingRefund')->count());
+
+        $this->post("/travel/bookings/{$bookingId}/refunds", [
+            'requestId' => '33333333-3333-4333-8333-333333333333', 'amount' => '40.01',
+        ])->assertSessionHasErrors('amount');
+        $this->post("/finance/refunds/{$refund->id}/approve")->assertRedirect('/finance/refunds');
+        $note = DB::table('AtlasBookingRefundDebitNote')->first();
+        $this->assertSame('RDN-00001', $note->number);
+        $this->assertSame($refund->id, DB::table('AtlasBookingRefund')->value('id'));
+        $this->assertSame('APPROVED', DB::table('AtlasBookingRefund')->value('status'));
+        $this->post("/finance/refunds/{$refund->id}/approve")->assertSessionHasErrors('refund');
+        $this->assertSame(1, DB::table('AtlasBookingRefundDebitNote')->count());
+        $this->post("/travel/bookings/{$bookingId}/refunds", [
+            'requestId' => '44444444-4444-4444-8444-444444444444', 'amount' => '40.00',
+        ])->assertRedirect('/finance/refunds');
+        $secondRefundId = DB::table('AtlasBookingRefund')->where('status', 'PENDING')->value('id');
+        $this->post("/finance/refunds/{$secondRefundId}/reject", ['rejectionReason' => 'Customer changed mind'])
+            ->assertRedirect('/finance/refunds');
+        $this->assertSame('REJECTED', DB::table('AtlasBookingRefund')->where('id', $secondRefundId)->value('status'));
+        $this->assertSame(1, DB::table('AtlasBookingRefundDebitNote')->count());
+    }
+
     public function test_quote_is_saved_with_itemised_extras_and_correct_total(): void
     {
         $this->seedData();
@@ -509,7 +560,7 @@ class BookingWorkflowTest extends TestCase
             $table->integer('sortOrder');
         });
         Schema::create('Customer', function (Blueprint $table): void {
-            $table->string('id');
+            $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('code');
             $table->string('externalReference')->nullable();
@@ -525,7 +576,7 @@ class BookingWorkflowTest extends TestCase
             $table->dateTime('updatedAt');
         });
         Schema::create('CustomerInvoice', function (Blueprint $table): void {
-            $table->string('id');
+            $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('customerId');
             $table->string('number');

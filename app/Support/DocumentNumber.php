@@ -121,6 +121,7 @@ final class DocumentNumber
         return match ($prefix) {
             'INV' => ['CustomerInvoice', 'SalesOrder'], 'SINV' => ['SupplierInvoice'], 'JV' => ['JournalEntry'],
             'SO' => ['SalesOrder'], 'PO' => ['PurchaseOrder'], 'CN' => ['CreditNote'], 'DN' => ['DebitNote'],
+            'RDN' => ['AtlasBookingRefundDebitNote'],
             'RCP' => ['CustomerPayment'], 'PAY' => ['SupplierPayment'], 'TF' => ['AtlasFundTransfer'],
             'CP', 'CR' => ['AtlasCashTransaction'],
             default => throw new RuntimeException("Unsupported document prefix {$prefix}."),

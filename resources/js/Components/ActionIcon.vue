@@ -13,6 +13,7 @@ const paths: Record<string, string> = {
     document: 'M14 2H5v20h14V7l-5-5Zm0 0v5h5M8 12h8m-8 4h8',
     people: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3a4 4 0 0 1 0 8',
     payment: 'M2 5h20v14H2V5Zm0 5h20M6 15h3',
+    refund: 'M9 7H4V2m0 5a8 8 0 1 1-1 7m8-4h6m-3-3v6',
     archive: 'M3 3h18v5H3V3Zm2 5v13h14V8m-10 4h6',
     save: 'M19 21H5a2 2 0 0 1-2-2V3h15l3 3v13a2 2 0 0 1-2 2ZM7 3v6h10V3M7 21v-8h10v8',
     activity: 'M3 12h4l3-8 4 16 3-8h4',

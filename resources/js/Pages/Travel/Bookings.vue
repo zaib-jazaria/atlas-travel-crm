@@ -3,7 +3,9 @@ import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import { confirmAction } from '../../confirmAction';
+import { displayDayMonthYear } from '../../dateFormat';
 
 interface Booking {
     id: string;
@@ -22,9 +24,18 @@ interface Booking {
     departureDate: string | null;
     salesName: string | null;
     invoiceNumber: string | null;
+    invoiceDate: string | null;
+    invoiceIssuedAt: string | null;
     invoiceShareUrl: string | null;
     invoiceDueDate: string | null;
+    invoiceTotal: string | null;
+    invoicePaid: string | null;
     invoiceBalance: string | null;
+    invoiceCurrency: string | null;
+    invoiceStatus: string | null;
+    invoiceCustomerName: string | null;
+    invoiceRefundedAmount: string | null;
+    invoicePendingRefundAmount: string | null;
 }
 
 const props = defineProps<{
@@ -33,6 +44,7 @@ const props = defineProps<{
     attention: 'sync-error' | null;
     summary: { quotations: number; confirmed: number; invoicesWithBalance: number };
     canCreateBooking: boolean;
+    canRefundBooking: boolean;
     canRetryInvoice: boolean;
     deliveryConfig: { emailAvailable: boolean; whatsappAvailable: boolean };
 }>();
@@ -53,6 +65,15 @@ const paymentDialogOpen = ref(false);
 const selectedPaymentBooking = ref<Booking | null>(null);
 const paymentUploadKey = ref(0);
 const paymentForm = useForm({ requestId: crypto.randomUUID(), date: '', amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
+const refundBooking = ref<Booking | null>(null);
+const refundForm = useForm({ requestId: crypto.randomUUID(), amount: '', reason: '' });
+function remainingRefundAmount(booking: Booking): number {
+    const paidCents = Math.round(Number(booking.invoicePaid ?? 0) * 100);
+    const approvedCents = Math.round(Number(booking.invoiceRefundedAmount ?? 0) * 100);
+    const pendingCents = Math.round(Number(booking.invoicePendingRefundAmount ?? 0) * 100);
+    return Math.max(0, paidCents - approvedCents - pendingCents) / 100;
+}
+const refundableAmount = computed(() => refundBooking.value ? remainingRefundAmount(refundBooking.value) : 0);
 const invoiceDialogBooking = ref<Booking | null>(null);
 const invoiceEmail = useForm({ email: '' });
 const invoicePhone = ref('');
@@ -196,6 +217,28 @@ function openPaymentDialog(booking: Booking) {
     paymentDialogOpen.value = true;
 }
 
+function openRefundDialog(booking: Booking): void {
+    refundBooking.value = booking;
+    refundForm.reset();
+    refundForm.clearErrors();
+    refundForm.requestId = crypto.randomUUID();
+}
+
+function closeRefundDialog(): void {
+    if (refundForm.processing) return;
+    refundBooking.value = null;
+    refundForm.reset();
+    refundForm.clearErrors();
+}
+
+function saveRefundDebitNote(): void {
+    if (!refundBooking.value) return;
+    refundForm.post(`/travel/bookings/${refundBooking.value.id}/refunds`, {
+        preserveScroll: true,
+        onSuccess: () => { refundBooking.value = null; refundForm.reset(); refundForm.clearErrors(); },
+    });
+}
+
 function closePaymentDialog() {
     if (paymentForm.processing) return;
     paymentDialogOpen.value = false;
@@ -327,6 +370,7 @@ function closeAcceptedQuote() {
                                     <Link v-if="booking.status === 'QUOTED' && canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit quote" title="Edit quote"><ActionIcon name="edit" /></Link>
                                     <button v-if="booking.latestQuoteStatus === 'ACCEPTED'" type="button" @click="openAcceptedQuote(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Accepted quote" title="Accepted quote"><ActionIcon name="document" /></button>
                                     <button v-if="booking.financeInvoiceId" type="button" @click="openInvoiceDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Open invoice" title="Open invoice"><ActionIcon name="document" /></button>
+                                    <button v-if="booking.status === 'CONFIRMED' && booking.financeInvoiceId && canRefundBooking && remainingRefundAmount(booking) > 0" type="button" @click="openRefundDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 text-amber-700 hover:bg-amber-50 hover:text-amber-800" aria-label="Refund" title="Refund"><ActionIcon name="refund" /></button>
                                     <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" aria-label="WhatsApp" title="WhatsApp"><ActionIcon name="whatsapp" /></a>
                                     <button v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" type="button" @click="openPaymentDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Record payment" title="Record payment"><ActionIcon name="payment" /></button>
                                     <Link v-if="booking.status === 'CONFIRMED'" :href="`/travel/bookings/${booking.id}/passengers`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Passengers" title="Passengers"><ActionIcon name="people" /></Link>
@@ -411,6 +455,34 @@ function closeAcceptedQuote() {
                     </footer>
                 </section>
             </div>
+
+            <TravelFormDialog v-if="refundBooking" title="Refund booking" :busy="refundForm.processing" compact @close="closeRefundDialog">
+                <form class="space-y-5" @submit.prevent="saveRefundDebitNote">
+                    <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Booking</p>
+                        <p class="mt-1 font-semibold text-slate-900">{{ refundBooking.reference }}</p>
+                        <p class="mt-1 text-sm text-slate-600">{{ refundBooking.packageName }}</p>
+                    </div>
+                    <dl class="grid grid-cols-2 gap-x-5 gap-y-4 text-sm">
+                        <div><dt class="text-slate-500">Invoice number</dt><dd class="mt-1 font-semibold text-slate-900">{{ refundBooking.invoiceNumber || '—' }}</dd></div>
+                        <div><dt class="text-slate-500">Customer name</dt><dd class="mt-1 font-semibold text-slate-900">{{ refundBooking.invoiceCustomerName || refundBooking.travelerName }}</dd></div>
+                        <div><dt class="text-slate-500">Invoice date</dt><dd class="mt-1 font-medium text-slate-800">{{ displayDayMonthYear(refundBooking.invoiceDate) || '—' }}</dd></div>
+                        <div><dt class="text-slate-500">Issued on</dt><dd class="mt-1 font-medium text-slate-800">{{ displayDayMonthYear(refundBooking.invoiceIssuedAt) || '—' }}</dd></div>
+                        <div><dt class="text-slate-500">Due date</dt><dd class="mt-1 font-medium text-slate-800">{{ displayDayMonthYear(refundBooking.invoiceDueDate) || '—' }}</dd></div>
+                        <div><dt class="text-slate-500">Invoice status</dt><dd class="mt-1 font-medium text-slate-800">{{ refundBooking.invoiceStatus || '—' }}</dd></div>
+                        <div><dt class="text-slate-500">Invoice total</dt><dd class="mt-1 font-medium text-slate-800">{{ formatMoney(refundBooking.invoiceTotal, refundBooking.invoiceCurrency || 'RM') }}</dd></div>
+                        <div><dt class="text-slate-500">Paid</dt><dd class="mt-1 font-medium text-slate-800">{{ formatMoney(refundBooking.invoicePaid, refundBooking.invoiceCurrency || 'RM') }}</dd></div>
+                        <div><dt class="text-slate-500">Balance</dt><dd class="mt-1 font-medium text-slate-800">{{ formatMoney(refundBooking.invoiceBalance, refundBooking.invoiceCurrency || 'RM') }}</dd></div>
+                        <div><dt class="text-slate-500">Available to request</dt><dd class="mt-1 font-semibold text-amber-800">{{ formatMoney(String(refundableAmount), refundBooking.invoiceCurrency || 'RM') }}</dd></div>
+                    </dl>
+                    <label class="block border-t border-slate-200 pt-5 text-sm font-semibold text-slate-800">Refund amount ({{ refundBooking.invoiceCurrency || 'MYR' }})
+                        <input v-model="refundForm.amount" required type="number" min="0.01" step="0.01" :max="refundableAmount" inputmode="decimal" placeholder="0.00" class="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none">
+                        <span v-if="refundForm.errors.amount" class="mt-1 block text-xs font-normal text-rose-700">{{ refundForm.errors.amount }}</span>
+                    </label>
+                    <label class="block text-sm font-semibold text-slate-800">Reason (optional)<textarea v-model="refundForm.reason" rows="2" maxlength="2000" class="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none" /></label>
+                    <div class="flex justify-end gap-3"><button type="button" :disabled="refundForm.processing" class="cursor-pointer rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeRefundDialog">Cancel</button><button type="submit" :disabled="refundForm.processing || refundableAmount <= 0" class="cursor-pointer rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700 disabled:cursor-not-allowed disabled:opacity-50">{{ refundForm.processing ? 'Saving…' : 'Request refund' }}</button></div>
+                </form>
+            </TravelFormDialog>
 
             <div v-if="paymentDialogOpen && selectedPaymentBooking" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" role="presentation" @click.self="closePaymentDialog">
                 <section class="my-auto w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="record-payment-title">
