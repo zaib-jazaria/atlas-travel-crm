@@ -105,7 +105,8 @@ class LeaveController extends Controller
             'policies' => collect($policies['policies'] ?? [])->filter(fn ($policy) => ($policy['enabled'] ?? true) !== false)->pluck('name')->values(),
             'canDecide' => (bool) $canDecide,
             'requiresDecisionReason' => (bool) ($this->setting($companyId, 'leave-approval')['requireReason'] ?? false),
-            'canEdit' => ! $row || ($this->manager($request) || $employee?->userId === $request->user()->id),
+            'canEdit' => ! $row || ($row->status === 'PENDING' && (int) $row->approvalStep === 0
+                && ($this->manager($request) || $employee?->userId === $request->user()->id)),
             'canDelete' => $row && $employee?->userId === $request->user()->id,
         ]);
     }
@@ -123,8 +124,8 @@ class LeaveController extends Controller
             abort_unless($employee, 404);
             abort_unless($employee->employmentStatus === 'ACTIVE', 422, 'Choose an active employee.');
             abort_if(! $this->manager($request) && $employee->userId !== $request->user()->id, 403);
-            if ($existing && (! in_array($existing->status, ['PENDING', 'RETURNED'], true) || $existing->approvalStep > 0)) {
-                throw ValidationException::withMessages(['leave' => 'Only an unreviewed or returned request can be edited.']);
+            if ($existing && ($existing->status !== 'PENDING' || $existing->approvalStep > 0)) {
+                throw ValidationException::withMessages(['leave' => 'Only a pending request awaiting review can be edited.']);
             }
             $start = CarbonImmutable::parse($data['startDate'], 'UTC');
             $end = CarbonImmutable::parse($data['endDate'], 'UTC');
@@ -161,9 +162,6 @@ class LeaveController extends Controller
                 $values['attachmentData'] = file_get_contents($file->getRealPath());
             }
             if ($existing) {
-                if ($existing->status === 'RETURNED') {
-                    $values += ['status' => 'PENDING', 'approvalStep' => 0, 'reviewedById' => null, 'reviewedAt' => null];
-                }
                 DB::table('AtlasHrLeaveRequest')->where('accountBookId', $companyId)->where('id', $existing->id)->update($values);
             } else {
                 DB::table('AtlasHrLeaveRequest')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,

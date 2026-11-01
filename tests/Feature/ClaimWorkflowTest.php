@@ -24,9 +24,18 @@ class ClaimWorkflowTest extends TestCase
         $this->assertSame('company', $claim->accountBookId);
         $this->assertSame('PENDING', $claim->status);
 
+        DB::table('AtlasHrSetting')->insert([
+            'id' => 'approval-reason', 'accountBookId' => 'company', 'key' => 'claims-approval',
+            'data' => json_encode(['requireReason' => true]),
+        ]);
+
         $this->actingAs(User::query()->findOrFail('manager'))->post("/hr/claims/{$claim->id}/decision", ['decision' => 'APPROVED'])
             ->assertRedirect('/modules/hr/claims');
         $this->assertSame('APPROVED', DB::table('AtlasHrClaim')->where('id', $claim->id)->value('status'));
+        $this->actingAs(User::query()->findOrFail('manager'))->put("/hr/claims/{$claim->id}", [
+            'employeeId' => self::EMPLOYEE_ID, 'claimDate' => '2026-10-16', 'category' => 'Travel',
+            'description' => 'Changed transfer', 'amount' => '85.00',
+        ])->assertSessionHasErrors('claim');
     }
 
     public function test_claim_listing_shows_employee_name(): void

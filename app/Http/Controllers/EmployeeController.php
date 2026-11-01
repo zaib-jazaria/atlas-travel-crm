@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -84,7 +85,7 @@ class EmployeeController extends Controller
             'fullName' => ['required', 'string', 'max:160'],
             'employmentStatus' => ['required', Rule::in(['ACTIVE', 'ON_LEAVE', 'TERMINATED'])],
             'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)],
-            'startDate' => ['nullable', 'date_format:Y-m-d'], 'endDate' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:startDate'],
+            'startDate' => ['nullable', 'date_format:d/m/Y'], 'endDate' => ['nullable', 'date_format:d/m/Y'],
             'department' => ['nullable', 'string', 'max:100'], 'jobTitle' => ['nullable', 'string', 'max:120'],
             'managerUserId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true)],
             'userId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true), Rule::unique('AtlasEmployee', 'userId')->where('accountBookId', $companyId)->ignore($id)],
@@ -93,7 +94,7 @@ class EmployeeController extends Controller
             'identityNumber' => ['nullable', 'string', 'max:40'], 'taxNumber' => ['nullable', 'string', 'max:40'],
             'epfNumber' => ['nullable', 'string', 'max:40'], 'socsoNumber' => ['nullable', 'string', 'max:40'],
             'eisNumber' => ['nullable', 'string', 'max:40'], 'countryCode' => ['nullable', 'string', 'size:2'],
-            'citizenship' => ['required', 'string', 'size:2'], 'dateOfBirth' => ['nullable', 'date_format:Y-m-d'],
+            'citizenship' => ['required', 'string', 'size:2'], 'dateOfBirth' => ['nullable', 'date_format:d/m/Y'],
             'oldIdentityNumber' => ['nullable', 'string', 'max:40'], 'passportNumber' => ['nullable', 'string', 'max:40'],
         ]);
         if ($data['employmentStatus'] === 'TERMINATED' && empty($data['endDate'])) {
@@ -102,17 +103,22 @@ class EmployeeController extends Controller
         if (trim($data['fullName']) === '') {
             throw ValidationException::withMessages(['fullName' => 'Enter the employee name.']);
         }
+        $startDate = $this->normaliseDate($data['startDate'] ?? null);
+        $endDate = $this->normaliseDate($data['endDate'] ?? null);
+        if ($startDate !== null && $endDate !== null && $endDate < $startDate) {
+            throw ValidationException::withMessages(['endDate' => 'End date must be on or after start date.']);
+        }
         $headOfficeId = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)
             ->where('isHeadOffice', true)->value('id');
 
         return [
             ...$data,
             'employeeNo' => strtoupper(trim($data['employeeNo'])), 'fullName' => trim($data['fullName']),
-            'startDate' => $data['startDate'] ?? null, 'endDate' => $data['endDate'] ?? null,
+            'startDate' => $startDate, 'endDate' => $endDate,
             'department' => isset($data['department']) ? trim($data['department']) : null,
             'jobTitle' => isset($data['jobTitle']) ? trim($data['jobTitle']) : null,
             'basicSalary' => $data['basicSalary'] ?? null, 'fixedAllowance' => $data['fixedAllowance'] ?? 0,
-            'dateOfBirth' => $data['dateOfBirth'] ?? null,
+            'dateOfBirth' => $this->normaliseDate($data['dateOfBirth'] ?? null),
             'identityNumber' => trim($data['identityNumber'] ?? '') ?: null,
             'taxNumber' => trim($data['taxNumber'] ?? '') ?: null,
             'epfNumber' => trim($data['epfNumber'] ?? '') ?: null,
@@ -124,6 +130,11 @@ class EmployeeController extends Controller
             'passportNumber' => trim($data['passportNumber'] ?? '') ?: null,
             'branchId' => $data['branchId'] ?: $headOfficeId,
         ];
+    }
+
+    private function normaliseDate(?string $date): ?string
+    {
+        return $date === null || $date === '' ? null : CarbonImmutable::createFromFormat('!d/m/Y', $date)->format('Y-m-d');
     }
 
     private function authorizeManage(Request $request): void

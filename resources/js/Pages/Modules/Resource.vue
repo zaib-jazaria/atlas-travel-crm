@@ -5,7 +5,11 @@ import { Link, router } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import PackageImportDialog from '../../Components/Travel/PackageImportDialog.vue';
+import EmployeeImportDialog from '../../Components/Hr/EmployeeImportDialog.vue';
+import LeaveImportDialog from '../../Components/Hr/LeaveImportDialog.vue';
+import ClaimImportDialog from '../../Components/Hr/ClaimImportDialog.vue';
 import { downloadXlsxTemplate, readXlsxRows } from '../../spreadsheet';
+import { displayDayMonthYear } from '../../dateFormat';
 
 const props = defineProps<{
     module: string;
@@ -21,15 +25,22 @@ const props = defineProps<{
     absentEmployees: { id: string; employeeNo: string; name: string }[];
     canViewPayroll: boolean;
     canCreateEnquiry: boolean;
+    enquiryAssigneeEmails: string[];
     canManageBranches: boolean;
     canManagePackages: boolean;
     canManageDepartures: boolean;
     canCreateTraveler: boolean;
     canManageEmployees: boolean;
+    canBulkUploadLeave: boolean;
+    leaveImportOptions: { employees: string[]; types: string[] };
+    canBulkUploadClaims: boolean;
+    claimImportOptions: { employees: string[]; categories: string[]; mileageCategory: string | null; customFields: Array<{ name: string; type: string; required: boolean }> };
+    employeeImportOptions: { branches: string[]; managers: string[]; logins: string[] };
     canEditTraveler: boolean;
     canCreateBooking: boolean;
     canManageWhatsAppLines: boolean;
     canDecideIds: string[];
+    canEditIds: string[];
     canDecideAttendanceIds: string[];
     requiresDecisionReason: boolean;
     canDeleteIds: string[];
@@ -43,6 +54,51 @@ const enquiryUploadOpen = ref(false);
 const enquiryUploadFile = ref<File | null>(null);
 const enquiryUploadErrors = ref<string[]>([]);
 const enquiryUploadChecking = ref(false);
+type ListingAction = { kind: 'decision' | 'attendance' | 'delete' | 'void'; id: string; label: string; decision?: 'APPROVED' | 'REJECTED' | 'RETURNED' };
+const pendingAction = ref<ListingAction | null>(null);
+const actionReason = ref('');
+const actionError = ref('');
+const actionBusy = ref(false);
+const actionRequiresReason = computed(() => pendingAction.value?.kind === 'void'
+    || (pendingAction.value?.kind === 'attendance' && pendingAction.value?.decision === 'REJECTED')
+    || (pendingAction.value?.kind === 'decision' && pendingAction.value?.decision !== 'APPROVED'
+        && (props.requiresDecisionReason || pendingAction.value?.decision === 'REJECTED')));
+
+function openAction(action: ListingAction): void {
+    pendingAction.value = action;
+    actionReason.value = '';
+    actionError.value = '';
+}
+
+function closeAction(): void {
+    if (!actionBusy.value) pendingAction.value = null;
+}
+
+function confirmAction(): void {
+    const action = pendingAction.value;
+    if (!action || actionBusy.value) return;
+    if (actionRequiresReason.value && !actionReason.value.trim()) {
+        actionError.value = 'Enter a reason to continue.';
+        return;
+    }
+    actionError.value = '';
+    actionBusy.value = true;
+    const options = {
+        preserveScroll: true,
+        onSuccess: () => { pendingAction.value = null; },
+        onError: (errors: Record<string, string>) => { actionError.value = Object.values(errors).join(' ') || 'The action could not be completed.'; },
+        onFinish: () => { actionBusy.value = false; },
+    };
+    if (action.kind === 'delete') {
+        router.delete(`/hr/${props.resource}/${action.id}`, options);
+    } else if (action.kind === 'void') {
+        router.post(`/finance/invoices/${action.id}/void`, { reason: actionReason.value.trim() }, options);
+    } else if (action.kind === 'attendance') {
+        router.post(`/hr/attendance/${action.id}/decision`, { decision: action.decision, reason: actionReason.value.trim() }, options);
+    } else {
+        router.post(`/hr/${props.resource}/${action.id}/decision`, { decision: action.decision, reason: actionReason.value.trim() }, options);
+    }
+}
 const enquiryTemplateColumns = ['Customer name *', 'Phone', 'Email', 'Source', 'Destination', 'Preferred travel date', 'Travellers *', 'Follow up', 'Status *', 'assignedToEmail', 'Notes'];
 const enquiryColumnLabels: Record<string, string> = {
     customerName: 'Customer name *', phone: 'Phone', email: 'Email', source: 'Source',
@@ -155,9 +211,7 @@ const attentionLabel = computed(() => ({
 } as Record<string, string>)[props.attention ?? ''] ?? '');
 
 function voidInvoice(row: Record<string, unknown>) {
-    if (!window.confirm(`Void invoice ${String(row.number ?? '')}? This creates a reversing ledger entry.`)) return;
-    const reason = window.prompt('Enter the reason for voiding this invoice:')?.trim();
-    if (reason) router.post(`/finance/invoices/${String(row.id)}/void`, { reason });
+    openAction({ kind: 'void', id: String(row.id), label: `Void invoice ${String(row.number ?? '')}` });
 }
 
 function titleCase(value: string): string {
@@ -166,9 +220,10 @@ function titleCase(value: string): string {
 
 function display(value: unknown, column?: string): string {
     if (value === null || value === undefined || value === '') return '—';
-    if (column === 'requestedTravelDate' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
-        const [year, month, day] = value.slice(0, 10).split('-');
-        return `${day}/${month}/${year}`;
+    if ((column === 'requestedTravelDate' || (employeeRegister && ['startDate', 'endDate', 'dateOfBirth'].includes(column ?? ''))
+        || (props.module === 'hr' && ['leave', 'claims'].includes(props.resource) && ['startDate', 'endDate', 'claimDate', 'createdAt'].includes(column ?? '')))
+        && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+        return displayDayMonthYear(value);
     }
     if (typeof value === 'boolean') return value ? 'Yes' : 'No';
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleDateString('en-MY');
@@ -185,21 +240,14 @@ function statusClass(value: unknown): string {
 }
 
 function decide(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
-    const action = decision === 'APPROVED' ? 'approve' : decision === 'REJECTED' ? 'reject' : 'return';
-    if (window.confirm(`${action[0].toUpperCase()}${action.slice(1)} this ${resource === 'leave' ? 'leave request' : 'claim'}?`)) {
-        const reason = props.requiresDecisionReason || decision === 'REJECTED'
-            ? window.prompt('Review reason:') : '';
-        if (reason === null) return;
-        router.post(`/hr/${resource}/${String(row.id)}/decision`, { decision, reason });
-    }
+    const verb = decision === 'APPROVED' ? 'Approve' : decision === 'REJECTED' ? 'Reject' : 'Return';
+    openAction({ kind: 'decision', id: String(row.id), decision,
+        label: `${verb} this ${props.resource === 'leave' ? 'leave request' : 'claim'}` });
 }
 
 function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | 'REJECTED') {
-    const reason = decision === 'REJECTED' ? window.prompt('Reason for rejecting this attendance record:')?.trim() : '';
-    if (decision === 'REJECTED' && !reason) return;
-    if (window.confirm(`${decision === 'APPROVED' ? 'Approve' : 'Reject'} this completed attendance record?`)) {
-        router.post(`/hr/attendance/${String(row.id)}/decision`, { decision, reason });
-    }
+    openAction({ kind: 'attendance', id: String(row.id), decision,
+        label: `${decision === 'APPROVED' ? 'Approve' : 'Reject'} this completed attendance record` });
 }
 </script>
 
@@ -234,12 +282,17 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
             <Link v-if="canCreateBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New booking</Link>
             <Link v-if="canManageWhatsAppLines" href="/settings/whatsapp-lines/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New WhatsApp line</Link>
             <Link v-if="canManageEmployees && !employeeRegister" href="/hr/employees/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Add employee</Link>
-            <Link v-if="canManageEmployees && !employeeRegister" href="/hr/employees/import" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700">Import employees</Link>
             <Link v-if="module === 'finance' && ['invoices', 'supplier-bills'].includes(resource)" :href="`/finance/${resource}/create`" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">{{ resource === 'invoices' ? 'New invoice' : 'New supplier bill' }}</Link>
             <Link v-if="module === 'finance' && resource === 'receipts'" href="/finance/payments/create/customer" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Record receipt payment</Link>
             <Link v-if="module === 'finance' && resource === 'supplier-payments'" href="/finance/payments/create/supplier" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Record supplier payment</Link>
-            <Link v-if="module === 'hr' && resource === 'leave'" href="/hr/leave/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Apply for leave</Link>
-            <Link v-if="module === 'hr' && resource === 'claims'" href="/hr/claims/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Submit claim</Link>
+            <div v-if="module === 'hr' && resource === 'leave'" class="flex flex-wrap items-center gap-2">
+                <LeaveImportDialog v-if="canBulkUploadLeave" :options="leaveImportOptions" />
+                <Link href="/hr/leave/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Apply for leave</Link>
+            </div>
+            <div v-if="module === 'hr' && resource === 'claims'" class="flex flex-wrap items-center gap-2">
+                <ClaimImportDialog v-if="canBulkUploadClaims" :options="claimImportOptions" />
+                <Link href="/hr/claims/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">Submit claim</Link>
+            </div>
         </header>
         <div v-if="attentionLabel" class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <span>{{ attentionLabel }}</span>
@@ -249,12 +302,14 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
         <section v-if="employeeRegister" class="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Employee pages">
                 <Link href="/modules/hr/employees" class="shrink-0 border-b-2 border-atlas-500 px-4 py-3 text-sm font-semibold text-atlas-600">Employee register</Link>
-                <Link v-if="canManageEmployees" href="/hr/employees/import" class="shrink-0 border-b-2 border-transparent px-4 py-3 text-sm text-slate-500 transition hover:border-slate-300 hover:text-slate-800">Import data</Link>
             </nav>
             <div class="p-4 sm:p-5">
                 <div class="flex flex-wrap items-center justify-between gap-4 rounded-t-lg border border-slate-200 px-5 py-4">
                     <div><h2 class="text-sm font-semibold text-slate-900">Employee register</h2><p class="mt-1 text-xs text-slate-500">Records are kept under the current Atlas company.</p></div>
-                    <Link v-if="canManageEmployees" href="/hr/employees/create" class="inline-flex items-center gap-2 rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-950 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2"><span aria-hidden="true">＋</span> Add new</Link>
+                    <div v-if="canManageEmployees" class="flex flex-wrap items-center gap-2">
+                        <EmployeeImportDialog :options="employeeImportOptions" />
+                        <Link href="/hr/employees/create" class="inline-flex items-center gap-2 rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-950 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2"><span aria-hidden="true">＋</span> Add new</Link>
+                    </div>
                 </div>
                 <div v-if="rows.total === 0" class="flex min-h-40 flex-col items-center justify-center rounded-b-lg border border-t-0 border-slate-200 px-5 py-8 text-center">
                     <span class="mb-2 grid size-9 place-items-center rounded-lg bg-emerald-50 text-lg text-emerald-800" aria-hidden="true">✈</span>
@@ -333,17 +388,17 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                     <tbody class="divide-y divide-slate-100">
                         <tr v-for="row in rows.data" :key="String(row.id)" class="hover:bg-slate-50">
                             <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column], column)"><span v-if="column === 'status'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="statusClass(row[column])">{{ display(row[column], column) }}</span><template v-else>{{ display(row[column], column) }}</template></td>
-                            <td v-if="resource === 'enquiries'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/enquiries/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="canManageBranches" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/branches/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="resource === 'packages'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/packages/${row.id}/details`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><Link v-if="canManagePackages" :href="`/travel/packages/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="resource === 'departures'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/departures/${row.id}/operations`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Tour load" title="Tour load"><ActionIcon name="activity" /></Link><Link :href="`/travel/departures/${row.id}/rooms`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Rooms" title="Rooms"><ActionIcon name="rooms" /></Link><Link v-if="canManageDepartures" :href="`/travel/departures/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="canEditTraveler" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/travellers/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="canCreateBooking" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/bookings/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><Link v-if="row.status === 'CONFIRMED'" :href="`/travel/bookings/${row.id}/passengers`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Passengers" title="Passengers"><ActionIcon name="people" /></Link></td>
-                            <td v-if="canManageWhatsAppLines" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/whatsapp-lines/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><template v-if="resource === 'invoices'"><Link v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" :href="`/finance/invoices/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><a :href="`/finance/invoices/${row.id}/pdf`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Print PDF" title="Print PDF"><ActionIcon name="download" /></a><button v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" type="button" @click="voidInvoice(row)" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700" aria-label="Void" title="Void"><ActionIcon name="reject" /></button></template></td>
-                            <td v-if="module === 'hr' && ['leave', 'claims'].includes(resource)" class="whitespace-nowrap px-5 py-4"><div class="flex items-center gap-1.5"><Link :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`Edit ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Edit" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="edit" /></Link><template v-if="canDecideIds.includes(String(row.id))"><button type="button" :aria-label="`Approve ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Approve" @click="decide(row, 'APPROVED')" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"><ActionIcon name="approve" /></button><button type="button" :aria-label="`Reject ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Reject" @click="decide(row, 'REJECTED')" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="reject" /></button><button type="button" :aria-label="`Return ${resource === 'leave' ? 'leave request' : 'claim'} for changes`" title="Return for changes" @click="decide(row, 'RETURNED')" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="return" /></button></template><button v-if="canDeleteIds.includes(String(row.id))" type="button" :aria-label="`Delete ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Delete draft request" @click="router.delete(`/hr/${resource}/${String(row.id)}`, { onBefore: () => window.confirm(`Delete this ${resource === 'leave' ? 'leave request' : 'claim'}?`) })" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="delete" /></button></div></td>
-                            <td v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request'" class="whitespace-nowrap px-5 py-4"><div v-if="canDecideAttendanceIds.includes(String(row.id))" class="flex items-center gap-1.5"><button type="button" title="Approve long session for payroll" aria-label="Approve long attendance session for payroll" @click="decideAttendance(row, 'APPROVED')" class="inline-flex size-8 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50"><ActionIcon name="approve" /></button><button type="button" title="Reject long session" aria-label="Reject long attendance session" @click="decideAttendance(row, 'REJECTED')" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"><ActionIcon name="reject" /></button></div><span v-else class="text-xs text-slate-400">Payroll ready</span></td>
+                            <td v-if="resource === 'enquiries'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/enquiries/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="canManageBranches" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/branches/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="resource === 'packages'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/packages/${row.id}/details`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><Link v-if="canManagePackages" :href="`/travel/packages/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="resource === 'departures'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/departures/${row.id}/operations`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Tour load" title="Tour load"><ActionIcon name="activity" /></Link><Link :href="`/travel/departures/${row.id}/rooms`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Rooms" title="Rooms"><ActionIcon name="rooms" /></Link><Link v-if="canManageDepartures" :href="`/travel/departures/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="canEditTraveler" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/travellers/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="canCreateBooking" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/bookings/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><Link v-if="row.status === 'CONFIRMED'" :href="`/travel/bookings/${row.id}/passengers`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Passengers" title="Passengers"><ActionIcon name="people" /></Link></td>
+                            <td v-if="canManageWhatsAppLines" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/whatsapp-lines/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><template v-if="resource === 'invoices'"><Link v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" :href="`/finance/invoices/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><a :href="`/finance/invoices/${row.id}/pdf`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Print PDF" title="Print PDF"><ActionIcon name="download" /></a><button v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" type="button" @click="voidInvoice(row)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700" aria-label="Void" title="Void"><ActionIcon name="reject" /></button></template></td>
+                            <td v-if="module === 'hr' && ['leave', 'claims'].includes(resource)" class="whitespace-nowrap px-5 py-4"><div class="flex items-center gap-1.5"><Link v-if="canEditIds.includes(String(row.id))" :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`Edit ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Edit" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="edit" /></Link><Link v-else :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`View ${resource === 'leave' ? 'leave request' : 'claim'}`" title="View" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="view" /></Link><template v-if="canDecideIds.includes(String(row.id))"><button type="button" :aria-label="`Approve ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Approve" @click="decide(row, 'APPROVED')" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"><ActionIcon name="approve" /></button><button type="button" :aria-label="`Reject ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Reject" @click="decide(row, 'REJECTED')" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="reject" /></button><button type="button" :aria-label="`Return ${resource === 'leave' ? 'leave request' : 'claim'} for changes`" title="Return for changes" @click="decide(row, 'RETURNED')" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="return" /></button></template><button v-if="canDeleteIds.includes(String(row.id))" type="button" :aria-label="`Delete ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Delete draft request" @click="openAction({ kind: 'delete', id: String(row.id), label: `Delete this ${resource === 'leave' ? 'leave request' : 'claim'}` })" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="delete" /></button></div></td>
+                            <td v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request'" class="whitespace-nowrap px-5 py-4"><div v-if="canDecideAttendanceIds.includes(String(row.id))" class="flex items-center gap-1.5"><button type="button" title="Approve long session for payroll" aria-label="Approve long attendance session for payroll" @click="decideAttendance(row, 'APPROVED')" class="inline-flex cursor-pointer size-8 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50"><ActionIcon name="approve" /></button><button type="button" title="Reject long session" aria-label="Reject long attendance session" @click="decideAttendance(row, 'REJECTED')" class="inline-flex cursor-pointer size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"><ActionIcon name="reject" /></button></div><span v-else class="text-xs text-slate-400">Payroll ready</span></td>
                         </tr>
                         <tr v-if="rows.data.length === 0"><td :colspan="columns.length + (resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request') ? 1 : 0)" class="px-5 py-12 text-center text-slate-500">No records found.</td></tr>
                     </tbody>
@@ -359,9 +414,9 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                 <div class="rounded-2xl bg-atlas-50 p-5 ring-1 ring-atlas-100">
                     <p class="text-xs font-semibold uppercase tracking-wider text-atlas-700">Step 1 · Prepare your file</p>
                     <h3 class="mt-2 text-lg font-semibold text-slate-950">Download template</h3>
-                    <button type="button" class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-atlas-700 ring-1 ring-atlas-200 transition hover:bg-atlas-100" @click="downloadXlsxTemplate(enquiryTemplateColumns, 'enquiry-bulk-upload-template.xlsx', { 6: 'dd/mm/yyyy', 8: 'dd/mm/yyyy hh:mm' })">
+                    <button type="button" class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-atlas-700 ring-1 ring-atlas-200 transition hover:bg-atlas-100" @click="downloadXlsxTemplate(enquiryTemplateColumns, 'enquiry-bulk-upload-template.xlsx', { 6: 'dd/mm/yyyy', 8: 'dd/mm/yyyy hh:mm' }, { 9: ['NEW', 'CONTACTED', 'QUOTED', 'WON', 'LOST'], 10: enquiryAssigneeEmails })">
                         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0 4-4m-4 4-4-4M4 18v2h16v-2" /></svg>
-                        Download XLSX template
+                        Download template
                     </button>
                 </div>
                 <div>
@@ -383,6 +438,20 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                     <button type="button" :disabled="enquiryUploadChecking" class="cursor-pointer rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-atlas-700 disabled:cursor-wait disabled:opacity-60" @click="uploadEnquiries">{{ enquiryUploadChecking ? 'Uploading…' : 'Upload' }}</button>
                 </div>
             </div>
+        </TravelFormDialog>
+        <TravelFormDialog v-if="pendingAction" :title="pendingAction.label" :busy="actionBusy" compact @close="closeAction">
+            <form class="mx-auto max-w-lg space-y-5" @submit.prevent="confirmAction">
+                <p v-if="pendingAction.kind === 'void'" class="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Voiding an invoice creates a reversing ledger entry.</p>
+                <label v-if="pendingAction.kind !== 'delete' && pendingAction.decision !== 'APPROVED'" class="block text-sm font-medium text-slate-700">
+                    Reason{{ actionRequiresReason ? ' *' : ' (optional)' }}
+                    <textarea v-model="actionReason" :required="actionRequiresReason" rows="3" maxlength="5000" class="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:outline-none" placeholder="Enter a reason" />
+                </label>
+                <p v-if="actionError" role="alert" class="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{{ actionError }}</p>
+                <div class="flex justify-end gap-3">
+                    <button type="button" :disabled="actionBusy" class="cursor-pointer rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeAction">Cancel</button>
+                    <button type="submit" :disabled="actionBusy" class="cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50" :class="pendingAction.decision === 'REJECTED' || ['delete', 'void'].includes(pendingAction.kind) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-atlas-600 hover:bg-atlas-700'">{{ actionBusy ? 'Saving…' : 'Confirm' }}</button>
+                </div>
+            </form>
         </TravelFormDialog>
     </AtlasLayout>
 </template>

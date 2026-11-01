@@ -94,7 +94,8 @@ class ClaimController extends Controller
             'customFields' => collect($customSettings['fields'] ?? [])->filter(fn ($item) => ($item['enabled'] ?? true) !== false)
                 ->map(fn ($item) => ['name' => (string) ($item['name'] ?? ''), 'type' => (string) ($item['type'] ?? 'text'), 'required' => (bool) ($item['required'] ?? false)])->values(),
             'requiresDecisionReason' => (bool) ($this->setting($companyId, 'claims-approval')['requireReason'] ?? false),
-            'canEdit' => ! $row || ($this->manager($request) || $employee?->userId === $request->user()->id),
+            'canEdit' => ! $row || ($row->status === 'PENDING' && (int) $row->approvalStep === 0
+                && ($this->manager($request) || $employee?->userId === $request->user()->id)),
             'canDelete' => $row && $employee?->userId === $request->user()->id,
             'canDecide' => (bool) ($row && $row->status === 'PENDING' && $employee && $employee->userId !== $request->user()->id
                 && $this->canDecide($request, $roles[$row->approvalStep] ?? 'ADMIN', $employee->managerUserId)),

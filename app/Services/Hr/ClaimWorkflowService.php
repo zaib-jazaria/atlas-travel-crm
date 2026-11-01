@@ -106,8 +106,8 @@ final class ClaimWorkflowService
             if ($existing) {
                 $owner = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $existing->employeeId)->value('userId');
                 abort_unless(in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true) || $owner === $userId, 403);
-                if (! in_array($existing->status, ['PENDING', 'RETURNED'], true) || $existing->approvalStep > 0) {
-                    throw ValidationException::withMessages(['claim' => 'Only an unreviewed or returned claim can be edited.']);
+                if ($existing->status !== 'PENDING' || $existing->approvalStep > 0) {
+                    throw ValidationException::withMessages(['claim' => 'Only a pending claim awaiting review can be edited.']);
                 }
             }
             $values = $this->validateApplication($companyId, $userId, $role, $data, $attachment !== null || ! empty($existing?->attachmentName), $existing);
@@ -118,9 +118,6 @@ final class ClaimWorkflowService
                     'attachmentMime' => $attachment['mime'], 'attachmentData' => $attachment['data']];
             }
             if ($existing) {
-                if ($existing->status === 'RETURNED') {
-                    $values += ['status' => 'PENDING', 'approvalStep' => 0, 'reviewedById' => null, 'reviewedAt' => null];
-                }
                 DB::table('AtlasHrClaim')->where('accountBookId', $companyId)->where('id', $id)->update($values);
             } else {
                 $id = (string) Str::uuid();
@@ -151,7 +148,7 @@ final class ClaimWorkflowService
         }
         abort_if($row->userId === $userId, 403, 'You cannot review your own claim.');
         abort_unless($this->canReview($role, $userId, $row->managerUserId, $this->approvalRoles($companyId)[$row->approvalStep] ?? 'ADMIN'), 403);
-        if (($this->setting($companyId, 'claims-approval')['requireReason'] ?? false) && ! trim($reason ?? '')) {
+        if ($decision !== 'APPROVED' && ($this->setting($companyId, 'claims-approval')['requireReason'] ?? false) && ! trim($reason ?? '')) {
             throw ValidationException::withMessages(['reason' => 'A review reason is required by the claim settings.']);
         }
         if ($decision === 'APPROVED') {

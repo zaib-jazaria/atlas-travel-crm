@@ -3,6 +3,7 @@ import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import { ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { confirmAction } from '../../confirmAction';
 
 type Room = { id: string; label: string; type: string; capacity: number; notes: string | null };
 const props = defineProps<{ departure: { id: string; departureDate: string; returnDate: string }; rooms: Room[]; occupancy: Record<string, { id: string; fullName: string; reference: string }[]>; canManage: boolean }>();
@@ -11,7 +12,7 @@ const editingId = ref<string | null>(null);
 const form = useForm({ label: '', type: 'TWIN', capacity: 2, notes: '' });
 function edit(row: Room) { showRoomForm.value = true; form.clearErrors(); editingId.value = row.id; Object.assign(form, { label: row.label, type: row.type, capacity: row.capacity, notes: row.notes ?? '' }); }
 function save() { const path = `/travel/departures/${props.departure.id}/rooms`; const options = { onSuccess: () => { editingId.value = null; form.reset(); showRoomForm.value = false; } }; if (editingId.value) form.put(`${path}/${editingId.value}`, options); else form.post(path, options); }
-function remove(id: string) { if (window.confirm('Remove this empty room?')) router.delete(`/travel/departures/${props.departure.id}/rooms/${id}`); }
+async function remove(id: string) { if (await confirmAction('Remove this empty room?')) router.delete(`/travel/departures/${props.departure.id}/rooms/${id}`); }
 </script>
 
 <template>

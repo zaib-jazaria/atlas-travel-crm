@@ -41,7 +41,7 @@ export async function readXlsxRows(file: File, maxRows = 1000, dateFormat: 'iso'
     return rows;
 }
 
-export async function downloadXlsxTemplate(headers: string[], filename: string, columnFormats: Record<number, string> = {}): Promise<void> {
+export async function downloadXlsxTemplate(headers: string[], filename: string, columnFormats: Record<number, string> = {}, dropdowns: Record<number, string[]> = {}): Promise<void> {
     const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('Import');
@@ -49,7 +49,26 @@ export async function downloadXlsxTemplate(headers: string[], filename: string, 
     sheet.getRow(1).font = { bold: true };
     sheet.views = [{ state: 'frozen', ySplit: 1 }];
     for (const [column, format] of Object.entries(columnFormats)) {
-        sheet.getColumn(Number(column)).numFmt = format;
+        sheet.getColumn(Number(column)).numFmt = format.startsWith('dd/mm/yyyy') ? '@' : format;
+    }
+    if (Object.keys(dropdowns).length) {
+        const options = workbook.addWorksheet('Options');
+        for (const [column, values] of Object.entries(dropdowns)) {
+            const uniqueValues = [...new Set(values.filter(Boolean))];
+            if (!uniqueValues.length) continue;
+            const optionColumn = String.fromCharCode(65 + Object.keys(dropdowns).indexOf(column));
+            options.getCell(`${optionColumn}1`).value = headers[Number(column) - 1];
+            uniqueValues.forEach((value, index) => { options.getCell(`${optionColumn}${index + 2}`).value = value; });
+            const rangeName = `ImportOptions${column}`;
+            workbook.definedNames.add(`Options!$${optionColumn}$2:$${optionColumn}$${uniqueValues.length + 1}`, rangeName);
+            for (let row = 2; row <= 501; row++) {
+                sheet.getCell(row, Number(column)).dataValidation = {
+                    type: 'list', allowBlank: true, formulae: [rangeName],
+                    showErrorMessage: true, errorStyle: 'error', errorTitle: 'Invalid selection', error: 'Choose a value from the dropdown.',
+                };
+            }
+        }
+        options.state = 'hidden';
     }
     const blob = new Blob([await workbook.xlsx.writeBuffer()], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

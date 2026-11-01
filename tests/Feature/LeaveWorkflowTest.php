@@ -29,9 +29,18 @@ class LeaveWorkflowTest extends TestCase
         $this->assertSame('company', $row->accountBookId);
         $this->assertSame('PENDING', $row->status);
 
+        DB::table('AtlasHrSetting')->insert([
+            'id' => 'approval-reason', 'accountBookId' => 'company', 'key' => 'leave-approval',
+            'data' => json_encode(['requireReason' => true]),
+        ]);
+
         $this->actingAs($manager)->post("/hr/leave/{$row->id}/decision", ['decision' => 'APPROVED'])
             ->assertRedirect('/modules/hr/leave');
         $this->assertSame('APPROVED', DB::table('AtlasHrLeaveRequest')->where('id', $row->id)->value('status'));
+        $this->actingAs($manager)->put("/hr/leave/{$row->id}", [
+            'employeeId' => self::EMPLOYEE_ID, 'leaveType' => 'Annual',
+            'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+        ])->assertSessionHasErrors('leave');
     }
 
     public function test_employee_cannot_apply_for_another_employee_or_approve_own_request(): void

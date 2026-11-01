@@ -98,9 +98,9 @@ async function upload(): Promise<void> {
             <div class="rounded-2xl bg-atlas-50 p-5 ring-1 ring-atlas-100">
                 <p class="text-xs font-semibold uppercase tracking-wider text-atlas-700">Step 1 · Prepare your file</p>
                 <h3 class="mt-2 text-lg font-semibold text-slate-950">Download template</h3>
-                <button type="button" class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-atlas-700 ring-1 ring-atlas-200 transition hover:bg-atlas-100" @click="downloadXlsxTemplate(fields.map((field) => field.label), 'package-bulk-upload-template.xlsx', { 1: '@' })">
+                <button type="button" class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-atlas-700 ring-1 ring-atlas-200 transition hover:bg-atlas-100" @click="downloadXlsxTemplate(fields.map((field) => field.label), 'package-bulk-upload-template.xlsx', { 1: '@' }, { 15: ['Percentage', 'Fixed amount'], 17: ['Per traveller', 'Per booking'] })">
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0 4-4m-4 4-4-4M4 18v2h16v-2" /></svg>
-                    Download XLSX template
+                    Download template
                 </button>
             </div>
             <div>

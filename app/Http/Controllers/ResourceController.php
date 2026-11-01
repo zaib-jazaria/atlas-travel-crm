@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Support\AtlasResources;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 use Inertia\Inertia;
@@ -59,7 +60,7 @@ class ResourceController extends Controller
                 $query->whereIn('employeeId', (clone $attendanceScope)->where('id', $employeeId)->select('id'));
             }
             if ($validDate) {
-                $dayStartUtc = \Illuminate\Support\Carbon::parse($date, 'Asia/Kuala_Lumpur')->startOfDay()->utc();
+                $dayStartUtc = Carbon::parse($date, 'Asia/Kuala_Lumpur')->startOfDay()->utc();
                 $dayEndUtc = $dayStartUtc->copy()->addDay();
                 $query->where('clockIn', '>=', $dayStartUtc)->where('clockIn', '<', $dayEndUtc);
             } else {
@@ -183,13 +184,13 @@ class ResourceController extends Controller
             $rows->getCollection()->transform(function (object $row): object {
                 $workedMinutes = $row->workedMinutes;
                 if ($workedMinutes === null && $row->clockOut === null) {
-                    $workedMinutes = \Illuminate\Support\Carbon::parse($row->clockIn)->diffInMinutes(now());
+                    $workedMinutes = Carbon::parse($row->clockIn)->diffInMinutes(now());
                 }
                 $row->workedHours = number_format(max(0, (float) $workedMinutes) / 60, 2).' hours';
                 unset($row->workedMinutes);
                 foreach (['clockIn', 'clockOut'] as $column) {
                     if ($row->{$column} !== null) {
-                        $row->{$column} = \Illuminate\Support\Carbon::parse($row->{$column}, 'UTC')
+                        $row->{$column} = Carbon::parse($row->{$column}, 'UTC')
                             ->timezone('Asia/Kuala_Lumpur')->format('d/m/Y H:i:s');
                     }
                 }
@@ -200,6 +201,7 @@ class ResourceController extends Controller
 
         $canDecideIds = [];
         $canDecideAttendanceIds = [];
+        $canEditIds = [];
         $canDeleteIds = [];
         $requiresDecisionReason = false;
         if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
@@ -220,6 +222,10 @@ class ResourceController extends Controller
                 $employee = $employees->get($row->employeeId ?? '');
                 if (! $employee) {
                     continue;
+                }
+                if (($row->status ?? '') === 'PENDING' && (int) ($row->approvalStep ?? 0) === 0
+                    && (in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true) || $employee->userId === $request->user()->id)) {
+                    $canEditIds[] = (string) $row->id;
                 }
                 if ($employee->userId === $request->user()->id && in_array($row->status ?? '', ['PENDING', 'RETURNED'], true) && (int) ($row->approvalStep ?? 0) === 0) {
                     $canDeleteIds[] = (string) $row->id;
@@ -259,6 +265,39 @@ class ResourceController extends Controller
             ];
         }
 
+        $canBulkUploadLeave = $module === 'hr' && $resource === 'leave' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
+        $leaveImportOptions = ['employees' => [], 'types' => []];
+        if ($canBulkUploadLeave) {
+            $rawPolicies = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'leave-policies')->value('data');
+            $policySettings = is_string($rawPolicies) ? (json_decode($rawPolicies, true) ?: []) : (is_array($rawPolicies) ? $rawPolicies : []);
+            $leaveImportOptions = [
+                'employees' => DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE')
+                    ->orderBy('fullName')->get(['fullName', 'employeeNo'])
+                    ->map(fn (object $employee): string => $employee->fullName.' · '.$employee->employeeNo)->all(),
+                'types' => collect($policySettings['policies'] ?? [])->filter(fn (array $policy): bool => ($policy['enabled'] ?? true) !== false)
+                    ->pluck('name')->filter()->values()->all(),
+            ];
+        }
+
+        $canBulkUploadClaims = $module === 'hr' && $resource === 'claims' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
+        $claimImportOptions = ['employees' => [], 'categories' => [], 'mileageCategory' => null, 'customFields' => []];
+        if ($canBulkUploadClaims) {
+            $rawGeneral = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'claims-general')->value('data');
+            $general = is_string($rawGeneral) ? (json_decode($rawGeneral, true) ?: []) : (is_array($rawGeneral) ? $rawGeneral : []);
+            $rawCustom = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'claims-custom-fields')->value('data');
+            $custom = is_string($rawCustom) ? (json_decode($rawCustom, true) ?: []) : (is_array($rawCustom) ? $rawCustom : []);
+            $claimImportOptions = [
+                'employees' => DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE')
+                    ->orderBy('fullName')->get(['fullName', 'employeeNo'])
+                    ->map(fn (object $employee): string => $employee->fullName.' · '.$employee->employeeNo)->all(),
+                'categories' => collect($general['categories'] ?? [])->filter(fn (array $category): bool => ($category['enabled'] ?? true) !== false)
+                    ->pluck('name')->filter()->values()->all(),
+                'mileageCategory' => ($general['mileageEnabled'] ?? false) ? ($general['mileageCategory'] ?? null) : null,
+                'customFields' => collect($custom['fields'] ?? [])->filter(fn (array $field): bool => ($field['enabled'] ?? true) !== false && ! empty($field['name']))
+                    ->map(fn (array $field): array => ['name' => $field['name'], 'type' => $field['type'] ?? 'text', 'required' => (bool) ($field['required'] ?? false)])->values()->all(),
+            ];
+        }
+
         return Inertia::render('Modules/Resource', [
             'module' => $module,
             'resource' => $resource,
@@ -273,16 +312,37 @@ class ResourceController extends Controller
             'canViewPayroll' => $canViewPayroll,
             'attention' => $attention,
             'canCreateEnquiry' => $resource === 'enquiries' && $role !== 'VIEWER',
+            'enquiryAssigneeEmails' => $module === 'travel' && $resource === 'enquiries' && $role !== 'VIEWER'
+                ? DB::table('User')->where('active', true)
+                    ->where(function ($query) use ($companyId): void {
+                        $query->where('accountBookId', $companyId)
+                            ->orWhereIn('id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
+                    })
+                    ->when($role === 'CLERK', fn ($query) => $query->where('id', $request->user()->id))
+                    ->orderBy('name')->pluck('email')->all() : [],
             'canManageBranches' => $resource === 'branches' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canManagePackages' => $resource === 'packages' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canManageDepartures' => $resource === 'departures' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canCreateTraveler' => $resource === 'travellers' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
             'canManageEmployees' => $module === 'hr' && $resource === 'employees' && in_array($role, ['OWNER', 'ADMIN'], true),
+            'canBulkUploadLeave' => $canBulkUploadLeave,
+            'leaveImportOptions' => $leaveImportOptions,
+            'canBulkUploadClaims' => $canBulkUploadClaims,
+            'claimImportOptions' => $claimImportOptions,
+            'employeeImportOptions' => $module === 'hr' && $resource === 'employees' && in_array($role, ['OWNER', 'ADMIN'], true) ? [
+                'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderByDesc('isHeadOffice')->orderBy('name')->get(['code', 'name', 'isHeadOffice'])
+                    ->map(fn (object $branch): string => $branch->code.' · '.$branch->name.($branch->isHeadOffice ? ' (HQ)' : ''))->all(),
+                'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->pluck('name')->all(),
+                'logins' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
+                    ->whereNotIn('id', DB::table('AtlasEmployee')->where('accountBookId', $companyId)->whereNotNull('userId')->select('userId'))
+                    ->orderBy('name')->pluck('name')->all(),
+            ] : ['branches' => [], 'managers' => [], 'logins' => []],
             'canEditTraveler' => $resource === 'travellers' && $role !== 'VIEWER',
             'canCreateBooking' => $resource === 'bookings' && $role !== 'VIEWER',
             'canManageWhatsAppLines' => $module === 'settings' && $resource === 'whatsapp' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canDecideIds' => $canDecideIds,
             'canDecideAttendanceIds' => $canDecideAttendanceIds,
+            'canEditIds' => $canEditIds,
             'requiresDecisionReason' => $requiresDecisionReason,
             'canDeleteIds' => $canDeleteIds,
             'attendance' => $attendance,

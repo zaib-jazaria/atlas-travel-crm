@@ -107,7 +107,7 @@ final class LeaveWorkflowService
             'OWNER' => $role === 'OWNER',
             default => in_array($role, ['OWNER', 'ADMIN'], true),
         }, 403);
-        if (($settings['requireReason'] ?? false) && ! trim($reason ?? '')) {
+        if ($decision !== 'APPROVED' && ($settings['requireReason'] ?? false) && ! trim($reason ?? '')) {
             throw ValidationException::withMessages(['reason' => 'A reason is required by the leave approval settings.']);
         }
         if ($decision === 'APPROVED') {

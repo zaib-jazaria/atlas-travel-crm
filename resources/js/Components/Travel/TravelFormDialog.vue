@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
-const props = withDefaults(defineProps<{ title: string; busy?: boolean }>(), { busy: false });
+const props = withDefaults(defineProps<{ title: string; busy?: boolean; compact?: boolean }>(), { busy: false, compact: false });
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 let previousOverflow = '';
@@ -26,7 +26,7 @@ onBeforeUnmount(() => {
 
 <template>
     <Teleport to="body">
-        <dialog ref="dialog" :aria-label="title" class="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-5xl overflow-hidden rounded-2xl border-0 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 backdrop:backdrop-blur-sm" @cancel.prevent="close">
+        <dialog ref="dialog" :aria-label="title" class="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-hidden rounded-2xl border-0 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/50 backdrop:backdrop-blur-sm" :class="compact ? 'max-w-md' : 'max-w-5xl'" @cancel.prevent="close">
             <div class="flex max-h-[calc(100dvh-2rem)] flex-col">
                 <header class="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
                     <h2 class="text-lg font-semibold">{{ title }}</h2>

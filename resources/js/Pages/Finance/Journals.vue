@@ -244,7 +244,7 @@ function printEntries(selectedOnly = false): void {
             <FormPopup v-if="showImportForm" initially-open @close="showImportForm = false" title="Import Journal Entries" :busy="importForm.processing">
                 <form class="space-y-4 rounded-xl border border-slate-200 bg-white p-5" @submit.prevent="importJournals">
                     <div><h2 class="font-semibold text-slate-900">Import journal entries</h2><p class="mt-1 text-sm text-slate-500">Use one row per account line. Repeat the same Entry Key, date, description, and reference for each line in a journal. Every entry must balance and use active account codes.</p></div>
-                    <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-atlas-700 hover:bg-slate-50" @click="downloadTemplate">Download CSV template</button>
+                    <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-atlas-700 hover:bg-slate-50" @click="downloadTemplate">Download template</button>
                     <label class="block text-sm font-medium">CSV file<input type="file" accept=".csv,text/csv" required class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" @change="chooseImportFile"></label>
                     <p v-for="(error, key) in importForm.errors" :key="key" class="text-sm text-rose-700">{{ error }}</p>
                     <div class="flex justify-end"><button :disabled="importForm.processing || !importForm.file" class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{{ importForm.processing ? 'Importing…' : 'Import entries' }}</button></div>

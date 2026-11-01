@@ -106,7 +106,7 @@ function saveBatch() {
                         <h2 class="text-lg font-semibold text-slate-900">Batch import payroll figures</h2>
                         <p class="mt-1 text-sm text-slate-500">Upload and preview rows before saving. Amounts must be reviewed calculations.</p>
                     </div>
-                    <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50" @click="downloadTemplate">Download CSV template</button>
+                    <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50" @click="downloadTemplate">Download template</button>
                 </div>
 
                 <div class="space-y-5 p-6">

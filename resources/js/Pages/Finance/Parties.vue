@@ -3,6 +3,7 @@ import ActionIcon from '../../Components/ActionIcon.vue';
 import FormPopup from '../../Components/FormPopup.vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { confirmAction } from '../../confirmAction';
 import { computed, reactive, ref } from 'vue';
 
 type Party = { id: string; code: string; name: string; email: string | null; phone: string | null; taxId: string | null; currency: string; outstanding: string; active: boolean; city?: string | null; state?: string | null; country?: string | null; identificationType?: string | null };
@@ -44,8 +45,8 @@ function retrieve(): void {
     router.get(`/finance/parties/${props.kind}`, filters, { preserveState: true, replace: true });
 }
 
-function archive(id: string): void {
-    if (window.confirm(`Archive this ${props.kind === 'customers' ? 'customer' : 'supplier'}?`)) {
+async function archive(id: string): Promise<void> {
+    if (await confirmAction(`Archive this ${props.kind === 'customers' ? 'customer' : 'supplier'}?`)) {
         router.delete(`/finance/parties/${props.kind}/${id}`);
     }
 }
@@ -234,7 +235,7 @@ function money(amount: string): string {
                                 <td class="px-5 py-4">{{ party.city || '—' }}</td><td class="px-5 py-4">{{ party.state || '—' }}</td>
                                 <td class="whitespace-nowrap px-5 py-4">{{ party.country || '—' }} · {{ party.currency }}</td><td class="whitespace-nowrap px-5 py-4 text-right tabular-nums">{{ money(party.outstanding) }}</td>
                                 <td class="px-5 py-4"><span :class="party.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'" class="rounded-full px-2.5 py-1 text-xs font-medium">{{ party.active ? 'Active' : 'Archived' }}</span></td>
-                                <td class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="`Edit ${kind === 'customers' ? 'customer' : 'supplier'}`" title="Edit"><ActionIcon name="edit" /></Link><button v-if="party.active" type="button" class="inline-flex size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Archive" title="Archive" @click="archive(party.id)"><ActionIcon name="archive" /></button></td>
+                                <td class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/parties/${kind}/${party.id}/edit`" class="inline-flex cursor-pointer size-8 items-center justify-center rounded-lg text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="`Edit ${kind === 'customers' ? 'customer' : 'supplier'}`" title="Edit"><ActionIcon name="edit" /></Link><button v-if="party.active" type="button" class="inline-flex cursor-pointer size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50" aria-label="Archive" title="Archive" @click="archive(party.id)"><ActionIcon name="archive" /></button></td>
                             </tr>
                             <tr v-if="!rows.data.length"><td colspan="10" class="px-5 py-12 text-center text-slate-500">No {{ kind === 'customers' ? 'customers' : 'suppliers' }} match these filters.</td></tr>
                         </tbody>

@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
+import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
 
 interface Leave {
     id: string;
@@ -26,19 +27,20 @@ const props = defineProps<{
 }>();
 
 const editing = computed(() => props.leave !== null);
-const editable = computed(() => props.canEdit && (!props.leave || (['PENDING', 'RETURNED'].includes(props.leave.status) && props.leave.approvalStep === 0)));
+const editable = computed(() => props.canEdit && (!props.leave || (props.leave.status === 'PENDING' && props.leave.approvalStep === 0)));
 const form = useForm({
     employeeId: props.leave?.employeeId ?? props.employees[0]?.id ?? '',
     leaveType: props.leave?.leaveType ?? props.policies[0] ?? '',
-    startDate: props.leave?.startDate?.slice(0, 10) ?? '',
-    endDate: props.leave?.endDate?.slice(0, 10) ?? '',
+    startDate: displayDayMonthYear(props.leave?.startDate),
+    endDate: displayDayMonthYear(props.leave?.endDate),
     reason: props.leave?.reason ?? '',
     attachment: null as File | null,
 });
 
 function save() {
+    form.transform((data) => ({ ...data, startDate: submitDayMonthYear(data.startDate), endDate: submitDayMonthYear(data.endDate), ...(props.leave ? { _method: 'put' } : {}) }));
     if (props.leave) {
-        form.transform((data) => ({ ...data, _method: 'put' })).post(`/hr/leave/${props.leave.id}`, { forceFormData: true });
+        form.post(`/hr/leave/${props.leave.id}`, { forceFormData: true });
     } else {
         form.post('/hr/leave', { forceFormData: true });
     }
@@ -53,7 +55,7 @@ function remove() {
 function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
     const action = decision === 'APPROVED' ? 'Approve' : decision === 'REJECTED' ? 'Reject' : 'Return for changes';
     if (props.leave && window.confirm(`${action} this leave request?`)) {
-        const reason = props.requiresDecisionReason || decision === 'REJECTED' ? window.prompt('Review reason:') : '';
+        const reason = decision !== 'APPROVED' && (props.requiresDecisionReason || decision === 'REJECTED') ? window.prompt('Review reason:') : '';
         if (reason === null) return;
         router.post(`/hr/leave/${props.leave.id}/decision`, { decision, reason });
     }
@@ -82,8 +84,8 @@ function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
                         <input v-else v-model="form.leaveType" :disabled="!editable" required maxlength="100" class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5">
                         <span v-if="form.errors.leaveType" class="mt-1 block text-red-600">{{ form.errors.leaveType }}</span>
                     </label>
-                    <label class="text-sm font-medium text-slate-700">Start date *<input v-model="form.startDate" :disabled="!editable" type="date" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.startDate" class="mt-1 block text-red-600">{{ form.errors.startDate }}</span></label>
-                    <label class="text-sm font-medium text-slate-700">End date *<input v-model="form.endDate" :disabled="!editable" type="date" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.endDate" class="mt-1 block text-red-600">{{ form.errors.endDate }}</span></label>
+                    <label class="text-sm font-medium text-slate-700">Start date *<input v-model="form.startDate" :disabled="!editable" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.startDate" class="mt-1 block text-red-600">{{ form.errors.startDate }}</span></label>
+                    <label class="text-sm font-medium text-slate-700">End date *<input v-model="form.endDate" :disabled="!editable" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.endDate" class="mt-1 block text-red-600">{{ form.errors.endDate }}</span></label>
                     <label class="text-sm font-medium text-slate-700 sm:col-span-2">Reason<textarea v-model="form.reason" :disabled="!editable" rows="3" maxlength="5000" class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"></textarea><span v-if="form.errors.reason" class="mt-1 block text-red-600">{{ form.errors.reason }}</span></label>
                     <label v-if="editable" class="text-sm font-medium text-slate-700 sm:col-span-2">Supporting document (PDF, PNG or JPG, up to 3 MB)<input type="file" accept=".pdf,.png,.jpg,.jpeg" class="mt-2 block w-full text-sm" @change="form.attachment = ($event.target as HTMLInputElement).files?.[0] ?? null"><span v-if="form.errors.attachment" class="mt-1 block text-red-600">{{ form.errors.attachment }}</span></label>
                 </div>

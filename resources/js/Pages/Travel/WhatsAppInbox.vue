@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { confirmAction } from '../../confirmAction';
 
 type Conversation = { id: string; customerPhone: string; customerName: string | null; status: string; assignedToUserId: string | null; enquiryId: string | null; lastInboundAt: string | null; lastOutboundAt: string | null; firstStaffResponseAt: string | null; optedOutAt: string | null; displayPhoneNumber: string; targetPackageName: string | null; assignedStaffName: string | null };
 type Message = { id: string; senderType: string; body: string; status: string; createdAt: string };
@@ -14,9 +15,9 @@ let poll: ReturnType<typeof setInterval> | null = null;
 onMounted(() => { poll = setInterval(() => router.reload({ only: ['conversations', 'selected', 'messages'], preserveState: true }), 15000); });
 onUnmounted(() => { if (poll) clearInterval(poll); });
 function send() { if (props.selected) form.post(`/travel/whatsapp/${props.selected.id}/messages`, { onSuccess: () => form.reset() }); }
-function setStatus(status: 'OPEN' | 'CLOSED') { if (props.selected) router.post(`/travel/whatsapp/${props.selected.id}/status`, { status }); }
+async function setStatus(status: 'OPEN' | 'CLOSED') { if (props.selected && await confirmAction(`${status === 'OPEN' ? 'Reopen' : 'Close'} this conversation?`)) router.post(`/travel/whatsapp/${props.selected.id}/status`, { status }); }
 function assign() { if (props.selected && assignee.value) router.post(`/travel/whatsapp/${props.selected.id}/assign`, { assignedToUserId: assignee.value }); }
-function sendQuote(bookingId: string) { if (props.selected && window.confirm('Send this quotation link to the customer on WhatsApp?')) router.post(`/travel/whatsapp/${props.selected.id}/quote`, { bookingId }); }
+async function sendQuote(bookingId: string) { if (props.selected && await confirmAction('Send this quotation link to the customer on WhatsApp?')) router.post(`/travel/whatsapp/${props.selected.id}/quote`, { bookingId }); }
 function time(value: string | null) { return value ? new Date(value).toLocaleString('en-MY') : '—'; }
 </script>
 
