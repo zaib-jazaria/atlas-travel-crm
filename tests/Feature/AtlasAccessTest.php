@@ -59,6 +59,174 @@ class AtlasAccessTest extends TestCase
         $this->assertSame('staff-own', $created->assignedToUserId);
     }
 
+    public function test_enquiry_form_accepts_day_month_year_dates_and_rejects_iso_input(): void
+    {
+        $user = $this->seedCompanies();
+
+        $this->actingAs($user)->post('/travel/enquiries', [
+            'customerName' => 'Dated Lead', 'travelers' => 1, 'status' => 'NEW',
+            'requestedTravelDate' => '20/11/2026', 'followUpAt' => '05/11/2026 09:30',
+        ])->assertRedirect('/modules/travel/enquiries');
+        $this->assertDatabaseHas('TravelEnquiry', ['customerName' => 'Dated Lead', 'requestedTravelDate' => '2026-11-20']);
+        $this->assertSame('2026-11-05 01:30:00', DB::table('TravelEnquiry')->where('customerName', 'Dated Lead')->value('followUpAt'));
+
+        $enquiryId = DB::table('TravelEnquiry')->where('customerName', 'Dated Lead')->value('id');
+        $this->actingAs($user)->put('/travel/enquiries/'.$enquiryId, [
+            'customerName' => 'Dated Lead', 'travelers' => 1, 'status' => 'CONTACTED',
+            'requestedTravelDate' => '21/11/2026', 'followUpAt' => '06/11/2026 10:15',
+        ])->assertRedirect('/modules/travel/enquiries');
+        $this->assertDatabaseHas('TravelEnquiry', ['id' => $enquiryId, 'requestedTravelDate' => '2026-11-21',
+            'followUpAt' => '2026-11-06 02:15:00']);
+        $this->actingAs($user)->get('/modules/travel/enquiries')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Modules/Resource')
+                ->where('columns', fn ($columns): bool => $columns[4] === 'requestedTravelDate'
+                    && $columns[5] === 'status' && ! $columns->contains('followUpAt')));
+
+        $this->actingAs($user)->post('/travel/enquiries', [
+            'customerName' => 'Wrong Date', 'travelers' => 1, 'status' => 'NEW',
+            'requestedTravelDate' => '2026-11-20', 'followUpAt' => '2026-11-05 09:30',
+        ])->assertSessionHasErrors(['requestedTravelDate', 'followUpAt']);
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Wrong Date']);
+    }
+
+    public function test_enquiry_import_saves_valid_rows_in_the_current_company(): void
+    {
+        $user = $this->seedCompanies();
+
+        $this->actingAs($user)->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'First Lead', 'travelers' => 2, 'status' => 'CONTACTED', 'email' => 'FIRST@EXAMPLE.TEST',
+                'requestedTravelDate' => '20/11/2026', 'followUpAt' => '05/11/2026', 'assignedToEmail' => 'staff@example.test'],
+            ['customerName' => 'Second Lead', 'travelers' => 1, 'status' => 'NEW'],
+        ]])->assertRedirect('/modules/travel/enquiries')->assertSessionHas('success', '2 enquiries imported.');
+
+        $first = DB::table('TravelEnquiry')->where('customerName', 'First Lead')->first();
+        $second = DB::table('TravelEnquiry')->where('customerName', 'Second Lead')->first();
+        $this->assertSame('company-own', $first->accountBookId);
+        $this->assertSame('staff-own', $first->assignedToUserId);
+        $this->assertSame('first@example.test', $first->email);
+        $this->assertSame('CONTACTED', $first->status);
+        $this->assertSame('2026-11-20', $first->requestedTravelDate);
+        $this->assertSame('2026-11-05 01:00:00', $first->followUpAt);
+        $this->assertSame(1, (int) $second->travelers);
+        $this->assertSame('NEW', $second->status);
+        $this->assertNotNull($second->followUpAt);
+    }
+
+    public function test_enquiry_import_rejects_the_entire_batch_when_a_row_fails_form_validation(): void
+    {
+        $user = $this->seedCompanies();
+
+        $this->actingAs($user)->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'Valid Lead', 'travelers' => 1, 'status' => 'NEW'],
+            ['customerName' => 'Invalid Lead', 'travelers' => 201, 'email' => 'invalid-email', 'status' => 'UNKNOWN'],
+            ['customerName' => ' ', 'travelers' => 1, 'status' => 'NEW', 'requestedTravelDate' => 'not-a-date'],
+        ]])->assertSessionHasErrors(['rows.1.travelers', 'rows.1.email', 'rows.1.status', 'rows.2.customerName', 'rows.2.requestedTravelDate']);
+
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Valid Lead']);
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Invalid Lead']);
+    }
+
+    public function test_enquiry_import_requires_the_columns_marked_with_an_asterisk(): void
+    {
+        $user = $this->seedCompanies();
+
+        $this->actingAs($user)->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'Incomplete Lead'],
+        ]])->assertSessionHasErrors(['rows.0.travelers', 'rows.0.status']);
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Incomplete Lead']);
+    }
+
+    public function test_enquiry_import_rejects_duplicate_destination_date_and_email_or_phone(): void
+    {
+        $user = $this->seedCompanies();
+
+        $this->actingAs($user)->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'First Lead', 'travelers' => 1, 'status' => 'NEW', 'requestedDestination' => 'Dubai', 'requestedTravelDate' => '20/11/2026',
+                'email' => 'Guest@Example.Test', 'phone' => '+60 12-345 6789'],
+            ['customerName' => 'Email Match', 'travelers' => 1, 'status' => 'NEW', 'requestedDestination' => ' dubai ', 'requestedTravelDate' => '20/11/2026',
+                'email' => 'guest@example.test', 'phone' => '60111111111'],
+            ['customerName' => 'Phone Match', 'travelers' => 1, 'status' => 'NEW', 'requestedDestination' => 'DUBAI', 'requestedTravelDate' => '20/11/2026',
+                'email' => 'different@example.test', 'phone' => '60123456789'],
+        ]])->assertSessionHasErrors([
+            'rows.1.email' => 'Row 2: Duplicate enquiry: matches row 1 by destination, preferred travel date, and email.',
+            'rows.2.phone' => 'Row 3: Duplicate enquiry: matches row 1 by destination, preferred travel date, and phone.',
+        ]);
+
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'First Lead']);
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Email Match']);
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Phone Match']);
+    }
+
+    public function test_enquiry_import_allows_same_contact_for_a_different_date_or_destination(): void
+    {
+        $user = $this->seedCompanies();
+
+        $this->actingAs($user)->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'First Lead', 'travelers' => 1, 'status' => 'NEW', 'requestedDestination' => 'Dubai', 'requestedTravelDate' => '20/11/2026',
+                'email' => 'guest@example.test'],
+            ['customerName' => 'Later Trip', 'travelers' => 1, 'status' => 'NEW', 'requestedDestination' => 'Dubai', 'requestedTravelDate' => '21/11/2026',
+                'email' => 'guest@example.test'],
+            ['customerName' => 'Other Trip', 'travelers' => 1, 'status' => 'NEW', 'requestedDestination' => 'Tokyo', 'requestedTravelDate' => '20/11/2026',
+                'email' => 'guest@example.test'],
+        ]])->assertRedirect('/modules/travel/enquiries')->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('TravelEnquiry', ['customerName' => 'First Lead']);
+        $this->assertDatabaseHas('TravelEnquiry', ['customerName' => 'Later Trip']);
+        $this->assertDatabaseHas('TravelEnquiry', ['customerName' => 'Other Trip']);
+    }
+
+    public function test_enquiry_import_rejects_an_assignee_outside_the_company(): void
+    {
+        $user = $this->seedCompanies();
+        DB::table('User')->where('id', $user->id)->update(['role' => 'ADMIN']);
+        DB::table('User')->insert(['id' => '11111111-1111-4111-8111-111111111111', 'email' => 'other@example.test',
+            'name' => 'Other', 'passwordHash' => 'unused', 'role' => 'ADMIN', 'accountBookId' => 'company-other', 'active' => true]);
+
+        $this->actingAs(User::query()->findOrFail($user->id))->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'Wrong Assignee', 'travelers' => 1, 'status' => 'NEW', 'assignedToEmail' => 'other@example.test'],
+        ]])->assertSessionHasErrors(['rows.0.assignedToEmail']);
+
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Wrong Assignee']);
+    }
+
+    public function test_enquiry_import_reports_each_assignee_error_separately(): void
+    {
+        $user = $this->seedCompanies();
+        DB::table('User')->where('id', $user->id)->update(['role' => 'ADMIN']);
+        $rows = array_map(fn (int $index): array => ['customerName' => 'Lead '.$index, 'travelers' => 1, 'status' => 'NEW',
+            'assignedToEmail' => 'missing@example.test'], range(1, 4));
+
+        $this->actingAs(User::query()->findOrFail($user->id))
+            ->from('/modules/travel/enquiries')
+            ->post('/travel/enquiries/import', ['rows' => $rows])
+            ->assertRedirect('/modules/travel/enquiries')
+            ->assertSessionHasErrors(['rows.0.assignedToEmail', 'rows.1.assignedToEmail',
+                'rows.2.assignedToEmail', 'rows.3.assignedToEmail']);
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Lead 1']);
+    }
+
+    public function test_enquiry_import_assigns_an_active_member_by_email_and_denies_viewers(): void
+    {
+        $user = $this->seedCompanies();
+        DB::table('User')->where('id', $user->id)->update(['role' => 'ADMIN']);
+        $memberId = '22222222-2222-4222-8222-222222222222';
+        DB::table('User')->insert(['id' => $memberId, 'email' => 'member@example.test', 'name' => 'Member',
+            'passwordHash' => 'unused', 'role' => 'CLERK', 'accountBookId' => 'company-other', 'active' => true]);
+        DB::table('AtlasCompanyMembership')->insert(['id' => 'member-company-own', 'userId' => $memberId,
+            'accountBookId' => 'company-own', 'role' => 'CLERK', 'active' => true]);
+
+        $this->actingAs(User::query()->findOrFail($user->id))->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'Member Lead', 'travelers' => 1, 'status' => 'NEW', 'assignedToEmail' => 'MEMBER@EXAMPLE.TEST'],
+        ]])->assertRedirect('/modules/travel/enquiries');
+        $this->assertDatabaseHas('TravelEnquiry', ['customerName' => 'Member Lead', 'assignedToUserId' => $memberId]);
+
+        DB::table('User')->where('id', $user->id)->update(['role' => 'VIEWER']);
+        $this->actingAs(User::query()->findOrFail($user->id))->post('/travel/enquiries/import', ['rows' => [
+            ['customerName' => 'Forbidden Lead', 'travelers' => 1, 'status' => 'NEW'],
+        ]])->assertForbidden();
+        $this->assertDatabaseMissing('TravelEnquiry', ['customerName' => 'Forbidden Lead']);
+    }
+
     public function test_selected_company_membership_role_overrides_primary_role(): void
     {
         $user = $this->seedCompanies();
@@ -101,6 +269,110 @@ class AtlasAccessTest extends TestCase
             'code' => 'PKG-001', 'listPrice' => 3500, 'childWithBedListPrice' => 2800,
             'childWithoutBedListPrice' => 2300, 'infantListPrice' => 500, 'singleListPrice' => 4100,
         ]);
+    }
+
+    public function test_package_import_saves_valid_rows_with_optional_price_defaults(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->post('/travel/packages/import', ['rows' => [
+            $this->packageData(),
+            $this->packageData(['code' => ' pkg-002 ', 'name' => 'Tokyo holiday', 'destination' => 'Tokyo',
+                'childWithBedListPrice' => 2800, 'region' => ' East Asia ']),
+        ]])->assertRedirect('/modules/travel/packages')->assertSessionHas('success', '2 packages imported.');
+
+        $this->assertDatabaseHas('TravelPackage', ['accountBookId' => 'company-own', 'code' => 'PKG-001',
+            'childWithBedListPrice' => 3500, 'currency' => 'MYR', 'active' => true]);
+        $this->assertDatabaseHas('TravelPackage', ['accountBookId' => 'company-own', 'code' => 'PKG-002',
+            'childWithBedListPrice' => 2800, 'region' => 'East Asia']);
+    }
+
+    public function test_package_import_accepts_commission_labels_from_the_create_form(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->post('/travel/packages/import', ['rows' => [
+            $this->packageData(['commissionType' => 'Fixed amount', 'commissionUnit' => 'Per booking']),
+            $this->packageData(['code' => 'PKG-002', 'name' => 'Tokyo holiday', 'commissionType' => ' Percentage ', 'commissionUnit' => ' Per traveller ']),
+        ]])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('TravelPackage', ['code' => 'PKG-001', 'commissionType' => 'FIXED', 'commissionUnit' => 'PER_BOOKING']);
+        $this->assertDatabaseHas('TravelPackage', ['code' => 'PKG-002', 'commissionType' => 'PERCENT', 'commissionUnit' => 'PER_TRAVELER']);
+    }
+
+    public function test_package_import_rejects_the_whole_batch_when_any_row_is_invalid(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->post('/travel/packages/import', ['rows' => [
+            $this->packageData(),
+            $this->packageData(['code' => 'PKG-002', 'listPrice' => null, 'durationDays' => 0]),
+            $this->packageData(['code' => 'PKG-003', 'defaultMinPax' => 10, 'defaultMaxPax' => 5]),
+        ]])->assertSessionHasErrors(['rows.1.listPrice', 'rows.1.durationDays', 'rows.2.defaultMaxPax']);
+
+        $this->assertDatabaseCount('TravelPackage', 0);
+    }
+
+    public function test_package_import_rejects_invalid_integer_and_decimal_columns(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $invalidNumbers = [
+            'durationDays' => '2.5', 'durationNights' => 'three',
+            'listPrice' => 'RM 100', 'childWithBedListPrice' => 'wrong',
+            'childWithoutBedListPrice' => 'wrong', 'infantListPrice' => 'wrong',
+            'singleListPrice' => 'wrong', 'promoPrice' => 'wrong',
+            'defaultMinPax' => '1.5', 'defaultMaxPax' => 'many',
+            'commissionValue' => 'ten',
+        ];
+
+        $response = $this->actingAs($user)->post('/travel/packages/import', ['rows' => [
+            $this->packageData(['code' => 'PKG-001', 'name' => 'Valid package', 'listPrice' => '125.50', 'commissionValue' => '5.5']),
+            $this->packageData(['code' => 'PKG-002', 'name' => 'Invalid package', ...$invalidNumbers]),
+        ]]);
+
+        $response->assertSessionHasErrors(array_map(fn (string $field): string => 'rows.1.'.$field, array_keys($invalidNumbers)));
+        $this->assertDatabaseCount('TravelPackage', 0);
+    }
+
+    public function test_package_import_rejects_a_repeated_code_in_the_file_and_an_existing_company_code(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->post('/travel/packages/import', ['rows' => [
+            $this->packageData(), $this->packageData(['code' => ' pkg-001 ']),
+        ]])->assertSessionHasErrors([
+            'rows.1.code' => 'Row 2: Package code is repeated in record 1.',
+            'rows.1.name' => 'Row 2: Package name is repeated in record 1.',
+        ]);
+        $this->assertDatabaseCount('TravelPackage', 0);
+
+        $this->actingAs($user)->post('/travel/packages', $this->packageData())->assertSessionHasNoErrors();
+        $this->post('/travel/packages/import', ['rows' => [$this->packageData()]])
+            ->assertSessionHasErrors(['rows.0.code']);
+        $this->assertDatabaseCount('TravelPackage', 1);
+    }
+
+    public function test_package_import_rejects_a_repeated_name_ignoring_case_and_spacing(): void
+    {
+        $user = $this->seedPackageAdmin();
+
+        $this->actingAs($user)->post('/travel/packages/import', ['rows' => [
+            $this->packageData(),
+            $this->packageData(['code' => 'PKG-002', 'name' => '  DUBAI   HOLIDAY  ']),
+        ]])->assertSessionHasErrors(['rows.1.name' => 'Row 2: Package name is repeated in record 1.']);
+
+        $this->assertDatabaseCount('TravelPackage', 0);
+    }
+
+    public function test_package_import_is_forbidden_to_a_clerk(): void
+    {
+        $user = $this->seedPackageAdmin();
+        DB::table('User')->where('id', $user->id)->update(['role' => 'CLERK']);
+
+        $this->actingAs(User::query()->findOrFail($user->id))
+            ->post('/travel/packages/import', ['rows' => [$this->packageData()]])->assertForbidden();
+        $this->assertDatabaseCount('TravelPackage', 0);
     }
 
     public function test_package_duplicate_code_shows_a_friendly_field_error(): void
@@ -318,6 +590,13 @@ class AtlasAccessTest extends TestCase
             $table->string('accountBookId');
             $table->string('role');
             $table->boolean('active');
+        });
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('userId')->nullable();
+            $table->string('fullName');
+            $table->string('employmentStatus');
         });
         Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
             $table->string('id')->primary();

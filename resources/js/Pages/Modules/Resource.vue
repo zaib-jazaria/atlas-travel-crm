@@ -3,6 +3,9 @@ import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed, ref } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
+import PackageImportDialog from '../../Components/Travel/PackageImportDialog.vue';
+import { downloadXlsxTemplate, readXlsxRows } from '../../spreadsheet';
 
 const props = defineProps<{
     module: string;
@@ -36,6 +39,95 @@ const props = defineProps<{
 const query = ref(props.search);
 const attendanceFilters = ref({ ...props.attendanceFilters });
 const employeeRegister = props.module === 'hr' && props.resource === 'employees';
+const enquiryUploadOpen = ref(false);
+const enquiryUploadFile = ref<File | null>(null);
+const enquiryUploadErrors = ref<string[]>([]);
+const enquiryUploadChecking = ref(false);
+const enquiryTemplateColumns = ['Customer name *', 'Phone', 'Email', 'Source', 'Destination', 'Preferred travel date', 'Travellers *', 'Follow up', 'Status *', 'assignedToEmail', 'Notes'];
+const enquiryColumnLabels: Record<string, string> = {
+    customerName: 'Customer name *', phone: 'Phone', email: 'Email', source: 'Source',
+    requestedDestination: 'Destination', requestedTravelDate: 'Preferred travel date',
+    travelers: 'Travellers *', followUpAt: 'Follow up', status: 'Status *',
+    assignedToEmail: 'assignedToEmail', assignedToUserId: 'assignedToEmail', notes: 'Notes',
+};
+
+function formatEnquiryUploadError(field: string, message: string): string {
+    const rowField = /^rows\.(\d+)(?:\.([^.]+))?$/.exec(field);
+    if (!rowField) return `File: ${message}`;
+    const rowNumber = Number(rowField[1]) + 1;
+    const column = rowField[2] ? (enquiryColumnLabels[rowField[2]] ?? rowField[2]) : 'File';
+    return `Row ${rowNumber} · ${column}: ${message.replace(/^Row \d+:\s*/, '')}`;
+}
+
+function closeEnquiryUpload(): void {
+    enquiryUploadOpen.value = false;
+    enquiryUploadFile.value = null;
+    enquiryUploadErrors.value = [];
+}
+
+function selectEnquiryUpload(event: Event): void {
+    enquiryUploadFile.value = (event.target as HTMLInputElement).files?.[0] ?? null;
+    enquiryUploadErrors.value = [];
+}
+
+async function uploadEnquiries(): Promise<void> {
+    enquiryUploadErrors.value = [];
+    if (!enquiryUploadFile.value) {
+        enquiryUploadErrors.value = ['File: Choose an XLSX file before continuing.'];
+        return;
+    }
+
+    enquiryUploadChecking.value = true;
+    try {
+        const rows = await readXlsxRows(enquiryUploadFile.value, 500, 'dmy');
+        const headers = rows.shift()?.map((header) => header.replace(/^\ufeff/, '').trim()) ?? [];
+        const mismatchedColumn = enquiryTemplateColumns.findIndex((column, index) => headers[index] !== column);
+        if (mismatchedColumn !== -1) {
+            throw new Error(`Column ${mismatchedColumn + 1} · ${enquiryTemplateColumns[mismatchedColumn]}: expected this header, found “${headers[mismatchedColumn] || 'blank'}”. Download a fresh template and try again.`);
+        }
+        if (headers.length > enquiryTemplateColumns.length) {
+            throw new Error(`Column ${enquiryTemplateColumns.length + 1} · ${headers[enquiryTemplateColumns.length]}: remove this extra column or download a fresh template.`);
+        }
+        const dataRows = rows.filter((row) => row.some((value) => value.trim() !== ''));
+        if (dataRows.length === 0) {
+            throw new Error('File: Add at least one enquiry to the file.');
+        }
+        const missingCustomer = dataRows.findIndex((row) => !row[0]?.trim());
+        if (missingCustomer !== -1) {
+            throw new Error(`Row ${missingCustomer + 1} · Customer name *: Enter a customer name.`);
+        }
+        const values = dataRows.map((row) => ({
+            customerName: row[0]?.trim() ?? '',
+            phone: row[1]?.trim() || null,
+            email: row[2]?.trim() || null,
+            source: row[3]?.trim() || null,
+            requestedDestination: row[4]?.trim() || null,
+            requestedTravelDate: row[5]?.trim() || null,
+            travelers: row[6]?.trim() || null,
+            followUpAt: row[7]?.trim() || null,
+            status: row[8]?.trim().toUpperCase() || null,
+            assignedToEmail: row[9]?.trim() || null,
+            notes: row[10]?.trim() || null,
+        }));
+        router.post('/travel/enquiries/import', { rows: values }, {
+            preserveScroll: true,
+            onSuccess: closeEnquiryUpload,
+            onError: (errors) => {
+                const entries = Object.entries(errors);
+                const rowErrors = entries.filter(([field]) => /^rows\.\d+\./.test(field));
+                enquiryUploadErrors.value = (rowErrors.length ? rowErrors : entries)
+                    .filter(([, message]) => !/^\d+ enquiry errors? found in upload\.?$/i.test(String(message).trim()))
+                    .map(([field, message]) => formatEnquiryUploadError(field, String(message)));
+                enquiryUploadChecking.value = false;
+            },
+            onFinish: () => { enquiryUploadChecking.value = false; },
+        });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not read this file.';
+        enquiryUploadErrors.value = [message.startsWith('Row ') || message.startsWith('Column ') || message.startsWith('File:') ? message : `File: ${message}`];
+        enquiryUploadChecking.value = false;
+    }
+}
 function submitSearch() {
     router.get(`/modules/${props.module}/${props.resource}`, { search: query.value, attention: props.attention || undefined }, { preserveState: true, replace: true });
 }
@@ -72,8 +164,12 @@ function titleCase(value: string): string {
     return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (letter) => letter.toUpperCase());
 }
 
-function display(value: unknown): string {
+function display(value: unknown, column?: string): string {
     if (value === null || value === undefined || value === '') return '—';
+    if (column === 'requestedTravelDate' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+        const [year, month, day] = value.slice(0, 10).split('-');
+        return `${day}/${month}/${year}`;
+    }
     if (typeof value === 'boolean') return value ? 'Yes' : 'No';
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return new Date(value).toLocaleDateString('en-MY');
     return String(value);
@@ -121,9 +217,18 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                     <p class="mt-1 text-sm text-slate-500">{{ module === 'hr' && resource === 'attendance' && attendanceView === 'absent' ? `${absentEmployees.length.toLocaleString()} employees with no clock-in record` : `${rows.total.toLocaleString()} records in this company` }}</p>
                 </template>
             </div>
-            <Link v-if="canCreateEnquiry" href="/travel/enquiries/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New enquiry</Link>
+            <div v-if="canCreateEnquiry" class="flex flex-wrap items-center gap-2">
+                <button type="button" class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-atlas-200 bg-white px-4 py-2.5 text-sm font-semibold text-atlas-700 shadow-sm transition hover:border-atlas-400 hover:bg-atlas-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="enquiryUploadOpen = true">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2" /></svg>
+                    Bulk Upload
+                </button>
+                <Link href="/travel/enquiries/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New enquiry</Link>
+            </div>
             <Link v-if="canManageBranches" href="/settings/branches/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New branch</Link>
-            <Link v-if="canManagePackages" href="/travel/packages/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New package</Link>
+            <div v-if="canManagePackages" class="flex flex-wrap items-center gap-2">
+                <PackageImportDialog />
+                <Link href="/travel/packages/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New package</Link>
+            </div>
             <Link v-if="canManageDepartures" href="/travel/departures/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New departure</Link>
             <Link v-if="canCreateTraveler" href="/travel/travellers/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New traveller</Link>
             <Link v-if="canCreateBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600">New booking</Link>
@@ -223,11 +328,11 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
                     <thead class="bg-slate-50 text-slate-600">
-                        <tr><th v-for="column in columns" :key="column" scope="col" class="whitespace-nowrap px-5 py-3 font-semibold">{{ titleCase(column) }}</th><th v-if="resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request')" scope="col" class="px-5 py-3 font-semibold">{{ module === 'hr' && resource === 'attendance' ? 'Review' : 'Action' }}</th></tr>
+                        <tr><th v-for="column in columns" :key="column" scope="col" class="whitespace-nowrap px-5 py-3 font-semibold">{{ column === 'requestedTravelDate' ? 'Preferred travel date' : titleCase(column) }}</th><th v-if="resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request')" scope="col" class="px-5 py-3 font-semibold">{{ module === 'hr' && resource === 'attendance' ? 'Review' : 'Action' }}</th></tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <tr v-for="row in rows.data" :key="String(row.id)" class="hover:bg-slate-50">
-                            <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column])"><span v-if="column === 'status'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="statusClass(row[column])">{{ display(row[column]) }}</span><template v-else>{{ display(row[column]) }}</template></td>
+                            <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column], column)"><span v-if="column === 'status'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="statusClass(row[column])">{{ display(row[column], column) }}</span><template v-else>{{ display(row[column], column) }}</template></td>
                             <td v-if="resource === 'enquiries'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/enquiries/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
                             <td v-if="canManageBranches" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/branches/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
                             <td v-if="resource === 'packages'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/packages/${row.id}/details`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><Link v-if="canManagePackages" :href="`/travel/packages/${row.id}/edit`" class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
@@ -249,5 +354,35 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                 <Link v-if="rows.next_page_url" :href="rows.next_page_url" class="font-medium text-atlas-600">Next →</Link>
             </div>
         </div>
+        <TravelFormDialog v-if="enquiryUploadOpen" title="Bulk upload enquiries" :busy="enquiryUploadChecking" @close="closeEnquiryUpload">
+            <div class="mx-auto max-w-2xl space-y-6">
+                <div class="rounded-2xl bg-atlas-50 p-5 ring-1 ring-atlas-100">
+                    <p class="text-xs font-semibold uppercase tracking-wider text-atlas-700">Step 1 · Prepare your file</p>
+                    <h3 class="mt-2 text-lg font-semibold text-slate-950">Download template</h3>
+                    <button type="button" class="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-atlas-700 ring-1 ring-atlas-200 transition hover:bg-atlas-100" @click="downloadXlsxTemplate(enquiryTemplateColumns, 'enquiry-bulk-upload-template.xlsx', { 6: 'dd/mm/yyyy', 8: 'dd/mm/yyyy hh:mm' })">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m0 0 4-4m-4 4-4-4M4 18v2h16v-2" /></svg>
+                        Download XLSX template
+                    </button>
+                </div>
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wider text-atlas-700">Step 2 · Select your file</p>
+                    <h3 class="mt-2 text-lg font-semibold text-slate-950">Choose a completed template</h3>
+                    <label for="enquiry-upload-file" class="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center transition hover:border-atlas-400 hover:bg-atlas-50">
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-8 text-atlas-600"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2" /></svg>
+                        <span class="mt-3 text-sm font-semibold text-slate-800">{{ enquiryUploadFile?.name ?? 'Click to choose an XLSX file' }}</span>
+                        <span class="mt-1 text-xs text-slate-500">The file stays in this browser while you check it.</span>
+                        <input id="enquiry-upload-file" type="file" accept=".xlsx" class="sr-only" @change="selectEnquiryUpload">
+                    </label>
+                    <div v-if="enquiryUploadErrors.length" role="alert" class="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+                        <ul class="max-h-56 list-disc space-y-2 overflow-y-auto overscroll-contain pl-5 pr-2">
+                            <li v-for="(error, index) in enquiryUploadErrors" :key="index" class="leading-5">{{ error }}</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="flex justify-end border-t border-slate-200 pt-5">
+                    <button type="button" :disabled="enquiryUploadChecking" class="cursor-pointer rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-atlas-700 disabled:cursor-wait disabled:opacity-60" @click="uploadEnquiries">{{ enquiryUploadChecking ? 'Uploading…' : 'Upload' }}</button>
+                </div>
+            </div>
+        </TravelFormDialog>
     </AtlasLayout>
 </template>

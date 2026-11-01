@@ -152,6 +152,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/travel/commissions/{id}/decision', [CommissionController::class, 'decision'])->name('travel.commissions.decision');
         Route::post('/travel/reminders/{id}/close', [TravelReminderController::class, 'close'])->name('travel.reminders.close');
         Route::post('/travel/enquiries', [EnquiryController::class, 'store'])->name('enquiries.store');
+        Route::post('/travel/enquiries/import', [EnquiryController::class, 'import'])->name('enquiries.import');
         Route::get('/travel/enquiries/{id}/edit', [EnquiryController::class, 'edit'])->name('enquiries.edit');
         Route::put('/travel/enquiries/{id}', [EnquiryController::class, 'update'])->name('enquiries.update');
         Route::delete('/travel/enquiries/{id}', [EnquiryController::class, 'destroy'])->name('enquiries.destroy');
@@ -220,6 +221,7 @@ Route::middleware('auth')->group(function (): void {
         Route::delete('/settings/branches/{id}', [BranchController::class, 'destroy'])->name('branches.destroy');
         Route::get('/travel/packages/create', [PackageController::class, 'create'])->name('packages.create');
         Route::post('/travel/packages', [PackageController::class, 'store'])->name('packages.store');
+        Route::post('/travel/packages/import', [PackageController::class, 'import'])->name('packages.import');
         Route::get('/travel/packages/{id}/edit', [PackageController::class, 'edit'])->name('packages.edit');
         Route::put('/travel/packages/{id}', [PackageController::class, 'update'])->name('packages.update');
         Route::delete('/travel/packages/{id}', [PackageController::class, 'destroy'])->name('packages.destroy');

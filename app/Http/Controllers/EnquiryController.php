@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -42,14 +43,7 @@ class EnquiryController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $reference = 'EN-'.$now->year.'-'.strtoupper(Str::random(8));
         if ($data['followUpAt'] === null) {
-            $nextFollowUp = CarbonImmutable::now('Asia/Kuala_Lumpur')->setTime(9, 0);
-            if ($nextFollowUp->isPast()) {
-                $nextFollowUp = $nextFollowUp->addDay();
-            }
-            while ($nextFollowUp->isWeekend()) {
-                $nextFollowUp = $nextFollowUp->addDay();
-            }
-            $data['followUpAt'] = $nextFollowUp->utc();
+            $data['followUpAt'] = $this->defaultFollowUpAt();
         }
 
         DB::table('TravelEnquiry')->insert([
@@ -62,6 +56,86 @@ class EnquiryController extends Controller
         ]);
 
         return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'enquiries'])->with('success', "Enquiry {$reference} created.");
+    }
+
+    public function import(Request $request): RedirectResponse
+    {
+        $this->authorizeWrite($request);
+        $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:500'],
+            'rows.*' => ['required', 'array'],
+        ]);
+        if (! array_is_list($request->input('rows'))) {
+            throw ValidationException::withMessages(['rows' => 'Provide enquiries as a list of rows.']);
+        }
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $now = now();
+        $rows = [];
+        $errors = [];
+        $seenContacts = ['email' => [], 'phone' => []];
+
+        foreach ($request->input('rows') as $index => $row) {
+            try {
+                Validator::make($row, ['assignedToEmail' => ['nullable', 'email', 'max:255']])->validate();
+                unset($row['assignedToUserId']);
+                $assignedEmail = trim((string) ($row['assignedToEmail'] ?? ''));
+                if ($assignedEmail !== '' && $request->attributes->get('atlas.role') !== 'CLERK') {
+                    $assigneeId = DB::table('User')->whereRaw('LOWER(email) = ?', [mb_strtolower($assignedEmail)])
+                        ->where('active', true)->where(function ($query) use ($companyId): void {
+                            $query->where('accountBookId', $companyId)
+                                ->orWhereIn('id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
+                        })->value('id');
+                    if ($assigneeId === null) {
+                        throw ValidationException::withMessages(['assignedToEmail' => 'Choose an active team member in this company.']);
+                    }
+                    $row['assignedToUserId'] = $assigneeId;
+                }
+                unset($row['assignedToEmail']);
+                $data = $this->validatedData($request, $row);
+                if ($data['requestedDestination'] !== null && $data['requestedTravelDate'] !== null) {
+                    $destination = preg_replace('/\s+/u', ' ', mb_strtolower($data['requestedDestination']));
+                    $contacts = [
+                        'email' => $data['email'],
+                        'phone' => $data['phone'] === null ? null : preg_replace('/\D+/', '', $data['phone']),
+                    ];
+                    $contactKeys = [];
+                    $duplicateMessages = [];
+                    foreach ($contacts as $field => $contact) {
+                        if ($contact === null || $contact === '') {
+                            continue;
+                        }
+                        $key = hash('sha256', $destination."\0".$data['requestedTravelDate']."\0".$contact);
+                        $contactKeys[$field] = $key;
+                        if (isset($seenContacts[$field][$key])) {
+                            $earlierRow = $seenContacts[$field][$key] + 1;
+                            $duplicateMessages[$field] = "Duplicate enquiry: matches row {$earlierRow} by destination, preferred travel date, and {$field}.";
+                        }
+                    }
+                    if ($duplicateMessages !== []) {
+                        throw ValidationException::withMessages($duplicateMessages);
+                    }
+                    foreach ($contactKeys as $field => $key) {
+                        $seenContacts[$field][$key] = $index;
+                    }
+                }
+                $data['followUpAt'] ??= $this->defaultFollowUpAt();
+                $rows[] = ['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
+                    'reference' => 'EN-'.$now->year.'-'.strtoupper(Str::random(8)), ...$data,
+                    'createdAt' => $now, 'updatedAt' => $now];
+            } catch (ValidationException $exception) {
+                foreach ($exception->errors() as $field => $messages) {
+                    $errors["rows.{$index}.{$field}"] = array_map(fn (string $message): string => 'Row '.($index + 1).': '.$message, $messages);
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+        DB::transaction(fn () => DB::table('TravelEnquiry')->insert($rows));
+
+        return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'enquiries'])
+            ->with('success', count($rows).' enquiries imported.');
     }
 
     public function update(Request $request, string $id): RedirectResponse
@@ -98,6 +172,19 @@ class EnquiryController extends Controller
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
     }
 
+    private function defaultFollowUpAt(): CarbonImmutable
+    {
+        $nextFollowUp = CarbonImmutable::now('Asia/Kuala_Lumpur')->setTime(9, 0);
+        if ($nextFollowUp->isPast()) {
+            $nextFollowUp = $nextFollowUp->addDay();
+        }
+        while ($nextFollowUp->isWeekend()) {
+            $nextFollowUp = $nextFollowUp->addDay();
+        }
+
+        return $nextFollowUp->utc();
+    }
+
     private function findEnquiry(Request $request, string $id): object
     {
         $query = DB::table('TravelEnquiry')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id);
@@ -108,21 +195,21 @@ class EnquiryController extends Controller
         return $query->firstOrFail();
     }
 
-    private function validatedData(Request $request): array
+    private function validatedData(Request $request, ?array $input = null): array
     {
-        $data = $request->validate([
+        $data = Validator::make($input ?? $request->all(), [
             'customerName' => ['required', 'string', 'max:150'],
             'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:30'],
             'source' => ['nullable', 'string', 'max:100'],
             'requestedDestination' => ['nullable', 'string', 'max:150'],
-            'requestedTravelDate' => ['nullable', 'date_format:Y-m-d'],
+            'requestedTravelDate' => ['nullable', 'date_format:d/m/Y'],
             'travelers' => ['required', 'integer', 'min:1', 'max:200'],
             'notes' => ['nullable', 'string', 'max:10000'],
-            'followUpAt' => ['nullable', 'date'],
+            'followUpAt' => ['nullable', 'date_format:d/m/Y,d/m/Y H:i'],
             'status' => ['required', Rule::in(['NEW', 'CONTACTED', 'QUOTED', 'WON', 'LOST'])],
             'assignedToUserId' => ['nullable', 'uuid'],
-        ]);
+        ])->validate();
 
         $companyId = $request->attributes->get('atlas.company')->id;
         $assigneeId = $request->attributes->get('atlas.role') === 'CLERK' ? $request->user()->id : ($data['assignedToUserId'] ?? $request->user()->id);
@@ -148,10 +235,19 @@ class EnquiryController extends Controller
             'source' => isset($data['source']) ? trim($data['source']) : null,
             'requestedDestination' => isset($data['requestedDestination']) ? trim($data['requestedDestination']) : null,
             'notes' => isset($data['notes']) ? trim($data['notes']) : null,
-            'requestedTravelDate' => $data['requestedTravelDate'] ?? null,
-            'followUpAt' => $data['followUpAt'] ?? null,
+            'requestedTravelDate' => isset($data['requestedTravelDate'])
+                ? CarbonImmutable::createFromFormat('!d/m/Y', $data['requestedTravelDate'])->format('Y-m-d') : null,
+            'followUpAt' => isset($data['followUpAt']) ? $this->parseFollowUpAt($data['followUpAt']) : null,
             'assignedToUserId' => $assigneeId,
         ];
+    }
+
+    private function parseFollowUpAt(string $value): CarbonImmutable
+    {
+        $hasTime = str_contains($value, ' ');
+        $date = CarbonImmutable::createFromFormat($hasTime ? '!d/m/Y H:i' : '!d/m/Y', $value, 'Asia/Kuala_Lumpur');
+
+        return ($hasTime ? $date : $date->setTime(9, 0))->utc();
     }
 
     private function team(Request $request): array
