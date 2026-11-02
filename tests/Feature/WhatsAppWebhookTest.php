@@ -9,6 +9,14 @@ use Tests\TestCase;
 
 class WhatsAppWebhookTest extends TestCase
 {
+    public function test_meta_verification_query_parameters_are_accepted(): void
+    {
+        config()->set('atlas.whatsapp.verify_token', 'test-verify-token');
+
+        $this->get('/api/v1/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=verified')
+            ->assertOk()->assertSeeText('verified');
+    }
+
     public function test_signature_routing_and_replay_protection(): void
     {
         $this->seedData();
@@ -33,6 +41,33 @@ class WhatsAppWebhookTest extends TestCase
         $this->call('POST', '/api/v1/whatsapp/webhook', [], [], [],
             ['HTTP_X_HUB_SIGNATURE_256' => 'sha256='.str_repeat('0', 64), 'CONTENT_TYPE' => 'application/json'], $payload)
             ->assertUnauthorized();
+    }
+
+    public function test_delivery_status_webhook_updates_test_message_and_stores_failure_reason(): void
+    {
+        $this->seedData();
+        config()->set('atlas.whatsapp.app_secret', 'test-secret');
+        DB::table('WhatsAppTestMessageStatus')->insert([
+            'id' => 'test-message-row', 'accountBookId' => 'company', 'phoneNumberId' => '123456',
+            'recipientPhone' => '60123456789', 'templateName' => 'test_template', 'templateLanguage' => 'en',
+            'providerMessageId' => 'wamid.test-123', 'status' => 'ACCEPTED',
+            'createdAt' => now(), 'updatedAt' => now(),
+        ]);
+        $payload = json_encode(['object' => 'whatsapp_business_account', 'entry' => [[
+            'changes' => [['value' => ['metadata' => ['phone_number_id' => '123456'], 'statuses' => [[
+                'id' => 'wamid.test-123', 'status' => 'failed',
+                'errors' => [['code' => 131049, 'title' => 'Message not delivered', 'message' => 'Meta could not deliver this marketing message.']],
+            ]]]]],
+        ]]], JSON_THROW_ON_ERROR);
+        $signature = 'sha256='.hash_hmac('sha256', $payload, 'test-secret');
+
+        $this->call('POST', '/api/v1/whatsapp/webhook', [], [], [],
+            ['HTTP_X_HUB_SIGNATURE_256' => $signature, 'CONTENT_TYPE' => 'application/json'], $payload)->assertOk();
+
+        $this->assertDatabaseHas('WhatsAppTestMessageStatus', [
+            'id' => 'test-message-row', 'status' => 'FAILED', 'providerErrorCode' => '131049',
+            'providerError' => 'Message not delivered Meta could not deliver this marketing message.',
+        ]);
     }
 
     private function seedData(): void
@@ -60,6 +95,8 @@ class WhatsAppWebhookTest extends TestCase
             $table->string('targetPackageName')->nullable();
             $table->boolean('isActive');
         });
+        $statusMigration = require base_path('database/migrations/2026_10_31_000001_create_whatsapp_test_message_statuses_table.php');
+        $statusMigration->up();
         Schema::create('TravelEnquiry', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');

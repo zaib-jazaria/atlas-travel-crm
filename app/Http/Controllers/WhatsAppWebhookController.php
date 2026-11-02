@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class WhatsAppWebhookController extends Controller
@@ -15,11 +16,13 @@ class WhatsAppWebhookController extends Controller
     {
         $expected = config('atlas.whatsapp.verify_token');
         abort_unless(is_string($expected) && $expected !== '', 503);
-        $supplied = (string) $request->query('hub.verify_token', '');
-        abort_unless($request->query('hub.mode') === 'subscribe' && $request->filled('hub.challenge')
+        $supplied = (string) $request->query('hub_verify_token', $request->query('hub.verify_token', ''));
+        $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
+        $mode = $request->query('hub_mode', $request->query('hub.mode'));
+        abort_unless($mode === 'subscribe' && $challenge !== null
             && hash_equals($expected, $supplied), 403);
 
-        return response((string) $request->query('hub.challenge'), 200, ['Content-Type' => 'text/plain']);
+        return response((string) $challenge, 200, ['Content-Type' => 'text/plain']);
     }
 
     public function receive(Request $request): JsonResponse
@@ -149,7 +152,7 @@ class WhatsAppWebhookController extends Controller
 
     private function applyStatuses(object $mapping, array $statuses): void
     {
-        $ranks = ['RECEIVED' => 0, 'QUEUED' => 1, 'SENT' => 2, 'DELIVERED' => 3, 'READ' => 4, 'FAILED' => 5];
+        $ranks = ['ACCEPTED' => 0, 'RECEIVED' => 0, 'QUEUED' => 1, 'SENT' => 2, 'DELIVERED' => 3, 'READ' => 4, 'FAILED' => 5];
         foreach ($statuses as $status) {
             $next = strtoupper((string) ($status['status'] ?? ''));
             if (! isset($ranks[$next]) || ! isset($status['id'])) {
@@ -160,6 +163,36 @@ class WhatsAppWebhookController extends Controller
                 ->where('conversation.mappingId', $mapping->id)->first(['log.id', 'log.status']);
             if ($log && ($next === 'FAILED' || $ranks[$next] > ($ranks[$log->status] ?? 0))) {
                 DB::table('TravelCommunicationLog')->where('id', $log->id)->update(['status' => $next]);
+                continue;
+            }
+
+            if (! Schema::hasTable('WhatsAppTestMessageStatus')) {
+                continue;
+            }
+
+            $testMessage = DB::table('WhatsAppTestMessageStatus')
+                ->where('accountBookId', $mapping->accountBookId)
+                ->where('phoneNumberId', $mapping->phoneNumberId)
+                ->where('providerMessageId', $status['id'])
+                ->first(['id', 'status']);
+            if (! $testMessage || ($testMessage->status === 'FAILED' && $next !== 'FAILED')) {
+                continue;
+            }
+
+            $currentRank = $ranks[$testMessage->status] ?? 0;
+            if ($next === 'FAILED' || $ranks[$next] > $currentRank) {
+                $error = is_array($status['errors'][0] ?? null) ? $status['errors'][0] : [];
+                $details = trim(implode(' ', array_filter([
+                    (string) ($error['title'] ?? ''),
+                    (string) ($error['message'] ?? ''),
+                    (string) data_get($error, 'error_data.details', ''),
+                ])));
+                DB::table('WhatsAppTestMessageStatus')->where('id', $testMessage->id)->update([
+                    'status' => $next,
+                    'providerErrorCode' => isset($error['code']) ? (string) $error['code'] : null,
+                    'providerError' => $details !== '' ? substr($details, 0, 2000) : null,
+                    'updatedAt' => now(),
+                ]);
             }
         }
     }

@@ -85,6 +85,8 @@ Route::middleware('guest')->group(function (): void {
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
     Route::middleware(['atlas.company', 'atlas.permissions'])->group(function (): void {
+        Route::get('/company/logo', [CompanyProfileSettingsController::class, 'logo'])->name('company.logo');
+        Route::get('/profile/photo', [UserAdministrationController::class, 'photo'])->name('profile.photo');
         Route::prefix('users')->name('administration.')->group(function (): void {
             Route::resource('users', UserAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
             Route::resource('roles', RoleAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
@@ -98,6 +100,7 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/settings/company-profile/matrix', [CompanyProfileSettingsController::class, 'update'])->name('settings.company-matrix.update');
         Route::redirect('/modules/settings/company', '/settings/company-profile')->name('settings.company-resource.redirect');
         Route::get('/settings/whatsapp-business', [WhatsAppBusinessSettingsController::class, 'index'])->name('settings.whatsapp-business');
+        Route::get('/settings/whatsapp-business/templates', [WhatsAppBusinessSettingsController::class, 'templates'])->middleware('throttle:10,1')->name('settings.whatsapp-business.templates');
         Route::post('/settings/whatsapp-business/connect', [WhatsAppBusinessSettingsController::class, 'connect'])->middleware('throttle:10,1')->name('settings.whatsapp-business.connect');
         Route::post('/settings/whatsapp-business/test-message', [WhatsAppBusinessSettingsController::class, 'testMessage'])->middleware('throttle:5,1')->name('settings.whatsapp-business.test-message');
         Route::post('/settings/whatsapp-business/sender-lines', [WhatsAppBusinessSettingsController::class, 'addSenderLine'])->name('settings.whatsapp-business.sender-lines');

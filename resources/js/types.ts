@@ -4,7 +4,7 @@ export interface AtlasUser {
     email: string;
     role: string;
     staffId: string | null;
-    photoData: string | null;
+    photoUrl: string | null;
 }
 
 export interface AtlasCompany {
@@ -16,7 +16,7 @@ export interface AtlasCompany {
 
 export interface SharedPageProps {
     auth: { user: AtlasUser | null };
-    atlas: { company: AtlasCompany | null; companies: AtlasCompany[]; role: string | null; roleLabel?: string | null; branding: { logoData: string | null }; permissions?: string[] | null; canManageUsers?: boolean; assistantEnabled: boolean; inactivityTimeoutMinutes?: number };
+    atlas: { company: AtlasCompany | null; companies: AtlasCompany[]; role: string | null; roleLabel?: string | null; branding: { logoUrl: string | null }; permissions?: string[] | null; canManageUsers?: boolean; assistantEnabled: boolean; inactivityTimeoutMinutes?: number };
     attendanceWidget: { employeeName: string | null; clockIn: string | null; canManageEmployees: boolean };
     flash: { success: string | null };
 }

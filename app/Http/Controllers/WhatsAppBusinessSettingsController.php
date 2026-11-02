@@ -4,11 +4,13 @@ namespace App\Http\Controllers;
 
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -23,10 +25,20 @@ class WhatsAppBusinessSettingsController extends Controller
         $integration = DB::table('WhatsAppBusinessIntegration')->where('accountBookId', $companyId)->first();
         $phoneNumbers = $integration ? $this->decodePhoneNumbers($integration->phoneNumbers) : [];
         $mappedIds = DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->pluck('phoneNumberId')->all();
-        $phoneNumbers = array_map(fn (array $phoneNumber): array => [
-            ...$phoneNumber,
-            'isAdded' => in_array($phoneNumber['id'] ?? '', $mappedIds, true),
-        ], $phoneNumbers);
+        $phoneNumbers = array_map(function (array $phoneNumber) use ($mappedIds): array {
+            // Older saved records used `status` for Meta's code_verification_status.
+            // Keep that legacy value from being shown as the Cloud API connection state.
+            if (! filled($phoneNumber['codeVerificationStatus'] ?? null)
+                && in_array(strtoupper((string) ($phoneNumber['status'] ?? '')), ['VERIFIED', 'NOT_VERIFIED', 'EXPIRED'], true)) {
+                $phoneNumber['codeVerificationStatus'] = $phoneNumber['status'];
+                $phoneNumber['status'] = '';
+            }
+
+            return [
+                ...$phoneNumber,
+                'isAdded' => in_array($phoneNumber['id'] ?? '', $mappedIds, true),
+            ];
+        }, $phoneNumbers);
 
         return Inertia::render('Settings/WhatsAppBusiness', [
             'integration' => $integration ? [
@@ -43,6 +55,13 @@ class WhatsAppBusinessSettingsController extends Controller
             ],
             'senderLines' => DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)
                 ->orderBy('displayPhoneNumber')->get(['id', 'phoneNumberId', 'displayPhoneNumber', 'isActive']),
+            'testMessages' => Schema::hasTable('WhatsAppTestMessageStatus')
+                ? DB::table('WhatsAppTestMessageStatus')->where('accountBookId', $companyId)
+                    ->orderByDesc('createdAt')->limit(5)->get([
+                        'id', 'phoneNumberId', 'recipientPhone', 'templateName', 'templateLanguage',
+                        'providerMessageId', 'status', 'providerErrorCode', 'providerError', 'createdAt',
+                    ])
+                : [],
             'defaultGraphVersion' => config('atlas.whatsapp.graph_version', 'v22.0'),
         ]);
     }
@@ -65,7 +84,7 @@ class WhatsAppBusinessSettingsController extends Controller
         try {
             $response = Http::connectTimeout(5)->timeout(15)->withToken($accessToken)
                 ->get("https://graph.facebook.com/{$data['graphVersion']}/{$data['businessAccountId']}/phone_numbers", [
-                    'fields' => 'id,display_phone_number,verified_name,quality_rating,code_verification_status',
+                    'fields' => 'id,display_phone_number,verified_name,quality_rating,status,code_verification_status',
                     'limit' => 100,
                 ]);
         } catch (ConnectionException) {
@@ -84,7 +103,8 @@ class WhatsAppBusinessSettingsController extends Controller
                 'displayPhoneNumber' => (string) ($row['display_phone_number'] ?? ''),
                 'verifiedName' => (string) ($row['verified_name'] ?? ''),
                 'qualityRating' => (string) ($row['quality_rating'] ?? ''),
-                'status' => (string) ($row['code_verification_status'] ?? ''),
+                'status' => (string) ($row['status'] ?? ''),
+                'codeVerificationStatus' => (string) ($row['code_verification_status'] ?? ''),
             ])->values()->all();
         $now = now();
         $values = [
@@ -110,6 +130,47 @@ class WhatsAppBusinessSettingsController extends Controller
             : 'WhatsApp Business credentials verified. No phone numbers were returned for this business account.');
     }
 
+    public function templates(Request $request): JsonResponse
+    {
+        $this->authorizeManage($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $integration = DB::table('WhatsAppBusinessIntegration')
+            ->where('accountBookId', $companyId)
+            ->where('connected', true)
+            ->first();
+
+        abort_unless($integration, 422, 'Connect and verify WhatsApp Business before loading templates.');
+
+        try {
+            $response = Http::connectTimeout(5)->timeout(15)->withToken($this->decryptToken($integration->accessToken))
+                ->get("https://graph.facebook.com/{$integration->graphVersion}/{$integration->businessAccountId}/message_templates", [
+                    'fields' => 'name,language,status,category',
+                    'limit' => 100,
+                ]);
+        } catch (ConnectionException) {
+            return response()->json(['message' => 'Could not reach Meta. Check your internet connection and try again.'], 503);
+        }
+
+        if (! $response->successful() || ! is_array($response->json('data'))) {
+            $message = (string) $response->json('error.message', 'Meta could not load message templates. Check the WhatsApp Business Management permission on the saved token.');
+
+            return response()->json(['message' => Str::limit($message, 240)], 422);
+        }
+
+        $templates = collect($response->json('data'))
+            ->filter(fn (mixed $row): bool => is_array($row)
+                && in_array(strtoupper((string) ($row['status'] ?? '')), ['APPROVED', 'ACTIVE'], true)
+                && filled($row['name'] ?? null)
+                && filled($row['language'] ?? null))
+            ->map(fn (array $row): array => [
+                'name' => (string) $row['name'],
+                'language' => (string) $row['language'],
+                'category' => (string) ($row['category'] ?? ''),
+            ])->values();
+
+        return response()->json(['templates' => $templates]);
+    }
+
     public function testMessage(Request $request): RedirectResponse
     {
         $this->authorizeManage($request);
@@ -118,7 +179,7 @@ class WhatsAppBusinessSettingsController extends Controller
             'phoneNumberId' => ['required', 'regex:/^\d{5,30}$/D'],
             'recipientPhone' => ['required', 'regex:/^\+?[1-9]\d{7,14}$/D'],
             'templateName' => ['required', 'regex:/^[a-z0-9_]{2,512}$/D'],
-            'templateLanguage' => ['required', 'regex:/^[a-z]{2,3}_[A-Z]{2,4}$/D'],
+            'templateLanguage' => ['required', 'regex:/^[a-z]{2,3}(?:_[A-Z]{2,4})?$/D'],
         ]);
         $integration = DB::table('WhatsAppBusinessIntegration')->where('accountBookId', $companyId)->where('connected', true)->first();
         abort_unless($integration, 422, 'Connect and verify WhatsApp Business before sending a test.');
@@ -140,11 +201,32 @@ class WhatsAppBusinessSettingsController extends Controller
 
         $providerMessageId = $response->json('messages.0.id');
         if (! $response->successful() || ! is_string($providerMessageId) || $providerMessageId === '') {
+            if ((int) $response->json('error.code') === 131058) {
+                throw ValidationException::withMessages(['testMessage' => 'Meta only allows the hello_world sample template from its public test numbers. Select a Meta public test number, or use the exact name and language of a template approved for your business phone number.']);
+            }
+
+            if ((int) $response->json('error.code') === 132001) {
+                throw ValidationException::withMessages(['testMessage' => "Meta could not find an approved '{$data['templateName']}' template in language '{$data['templateLanguage']}'. Load the approved templates and choose the exact language code returned by Meta; the display name 'English' is not necessarily the code en_US."]);
+            }
+
             $message = (string) $response->json('error.message', 'Meta did not accept the test message. Check the approved template and recipient.');
             throw ValidationException::withMessages(['testMessage' => Str::limit($message, 240)]);
         }
 
-        return back()->with('success', 'Meta accepted the test message. Message ID: '.$providerMessageId);
+        DB::table('WhatsAppTestMessageStatus')->insert([
+            'id' => (string) Str::uuid(),
+            'accountBookId' => $companyId,
+            'phoneNumberId' => $data['phoneNumberId'],
+            'recipientPhone' => $recipient,
+            'templateName' => $data['templateName'],
+            'templateLanguage' => $data['templateLanguage'],
+            'providerMessageId' => $providerMessageId,
+            'status' => 'ACCEPTED',
+            'createdAt' => now(),
+            'updatedAt' => now(),
+        ]);
+
+        return back()->with('success', 'Meta accepted the test message for processing. Delivery is not confirmed yet; check the test message status below.');
     }
 
     public function addSenderLine(Request $request): RedirectResponse

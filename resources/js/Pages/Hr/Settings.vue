@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import FormPopup from '../../Components/FormPopup.vue';
 import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
@@ -40,7 +39,7 @@ function removeRow(key: string, index: number) {
 <template>
     <AtlasLayout>
         <Head :title="`${title} · ${tabLabel}`" />
-        <div class="mx-auto max-w-6xl space-y-6">
+        <div class="w-full space-y-6">
             <header>
                 <p class="text-sm font-medium text-slate-500">HR Settings</p>
                 <h1 class="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{{ title }}</h1>
@@ -51,7 +50,7 @@ function removeRow(key: string, index: number) {
                 <Link v-for="item in tabs" :key="item.key" :href="`/hr/settings/${section}/${item.key}`" class="shrink-0 border-b-2 px-4 py-3 text-sm transition" :class="item.key === tab ? 'border-atlas-500 font-semibold text-atlas-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'">{{ item.label }}</Link>
             </nav>
 
-            <FormPopup title="Edit settings" :busy="form.processing"><form class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
+            <form class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" @submit.prevent="submit">
                 <div class="border-b border-slate-200 px-6 py-5">
                     <h2 class="text-lg font-semibold text-slate-900">{{ tabLabel }}</h2>
                     <p class="mt-1 text-sm text-slate-500">Changes are saved to this company’s HR settings.</p>
@@ -166,7 +165,7 @@ function removeRow(key: string, index: number) {
 
                 <div v-if="Object.keys(form.errors).length" class="mx-6 mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">Please review the highlighted values and try saving again.<ul class="mt-1 list-inside list-disc"><li v-for="(message, key) in form.errors" :key="key">{{ message }}</li></ul></div>
                 <footer class="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-4"><span class="text-xs text-slate-500">Changes apply to this company only.</span><button type="submit" :disabled="form.processing" class="rounded-lg bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-700 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2 disabled:cursor-wait disabled:opacity-60">{{ form.processing ? 'Saving…' : 'Save' }}</button></footer>
-            </form></FormPopup>
+            </form>
         </div>
     </AtlasLayout>
 </template>

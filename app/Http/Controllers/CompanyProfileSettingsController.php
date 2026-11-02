@@ -17,7 +17,13 @@ final class CompanyProfileSettingsController extends Controller
     {
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first();
+        $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first([
+            'name', 'verificationStatus', 'lastVerifiedDate', 'registrationType', 'registrationNumber', 'remark', 'msicCode',
+            'businessActivity', 'tin', 'tourismRegistrationNo', 'allowTinSearch', 'sstRegistrationNo', 'sstCommenceDate',
+            'sstCeaseDate', 'sstStatus', 'phonePrimary', 'phoneSecondary', 'fax', 'email', 'website',
+            'mailingAddress1', 'mailingAddress2', 'mailingCity', 'mailingState', 'mailingPostCode', 'mailingCountry',
+            'legalAddress1', 'legalAddress2', 'legalCity', 'legalState', 'legalPostCode', 'legalCountry',
+        ]);
         $settings = DB::table('AtlasCompanySettings')->where('accountBookId', $companyId)->first();
         $decodeList = static function (mixed $value): array {
             if (is_array($value)) return $value;
@@ -120,6 +126,39 @@ final class CompanyProfileSettingsController extends Controller
             'settings' => DB::table('AtlasCompanySettings')->where('accountBookId', $companyId)->first(),
             'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->get(['id', 'code', 'name']),
         ]);
+    }
+
+    public function logo(Request $request): \Illuminate\Http\Response
+    {
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first(['logoData', 'logoMimeType']);
+        $data = $profile?->logoData;
+        $mimeType = $profile?->logoMimeType;
+
+        abort_unless(
+            is_string($data)
+                && strlen($data) <= 600_000
+                && is_string($mimeType)
+                && in_array($mimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
+                && preg_match('/^[A-Za-z0-9+\/]*={0,2}$/D', $data) === 1,
+            404,
+        );
+
+        $decoded = base64_decode($data, true);
+        abort_unless(is_string($decoded), 404);
+
+        $etag = '"'.hash('sha256', $data).'"';
+        $headers = [
+            'Cache-Control' => 'private, max-age=60',
+            'ETag' => $etag,
+            'X-Content-Type-Options' => 'nosniff',
+        ];
+
+        if ($request->header('If-None-Match') === $etag) {
+            return response('', 304, $headers);
+        }
+
+        return response($decoded, 200, [...$headers, 'Content-Type' => $mimeType]);
     }
 
     public function update(Request $request, CompanyProfileMatrixService $service): JsonResponse

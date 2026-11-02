@@ -62,6 +62,8 @@ class WhatsAppBusinessSettingsTest extends TestCase
         });
         $migration = require base_path('database/migrations/2026_10_28_080020_create_whatsapp_business_integrations_table.php');
         $migration->up();
+        $messageStatusMigration = require base_path('database/migrations/2026_10_31_000001_create_whatsapp_test_message_statuses_table.php');
+        $messageStatusMigration->up();
 
         DB::table('AccountBook')->insert(['id' => 'company-a', 'name' => 'Atlas', 'code' => 'AT', 'baseCurrency' => 'MYR', 'active' => true]);
         DB::table('User')->insert([
@@ -163,6 +165,12 @@ class WhatsAppBusinessSettingsTest extends TestCase
             'phoneNumberId' => '9876543210', 'recipientPhone' => '+60112223333',
             'templateName' => 'hello_world', 'templateLanguage' => 'en_US',
         ])->assertRedirect()->assertSessionHas('success');
+
+        $this->assertDatabaseHas('WhatsAppTestMessageStatus', [
+            'accountBookId' => 'company-a', 'phoneNumberId' => '9876543210',
+            'recipientPhone' => '60112223333', 'templateName' => 'hello_world',
+            'templateLanguage' => 'en_US', 'providerMessageId' => 'wamid.test-001', 'status' => 'ACCEPTED',
+        ]);
 
         Http::assertSent(fn ($request): bool => $request->url() === 'https://graph.facebook.com/v22.0/9876543210/messages'
             && $request['to'] === '60112223333' && $request['type'] === 'template'

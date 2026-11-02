@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Link, useForm } from '@inertiajs/vue3';
+import { Link, router, useForm } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 type PhoneNumber = {
@@ -8,8 +9,11 @@ type PhoneNumber = {
     verifiedName: string;
     qualityRating: string;
     status: string;
+    codeVerificationStatus: string;
     isAdded: boolean;
 };
+
+type ApprovedTemplate = { name: string; language: string; category: string };
 
 const props = defineProps<{
     integration: null | {
@@ -23,6 +27,18 @@ const props = defineProps<{
     webhook: { callbackUrl: string; configured: boolean };
     defaultGraphVersion: string;
     senderLines: { id: string; phoneNumberId: string; displayPhoneNumber: string; isActive: boolean }[];
+    testMessages: {
+        id: string;
+        phoneNumberId: string;
+        recipientPhone: string;
+        templateName: string;
+        templateLanguage: string;
+        providerMessageId: string | null;
+        status: string;
+        providerErrorCode: string | null;
+        providerError: string | null;
+        createdAt: string;
+    }[];
 }>();
 
 const connectForm = useForm({
@@ -34,9 +50,23 @@ const connectForm = useForm({
 const testForm = useForm({
     phoneNumberId: props.integration?.phoneNumbers?.[0]?.id ?? '',
     recipientPhone: '',
-    templateName: 'hello_world',
+    templateName: '',
     templateLanguage: 'en_US',
 });
+
+const approvedTemplates = ref<ApprovedTemplate[]>([]);
+const templatesLoading = ref(false);
+const templatesError = ref('');
+const selectedTemplateKey = ref('');
+const webhookHasPublicUrl = computed(() => {
+    try {
+        const url = new URL(props.webhook.callbackUrl);
+        return url.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname);
+    } catch {
+        return false;
+    }
+});
+const webhookCanTrackDelivery = computed(() => props.webhook.configured && webhookHasPublicUrl.value);
 
 const lineForm = useForm({ phoneNumberId: '', assignedStaffId: '', targetPackageName: '' });
 
@@ -49,6 +79,50 @@ function connect(): void {
 
 function sendTestMessage(): void {
     testForm.post('/settings/whatsapp-business/test-message', { preserveScroll: true });
+}
+
+async function loadApprovedTemplates(): Promise<void> {
+    templatesLoading.value = true;
+    templatesError.value = '';
+
+    try {
+        const response = await fetch('/settings/whatsapp-business/templates', {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
+        const result = await response.json() as { templates?: ApprovedTemplate[]; message?: string };
+
+        if (!response.ok) throw new Error(result.message || 'Meta could not load approved templates.');
+
+        approvedTemplates.value = result.templates ?? [];
+        if (!approvedTemplates.value.length) templatesError.value = 'Meta did not return any approved templates for this WhatsApp Business Account.';
+    } catch (error) {
+        templatesError.value = error instanceof Error ? error.message : 'Could not load templates from Meta.';
+    } finally {
+        templatesLoading.value = false;
+    }
+}
+
+function applySelectedTemplate(): void {
+    const template = approvedTemplates.value.find((item) => `${item.name}::${item.language}` === selectedTemplateKey.value);
+    if (!template) return;
+    testForm.templateName = template.name;
+    testForm.templateLanguage = template.language;
+}
+
+function refreshTestStatuses(): void {
+    router.reload({ only: ['testMessages'], preserveScroll: true });
+}
+
+function testStatusLabel(status: string): string {
+    return ({
+        ACCEPTED: webhookCanTrackDelivery.value ? 'Accepted by Meta · awaiting delivery status' : 'Accepted by Meta · delivery status unavailable',
+        QUEUED: 'Queued by Meta',
+        SENT: 'Sent by WhatsApp',
+        DELIVERED: 'Delivered to WhatsApp',
+        READ: 'Read',
+        FAILED: 'Failed to deliver',
+    } as Record<string, string>)[status] ?? status.replaceAll('_', ' ').toLowerCase();
 }
 
 function addSenderLine(phone: PhoneNumber): void {
@@ -109,7 +183,7 @@ function addSenderLine(phone: PhoneNumber): void {
                     <div v-for="phone in integration.phoneNumbers" :key="phone.id" class="flex flex-wrap items-center justify-between gap-3 p-4">
                         <div class="min-w-0">
                             <p class="font-semibold text-slate-900">{{ phone.displayPhoneNumber || 'WhatsApp number' }} <span v-if="phone.verifiedName" class="font-normal text-slate-500">· {{ phone.verifiedName }}</span></p>
-                            <p class="mt-1 text-xs text-slate-500">Phone number ID {{ phone.id }}<span v-if="phone.qualityRating"> · Quality {{ phone.qualityRating }}</span><span v-if="phone.status"> · {{ phone.status }}</span></p>
+                            <p class="mt-1 text-xs text-slate-500">Phone number ID {{ phone.id }}<span v-if="phone.qualityRating"> · Quality {{ phone.qualityRating }}</span><span v-if="phone.status"> · Connection {{ phone.status.replaceAll('_', ' ').toLowerCase() }}</span><span v-if="phone.codeVerificationStatus && phone.status.toUpperCase() !== 'CONNECTED'"> · Phone-code verification {{ phone.codeVerificationStatus.replaceAll('_', ' ').toLowerCase() }}</span></p>
                         </div>
                         <button v-if="!phone.isAdded" type="button" :disabled="lineForm.processing" class="rounded-lg border border-atlas-200 px-3 py-2 text-sm font-semibold text-atlas-700 hover:bg-atlas-50 disabled:opacity-50" @click="addSenderLine(phone)">Add to MyAtlas</button>
                         <span v-else class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">Added to MyAtlas</span>
@@ -122,8 +196,21 @@ function addSenderLine(phone: PhoneNumber): void {
 
             <section v-if="integration?.connected && integration.phoneNumbers.length" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                 <h2 class="text-lg font-semibold">Send a test message</h2>
-                <p class="mt-1 max-w-3xl text-sm leading-6 text-slate-600">This sends a real WhatsApp message to the number you enter. Use a Meta-approved message template; Meta’s sample template is <code class="rounded bg-slate-100 px-1">hello_world</code> in <code class="rounded bg-slate-100 px-1">en_US</code>.</p>
+                <p class="mt-1 max-w-3xl text-sm leading-6 text-slate-600">This sends a real WhatsApp message to the number you enter. For a business sender, enter a template approved for this WhatsApp Business Account and its exact language code. Meta’s <code class="rounded bg-slate-100 px-1">hello_world</code> sample works only with Meta public test numbers.</p>
                 <form class="mt-5 grid gap-4 sm:grid-cols-2" @submit.prevent="sendTestMessage">
+                    <div class="sm:col-span-2">
+                        <button type="button" :disabled="templatesLoading" class="rounded-lg border border-atlas-200 px-3 py-2 text-sm font-semibold text-atlas-700 hover:bg-atlas-50 disabled:opacity-50" @click="loadApprovedTemplates">
+                            {{ templatesLoading ? 'Loading templates…' : 'Load approved templates from Meta' }}
+                        </button>
+                        <p v-if="approvedTemplates.length" class="mt-2 text-xs text-slate-500">Choose a template to fill its exact Meta language code.</p>
+                        <p v-if="templatesError" role="alert" class="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{{ templatesError }}</p>
+                        <label v-if="approvedTemplates.length" class="mt-3 block text-sm font-medium text-slate-700">Available approved template
+                            <select v-model="selectedTemplateKey" class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5" @change="applySelectedTemplate">
+                                <option value="">Select a template and language</option>
+                                <option v-for="template in approvedTemplates" :key="`${template.name}::${template.language}`" :value="`${template.name}::${template.language}`">{{ template.name }} · {{ template.language }}{{ template.category ? ` · ${template.category}` : '' }}</option>
+                            </select>
+                        </label>
+                    </div>
                     <label class="text-sm font-medium text-slate-700">Send from *
                         <select v-model="testForm.phoneNumberId" required class="mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
                             <option v-for="phone in integration.phoneNumbers" :key="phone.id" :value="phone.id">{{ phone.displayPhoneNumber }} · {{ phone.id }}</option>
@@ -133,10 +220,11 @@ function addSenderLine(phone: PhoneNumber): void {
                         <input v-model="testForm.recipientPhone" required inputmode="tel" pattern="\+?[1-9][0-9]{7,14}" placeholder="+60123456789" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
                     </label>
                     <label class="text-sm font-medium text-slate-700">Approved template name *
-                        <input v-model="testForm.templateName" required pattern="[a-z0-9_]{2,512}" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                        <input v-model="testForm.templateName" required pattern="[a-z0-9_]{2,512}" placeholder="e.g. booking_confirmation" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                        <span class="mt-1 block text-xs font-normal text-slate-500">You can enter these manually, or load the approved template above to use Meta’s exact language code.</span>
                     </label>
                     <label class="text-sm font-medium text-slate-700">Template language code *
-                        <input v-model="testForm.templateLanguage" required pattern="[a-z]{2,3}_[A-Z]{2,4}" placeholder="en_US" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                        <input v-model="testForm.templateLanguage" required pattern="[a-z]{2,3}(_[A-Z]{2,4})?" placeholder="en or en_US" class="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2.5">
                     </label>
                     <div class="sm:col-span-2">
                         <p v-if="testForm.errors.testMessage || testForm.errors.connection || testForm.errors.phoneNumberId || testForm.errors.recipientPhone || testForm.errors.templateName || testForm.errors.templateLanguage" role="alert" class="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
@@ -147,6 +235,28 @@ function addSenderLine(phone: PhoneNumber): void {
                         </button>
                     </div>
                 </form>
+                <div v-if="testMessages.length" class="mt-6 border-t border-slate-200 pt-5">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h3 class="font-semibold text-slate-900">Recent test message status</h3>
+                            <p class="mt-1 text-xs text-slate-500">Delivery updates arrive through Meta’s configured WhatsApp webhook.</p>
+                        </div>
+                        <button type="button" class="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="refreshTestStatuses">Refresh status</button>
+                    </div>
+                    <p v-if="!webhookCanTrackDelivery" role="status" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        MyAtlas cannot receive delivery updates yet. The callback needs a public HTTPS address, a Meta app secret and a webhook verification token. Subscribe the Meta app to the <code>messages</code> field for this WhatsApp Business Account. Meta accepting a test message does not confirm delivery.
+                    </p>
+                    <div class="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                        <div v-for="attempt in testMessages" :key="attempt.id" class="flex flex-wrap items-start justify-between gap-3 p-3 text-sm">
+                            <div class="min-w-0">
+                                <p class="font-medium text-slate-900">{{ attempt.templateName }} · {{ attempt.templateLanguage }} → +{{ attempt.recipientPhone }}</p>
+                                <p class="mt-1 break-all text-xs text-slate-500">{{ attempt.providerMessageId || 'No Meta message ID' }} · {{ new Date(attempt.createdAt).toLocaleString() }}</p>
+                                <p v-if="attempt.providerError" class="mt-2 text-xs text-rose-700">{{ attempt.providerErrorCode ? `Meta ${attempt.providerErrorCode}: ` : '' }}{{ attempt.providerError }}</p>
+                            </div>
+                            <span class="rounded-full px-3 py-1 text-xs font-semibold" :class="attempt.status === 'DELIVERED' || attempt.status === 'READ' ? 'bg-emerald-50 text-emerald-800' : attempt.status === 'FAILED' ? 'bg-rose-50 text-rose-800' : 'bg-amber-50 text-amber-900'">{{ testStatusLabel(attempt.status) }}</span>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section class="rounded-2xl border border-slate-200 bg-slate-50 p-5 sm:p-6">

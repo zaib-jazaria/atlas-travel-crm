@@ -56,7 +56,7 @@ class ModuleController extends Controller
         $role = $request->attributes->get('atlas.role');
         $data['resources'] = Cache::remember(
             "atlas:module-counts:{$company->id}:{$request->user()->id}:{$role}:{$module}",
-            now()->addSeconds(15),
+            now()->addMinute(),
             function () use ($request, $company, $role, $module): array {
                 $resources = [];
                 foreach (AtlasResources::MODULES[$module] as $key => $definition) {
