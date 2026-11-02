@@ -56,7 +56,7 @@ const form = useForm({
     logo: null as File | null,
     removeLogo: false,
 });
-const logoData = computed(() => (page.props.atlas as { branding: { logoData: string | null } }).branding?.logoData);
+const logoUrl = computed(() => (page.props.atlas as { branding: { logoUrl: string | null } }).branding?.logoUrl);
 const errors = computed(() => Object.values(form.errors));
 function selectLogo(event: Event) {
     form.logo = (event.target as HTMLInputElement).files?.[0] ?? null;
@@ -92,7 +92,7 @@ const inputClass = 'mt-1.5 block w-full rounded-lg border border-slate-300 bg-wh
                         <label class="text-sm font-medium">Fax<input v-model="form.fax" :disabled="!canManage" maxlength="40" :class="inputClass"></label>
                         <label class="text-sm font-medium">Email address<input v-model="form.email" :disabled="!canManage" type="email" maxlength="160" :class="inputClass"></label>
                         <label class="text-sm font-medium">Website<input v-model="form.website" :disabled="!canManage" type="url" maxlength="200" placeholder="https://" :class="inputClass"></label>
-                        <label class="text-sm font-medium md:col-span-2">Company logo<input ref="logoInput" :disabled="!canManage" type="file" accept="image/png,image/jpeg,image/webp" class="mt-2 block w-full text-sm text-slate-600 file:mr-4 file:rounded-lg file:border-0 file:bg-atlas-50 file:px-4 file:py-2 file:font-medium file:text-atlas-700 hover:file:bg-atlas-100" @change="selectLogo"><span class="mt-1 block text-xs text-slate-500">PNG, JPG or WebP, up to 450 KB.</span><img v-if="logoData && !form.removeLogo" :src="logoData" alt="Current company logo" class="mt-3 h-16 max-w-48 rounded-lg border border-slate-200 bg-white object-contain p-2"><span v-if="form.logo" class="mt-2 block text-xs text-slate-600">Selected: {{ form.logo.name }}</span><label v-if="logoData && canManage" class="mt-2 inline-flex items-center gap-2 text-xs font-normal text-slate-600"><input v-model="form.removeLogo" type="checkbox" class="size-4 rounded border-slate-300 accent-atlas-600">Remove current logo</label></label>
+                        <label class="text-sm font-medium md:col-span-2">Company logo<input ref="logoInput" :disabled="!canManage" type="file" accept="image/png,image/jpeg,image/webp" class="mt-2 block w-full text-sm text-slate-600 file:mr-4 file:rounded-lg file:border-0 file:bg-atlas-50 file:px-4 file:py-2 file:font-medium file:text-atlas-700 hover:file:bg-atlas-100" @change="selectLogo"><span class="mt-1 block text-xs text-slate-500">PNG, JPG or WebP, up to 450 KB.</span><img v-if="logoUrl && !form.removeLogo" :src="logoUrl" alt="Current company logo" class="mt-3 h-16 max-w-48 rounded-lg border border-slate-200 bg-white object-contain p-2" @error="($event.target as HTMLImageElement).style.display = 'none'"><span v-if="form.logo" class="mt-2 block text-xs text-slate-600">Selected: {{ form.logo.name }}</span><label v-if="logoUrl && canManage" class="mt-2 inline-flex items-center gap-2 text-xs font-normal text-slate-600"><input v-model="form.removeLogo" type="checkbox" class="size-4 rounded border-slate-300 accent-atlas-600">Remove current logo</label></label>
                         <label class="text-sm font-medium md:col-span-2">Notes<textarea v-model="form.remark" :disabled="!canManage" rows="3" maxlength="1000" :class="inputClass"></textarea></label>
                     </div>
                 </section>

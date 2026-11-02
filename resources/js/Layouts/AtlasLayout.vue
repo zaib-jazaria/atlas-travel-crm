@@ -10,6 +10,10 @@ import type { SharedPageProps } from '../types';
 const props = defineProps<{ fullScreen?: boolean }>();
 const page = usePage<SharedPageProps>();
 const company = computed(() => page.props.atlas.company);
+const companyLogoFailed = ref(false);
+const profilePhotoFailed = ref(false);
+watch(() => page.props.atlas.branding?.logoUrl, () => { companyLogoFailed.value = false; });
+watch(() => page.props.auth.user?.photoUrl, () => { profilePhotoFailed.value = false; });
 const attendanceClock = computed(() => page.props.attendanceWidget);
 const attendanceClockForm = useForm({ mode: 'WORK' });
 const attendanceClockError = ref('');
@@ -406,9 +410,9 @@ function switchCompany(event: Event) {
             </Link>
 
             <div class="mb-4 flex min-h-[108px] items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
-                <img v-if="page.props.atlas.branding?.logoData" :src="page.props.atlas.branding.logoData" :alt="`${company?.name ?? 'Company'} logo`" class="size-20 shrink-0 rounded-lg bg-white object-contain">
+                <img v-if="page.props.atlas.branding?.logoUrl && !companyLogoFailed" :src="page.props.atlas.branding.logoUrl" :alt="`${company?.name ?? 'Company'} logo`" class="size-20 shrink-0 rounded-lg bg-white object-contain" @error="companyLogoFailed = true">
                 <span v-else class="grid size-20 shrink-0 place-items-center rounded-lg bg-atlas-600 text-lg font-bold text-slate-900">{{ company?.name?.slice(0, 1) }}</span>
-                <span class="min-w-0"><span class="block text-[11px] font-semibold uppercase leading-tight text-slate-900">{{ company?.name }}</span><span class="mt-1 block text-[10px] text-slate-500">{{ company?.code }} · {{ company?.baseCurrency }}</span></span>
+                <span class="min-w-0"><span class="block text-[11px] font-semibold uppercase leading-tight text-slate-900">{{ company?.name }}</span></span>
             </div>
 
             <label v-if="page.props.atlas.companies.length > 1" class="mb-4 px-2 text-[10px] font-medium uppercase tracking-wider text-slate-500">
@@ -473,7 +477,7 @@ function switchCompany(event: Event) {
 
             <div class="mt-5 flex items-center justify-between border-t border-slate-200 pt-4 lg:mt-auto">
                 <div class="flex min-w-0 items-center gap-3">
-                    <img v-if="page.props.auth.user?.photoData" :src="page.props.auth.user.photoData" alt="" class="size-9 rounded-full object-cover">
+                    <img v-if="page.props.auth.user?.photoUrl && !profilePhotoFailed" :src="page.props.auth.user.photoUrl" alt="" class="size-9 rounded-full object-cover" @error="profilePhotoFailed = true">
                     <span v-else class="grid size-9 place-items-center rounded-full bg-slate-100 text-sm font-semibold">{{ page.props.auth.user?.name?.slice(0, 1) }}</span>
                     <span class="min-w-0">
                         <span class="block truncate text-sm font-medium">{{ page.props.auth.user?.name }}</span>
@@ -522,7 +526,7 @@ function switchCompany(event: Event) {
             </div>
             <div :class="props.fullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'p-5 sm:p-7 xl:px-10 xl:py-8'"><template v-if="!props.fullScreen"><CustomerFeatureTabs /><SupplierFeatureTabs /></template><slot /></div>
         </main>
-        <AssistantDrawer v-if="currentPath !== '/today'" :enabled="page.props.atlas.assistantEnabled" />
+        <AssistantDrawer v-if="currentPath !== '/today'" :enabled="page.props.atlas.assistantEnabled" :show-trigger="false" />
     </div>
 </template>
 

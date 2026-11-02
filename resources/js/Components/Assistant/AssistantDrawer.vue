@@ -33,7 +33,7 @@ const payrollLabels: Record<string, string> = { grossWages: 'Gross wages', epfEm
 type ClaimOptions = { employees: Array<{ id: string; fullName: string; employeeNo: string }>; categories: string[]; receipt_required: boolean; mileage_enabled: boolean; mileage_category: string | null; mileage_rate: number | null; custom_fields: Array<{ name: string; type: string; required?: boolean }> };
 type LeaveOptions = { employees: Array<{ id: string; fullName: string; employeeNo: string }>; policies: string[]; reason_required: boolean };
 
-const props = defineProps<{ enabled: boolean; workspaceMode?: boolean; workspaceTitle?: string; workspaceSubtitle?: string }>();
+const props = defineProps<{ enabled: boolean; workspaceMode?: boolean; showTrigger?: boolean; workspaceTitle?: string; workspaceSubtitle?: string }>();
 const open = ref(Boolean(props.workspaceMode));
 const loading = ref(false);
 const sending = ref(false);
@@ -705,7 +705,7 @@ onMounted(() => {
 });
 </script>
 <template>
-    <button v-if="!props.workspaceMode" ref="triggerButton" type="button" class="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-atlas-700 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-atlas-800 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2" aria-label="Open myAtlas Assistant" @click="openDrawer">
+    <button v-if="!props.workspaceMode && props.showTrigger !== false" ref="triggerButton" type="button" class="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-atlas-700 px-4 py-3 text-sm font-semibold text-white shadow-lg transition hover:bg-atlas-800 focus:outline-none focus:ring-2 focus:ring-atlas-500 focus:ring-offset-2" aria-label="Open myAtlas Assistant" @click="openDrawer">
         <span aria-hidden="true">✦</span><span>myAtlas Assistant</span>
     </button>
     <Teleport to="body" :disabled="props.workspaceMode">

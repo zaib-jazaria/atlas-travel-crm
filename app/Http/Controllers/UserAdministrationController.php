@@ -8,6 +8,7 @@ use App\Support\AccessPermissions;
 use App\Support\AdministrationAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -20,6 +21,38 @@ use Inertia\Response;
 
 class UserAdministrationController extends Controller
 {
+    public function photo(Request $request): HttpResponse
+    {
+        $user = $request->user();
+        $data = $user?->photoData;
+        $mimeType = $user?->photoMimeType;
+
+        abort_unless(
+            is_string($data)
+                && strlen($data) <= 1_400_000
+                && is_string($mimeType)
+                && in_array($mimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
+                && preg_match('/^[A-Za-z0-9+\/]*={0,2}$/D', $data) === 1,
+            404,
+        );
+
+        $etag = '"'.hash('sha256', $data).'"';
+        $headers = [
+            'Cache-Control' => 'private, max-age=31536000, immutable',
+            'ETag' => $etag,
+            'X-Content-Type-Options' => 'nosniff',
+        ];
+
+        if ($request->header('If-None-Match') === $etag) {
+            return response('', 304, $headers);
+        }
+
+        $decoded = base64_decode($data, true);
+        abort_unless(is_string($decoded), 404);
+
+        return response($decoded, 200, [...$headers, 'Content-Type' => $mimeType]);
+    }
+
     public function index(Request $request): Response
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.view');
