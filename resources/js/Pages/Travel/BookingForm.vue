@@ -344,14 +344,14 @@ function submitConfirmation(): void {
                                 <label for="customer-name" class="text-xs font-medium text-slate-600">Lead traveller name <span class="text-rose-600">*</span>
                                     <input id="customer-name" v-model="form.customerName" required minlength="2" maxlength="160" autocomplete="name" placeholder="Full name" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
                                 </label>
-                                <label for="customer-email" class="text-xs font-medium text-slate-600">Email address
-                                    <input id="customer-email" v-model="form.customerEmail" type="email" maxlength="255" autocomplete="email" placeholder="traveler@example.com" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
-                                    <span class="mt-1 block text-[11px] font-normal text-slate-400">Optional</span>
-                                </label>
                                 <label for="customer-phone" class="text-xs font-medium text-slate-600">WhatsApp / phone <span v-if="!booking" class="text-rose-600">*</span>
                                     <input id="customer-phone" v-model="form.customerPhone" type="tel" maxlength="40" autocomplete="tel" placeholder="+60..." :required="!booking" :disabled="isReadOnly" :aria-invalid="Boolean(form.errors.customerPhone)" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
                                     <span v-if="form.errors.customerPhone" class="mt-1 block text-[11px] font-normal text-rose-600">{{ form.errors.customerPhone }}</span>
                                     <span v-else class="mt-1 block text-[11px] font-normal text-slate-400">{{ booking ? 'Optional' : 'Required for a new booking' }}</span>
+                                </label>
+                                <label for="customer-email" class="text-xs font-medium text-slate-600">Email address
+                                    <input id="customer-email" v-model="form.customerEmail" type="email" maxlength="255" autocomplete="email" placeholder="traveler@example.com" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    <span class="mt-1 block text-[11px] font-normal text-slate-400">Optional</span>
                                 </label>
                                 <label for="related-enquiry" class="text-xs font-medium text-slate-600">Related enquiry
                                     <select id="related-enquiry" v-model="form.enquiryId" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
