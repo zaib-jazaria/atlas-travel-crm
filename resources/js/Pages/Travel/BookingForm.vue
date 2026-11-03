@@ -23,7 +23,9 @@ const props = defineProps<{
 
 const page = usePage();
 const closeTravelForm = inject<() => void>('closeTravelForm');
-const quoteUrl = computed(() => (page.props.flash as { quoteUrl?: string } | undefined)?.quoteUrl ?? '');
+const generatedQuoteUrl = ref('');
+const quoteUrl = computed(() => generatedQuoteUrl.value || (page.props.flash as { quoteUrl?: string } | undefined)?.quoteUrl || '');
+const generatingQuoteLink = ref(false);
 const steps = ['Customer', 'Departure', 'Passengers & pricing', 'Review'];
 const activeStep = ref(0);
 const packageSearch = ref(props.initialPackageSearch);
@@ -220,6 +222,18 @@ function validateStep(): boolean {
     }
 
     return true;
+}
+
+function generateQuoteLink(): void {
+    if (!props.booking || generatingQuoteLink.value) return;
+    generatingQuoteLink.value = true;
+    router.post(`/travel/bookings/${props.booking.id}/quote-link`, {}, {
+        preserveScroll: true,
+        onSuccess: (response) => {
+            generatedQuoteUrl.value = (response.props.flash as { quoteUrl?: string } | undefined)?.quoteUrl ?? '';
+        },
+        onFinish: () => { generatingQuoteLink.value = false; },
+    });
 }
 
 function continueStep(): void {
@@ -478,7 +492,7 @@ function submitConfirmation(): void {
                             <div v-if="booking?.status === 'QUOTED'" class="mt-4 rounded-xl border border-atlas-100 bg-atlas-50 p-4">
                                 <h3 class="text-sm font-semibold text-slate-800">Customer quote acceptance</h3>
                                 <p class="mt-1 text-xs leading-5 text-slate-600">Generate a seven-day acceptance link to this quotation snapshot. Saving changes supersedes earlier links.</p>
-                                <button type="button" class="mt-3 rounded-lg bg-atlas-600 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="router.post(`/travel/bookings/${booking.id}/quote-link`)">Generate new link</button>
+                                <button type="button" :disabled="generatingQuoteLink" class="mt-3 rounded-lg bg-atlas-600 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:cursor-wait disabled:opacity-60" @click="generateQuoteLink">{{ generatingQuoteLink ? 'Generating link…' : 'Generate new link' }}</button>
                                 <a v-if="quoteUrl" :href="quoteUrl" target="_blank" rel="noopener noreferrer" class="mt-3 block break-all text-xs font-medium text-atlas-700 underline">{{ quoteUrl }}</a>
                             </div>
                             <div v-if="booking?.status === 'CONFIRMED'" class="mt-4 rounded-xl border border-slate-200 p-4"><p class="text-sm font-semibold text-slate-800">{{ booking.financeInvoiceNumber ? `Finance invoice ${booking.financeInvoiceNumber}` : 'Finance invoice pending' }}</p><p v-if="booking.financeSyncError" class="mt-1 text-xs text-rose-700">{{ booking.financeSyncError }}</p><button v-if="canRetryInvoice && !booking.financeInvoiceId" type="button" class="mt-2 text-xs font-semibold text-atlas-700 hover:underline" @click="router.post(`/travel/bookings/${booking.id}/retry-invoice`)">Retry invoice sync</button><Link :href="`/travel/bookings/${booking.id}/passengers`" class="mt-3 inline-flex text-xs font-semibold text-atlas-700 hover:underline">Manage passengers and rooming →</Link></div>
