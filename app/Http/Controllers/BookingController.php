@@ -30,7 +30,7 @@ class BookingController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $this->authorizeWrite($request);
-        $data = $this->validated($request);
+        $data = $this->validated($request, requireCustomerPhone: true);
         $this->quotations->create($request->attributes->get('atlas.company')->id, $request->user()->id,
             $request->attributes->get('atlas.role'), $data);
 
@@ -98,9 +98,9 @@ class BookingController extends Controller
         return $query->firstOrFail();
     }
 
-    private function validated(Request $request): array
+    private function validated(Request $request, bool $requireCustomerPhone = false): array
     {
-        return $this->quotations->validate($request->all());
+        return $this->quotations->validate($request->all(), $requireCustomerPhone);
     }
 
     private function authorizeWrite(Request $request): void

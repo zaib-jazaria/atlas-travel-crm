@@ -9,7 +9,7 @@ use Illuminate\Validation\ValidationException;
 final class BookingQuotationService
 {
     /** @return array<string, mixed> */
-    public function validate(array $input): array
+    public function validate(array $input, bool $requireCustomerPhone = false): array
     {
         // Keep accepting legacy assistant/API payloads that only send `travelers`.
         $input['adults'] ??= $input['travelers'] ?? 1;
@@ -37,7 +37,7 @@ final class BookingQuotationService
         $input['adultUnitPrice'] ??= $input['sellUnitPrice'] ?? null;
         $data = validator($input, [
             'customerName' => ['required', 'string', 'min:2', 'max:160'], 'customerEmail' => ['nullable', 'email', 'max:255'],
-            'customerPhone' => ['nullable', 'string', 'max:40'], 'packageId' => ['required', 'uuid'],
+            'customerPhone' => [$requireCustomerPhone ? 'required' : 'nullable', 'string', 'max:40'], 'packageId' => ['required', 'uuid'],
             'departureId' => ['nullable', 'uuid'], 'departureDate' => ['nullable', 'date_format:Y-m-d'], 'enquiryId' => ['nullable', 'uuid'],
             'adults' => ['required', 'integer', 'between:0,50'], 'childrenWithBed' => ['required', 'integer', 'between:0,50'],
             'childrenWithoutBed' => ['required', 'integer', 'between:0,50'], 'single' => ['required', 'integer', 'between:0,50'],
