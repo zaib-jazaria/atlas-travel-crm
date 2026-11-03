@@ -4,6 +4,7 @@ import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed, ref } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { generateRequestId } from '../../requestId';
 
 type Receipt = { id: string; customerId?: string; remaining?: number; financePaymentId: string; paymentNumber: string; amount: string; date: string; method: string; proofFileName: string | null; customerName: string; bookingReference?: string };
 const props = defineProps<{ receipts: Receipt[]; deposits: Receipt[]; invoices: { id: string; customerId: string; reference: string; invoiceNumber: string; balance: string; customerName: string }[]; initialBookingId: string; canRecord: boolean; canAllocate: boolean }>();
@@ -14,8 +15,7 @@ const today = () => {
     const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
     return `${values.year}-${values.month}-${values.day}`;
 };
-const newRequestId = () => crypto.randomUUID();
-const form = useForm({ requestId: newRequestId(), bookingId: props.initialBookingId, customerName: '', customerEmail: '', customerPhone: '', date: today(), amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
+const form = useForm({ requestId: generateRequestId(), bookingId: props.initialBookingId, customerName: '', customerEmail: '', customerPhone: '', date: today(), amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
 const uploadKey = ref(0);
 const allocation = useForm({ bookingId: '', amount: '' });
 const selectedDepositId = ref<string | null>(null);
@@ -23,7 +23,7 @@ const selectedDeposit = computed(() => props.deposits.find((item) => item.id ===
 const eligibleInvoices = computed(() => props.invoices.filter((item) => item.customerId === selectedDeposit.value?.customerId));
 function submit() {
     const path = mode.value === 'deposit' ? '/travel/payments/deposits' : `/travel/payments/bookings/${form.bookingId}`;
-    form.post(path, { forceFormData: true, onSuccess: () => { showReceiptForm.value = false; form.reset(); form.requestId = newRequestId(); form.date = today(); uploadKey.value++; } });
+    form.post(path, { forceFormData: true, onSuccess: () => { showReceiptForm.value = false; form.reset(); form.requestId = generateRequestId(); form.date = today(); uploadKey.value++; } });
 }
 const selectedInvoice = () => props.invoices.find((item) => item.id === form.bookingId);
 function applyDeposit() { if (selectedDepositId.value) allocation.post(`/travel/payments/deposits/${selectedDepositId.value}/allocate`, { onSuccess: () => { selectedDepositId.value = null; allocation.reset(); } }); }

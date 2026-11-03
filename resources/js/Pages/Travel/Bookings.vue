@@ -6,6 +6,7 @@ import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import { confirmAction } from '../../confirmAction';
 import { displayDayMonthYear } from '../../dateFormat';
+import { generateRequestId } from '../../requestId';
 
 interface Booking {
     id: string;
@@ -67,9 +68,9 @@ const quoteForm = useForm({ customerEmail: '', customerPhone: '', channels: [] a
 const paymentDialogOpen = ref(false);
 const selectedPaymentBooking = ref<Booking | null>(null);
 const paymentUploadKey = ref(0);
-const paymentForm = useForm({ requestId: crypto.randomUUID(), date: '', amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
+const paymentForm = useForm({ requestId: generateRequestId(), date: '', amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
 const refundBooking = ref<Booking | null>(null);
-const refundForm = useForm({ requestId: crypto.randomUUID(), amount: '', reason: '' });
+const refundForm = useForm({ requestId: generateRequestId(), amount: '', reason: '' });
 function remainingRefundAmount(booking: Booking): number {
     const paidCents = Math.round(Number(booking.invoicePaid ?? 0) * 100);
     const approvedCents = Math.round((Number(booking.invoiceRefundedAmount ?? 0) + Number(booking.invoiceLegacyRefundedAmount ?? 0)) * 100);
@@ -222,7 +223,7 @@ function openPaymentDialog(booking: Booking) {
     selectedPaymentBooking.value = booking;
     paymentForm.reset();
     paymentForm.clearErrors();
-    paymentForm.requestId = crypto.randomUUID();
+    paymentForm.requestId = generateRequestId();
     paymentForm.date = todayInMalaysia();
     paymentForm.method = 'BANK';
     paymentDialogOpen.value = true;
@@ -232,7 +233,7 @@ function openRefundDialog(booking: Booking): void {
     refundBooking.value = booking;
     refundForm.reset();
     refundForm.clearErrors();
-    refundForm.requestId = crypto.randomUUID();
+    refundForm.requestId = generateRequestId();
 }
 
 function closeRefundDialog(): void {
@@ -268,7 +269,7 @@ function submitBookingPayment() {
             paymentDialogOpen.value = false;
             selectedPaymentBooking.value = null;
             paymentForm.reset();
-            paymentForm.requestId = crypto.randomUUID();
+            paymentForm.requestId = generateRequestId();
             paymentUploadKey.value++;
         },
     });
