@@ -140,13 +140,13 @@ function whatsappUrl(booking: Booking): string | null {
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
-function openSendDialog(booking: Booking) {
+function openSendDialog(booking: Booking, preferredChannel: 'whatsapp' | null = null) {
     selectedBooking.value = booking;
     quoteForm.reset();
     quoteForm.clearErrors();
     quoteForm.customerEmail = booking.travelerEmail ?? '';
     quoteForm.customerPhone = booking.travelerPhone ?? '';
-    quoteForm.channels = [];
+    quoteForm.channels = preferredChannel ? [preferredChannel] : [];
     acceptanceLink.value = '';
     copied.value = false;
     deliveryResult.value = { sent: [], failed: [] };
@@ -424,7 +424,8 @@ function closeAcceptedQuote() {
                                 <button v-if="bookingDetails.latestQuoteStatus === 'ACCEPTED'" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openAcceptedQuote(bookingDetails)">Accepted quotation PDF</button>
                                 <button v-if="bookingDetails.financeInvoiceId" type="button" class="rounded-lg border border-atlas-300 px-3 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50" @click="openInvoiceDialog(bookingDetails)">View / send invoice</button>
                                 <button v-if="bookingDetails.status === 'CONFIRMED' && bookingDetails.financeInvoiceId && canRefundBooking && remainingRefundAmount(bookingDetails) > 0" type="button" class="rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50" @click="openRefundDialog(bookingDetails)">Request refund</button>
-                                <a v-if="whatsappUrl(bookingDetails)" :href="whatsappUrl(bookingDetails) || undefined" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">Open WhatsApp</a>
+                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking && bookingDetails.travelerPhone" type="button" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" @click="openSendDialog(bookingDetails, 'whatsapp')">WhatsApp quote</button>
+                                <a v-if="bookingDetails.status !== 'QUOTED' && whatsappUrl(bookingDetails)" :href="whatsappUrl(bookingDetails) || undefined" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">Open WhatsApp</a>
                                 <button v-if="bookingDetails.status === 'CONFIRMED' && Number(bookingDetails.invoiceBalance || 0) > 0 && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openPaymentDialog(bookingDetails)">Record payment</button>
                                 <Link v-if="bookingDetails.status === 'CONFIRMED'" :href="`/travel/bookings/${bookingDetails.id}/passengers`" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Passengers</Link>
                                 <button v-if="bookingDetails.financeSyncError && canRetryInvoice" type="button" class="rounded-lg border border-rose-300 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50" @click="router.post(`/travel/bookings/${bookingDetails.id}/retry-invoice`, {}, { preserveScroll: true })">Retry invoice creation</button>
