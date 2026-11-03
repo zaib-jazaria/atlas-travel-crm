@@ -19,6 +19,7 @@ class PassengerController extends Controller
         Gate::authorize('manage-visa-pipeline');
         $companyId = $request->attributes->get('atlas.company')->id;
         $role = $request->attributes->get('atlas.role');
+        $grammar = DB::connection()->getQueryGrammar();
         $bookings = DB::table('TravelBooking as booking')
             ->join('TravelCustomer as customer', function ($join) use ($companyId): void {
                 $join->on('customer.id', '=', 'booking.customerId')->where('customer.accountBookId', '=', $companyId);
@@ -36,7 +37,7 @@ class PassengerController extends Controller
                 'booking.id', 'booking.reference', 'booking.travelers', 'customer.name as customerName',
                 'package.name as packageName', 'package.destination',
             ])
-            ->selectRaw('COALESCE(departure.departureDate, booking.requestedDepartureDate) as departureDate')
+            ->selectRaw('COALESCE('.$grammar->wrap('departure.departureDate').', '.$grammar->wrap('booking.requestedDepartureDate').') as '.$grammar->wrap('departureDate'))
             ->selectSub(DB::table('TravelPassenger')->selectRaw('COUNT(*)')
                 ->whereColumn('TravelPassenger.bookingId', 'booking.id'), 'passengerCount')
             ->orderByDesc('departureDate')->orderBy('booking.reference')
