@@ -31,7 +31,7 @@ async function remove(id: string) {
 
 <template>
     <AtlasLayout>
-        <div class="mx-auto max-w-5xl">
+        <div class="w-full">
             <Link href="/modules/travel/bookings" class="text-sm font-medium text-atlas-600">← Bookings</Link>
             <h1 class="mt-3 text-3xl font-semibold text-slate-950">Passengers · {{ booking.reference }}</h1>
             <p class="mt-1 text-sm text-slate-600">{{ passengers.length }} of {{ booking.travelers }} passenger records · {{ booking.status }}</p>
