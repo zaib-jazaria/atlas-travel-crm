@@ -402,11 +402,10 @@ function closeAcceptedQuote() {
                         </section>
                         <section>
                             <div class="mb-3 flex items-center justify-between"><h3 class="text-sm font-semibold text-slate-900">Invoice and payments</h3><span v-if="bookingDetails.invoiceStatus" class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{{ bookingDetails.invoiceStatus }}</span></div>
-                            <div v-if="bookingDetails.financeInvoiceId" class="grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-4">
+                            <div v-if="bookingDetails.financeInvoiceId" class="grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-3">
                                 <div><p class="text-xs text-slate-500">Invoice</p><p class="mt-1 font-semibold text-slate-900">{{ bookingDetails.invoiceNumber || 'Invoice issued' }}</p></div>
                                 <div><p class="text-xs text-slate-500">Invoice date / due</p><p class="mt-1 font-medium text-slate-900">{{ formatDate(bookingDetails.invoiceDate) }} / {{ formatDate(bookingDetails.invoiceDueDate) }}</p></div>
-                                <div><p class="text-xs text-slate-500">Total / paid</p><p class="mt-1 font-medium text-slate-900">{{ formatMoney(bookingDetails.invoiceTotal, bookingDetails.invoiceCurrency || 'RM') }} / {{ formatMoney(bookingDetails.invoicePaid, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
-                                <div><p class="text-xs text-slate-500">Balance</p><p class="mt-1 font-semibold text-slate-900">{{ formatMoney(bookingDetails.invoiceBalance, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
+                                <div><p class="text-xs text-slate-500">Invoice value</p><p class="mt-1 font-medium text-slate-900">{{ formatMoney(bookingDetails.invoiceTotal, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
                             </div>
                             <p v-else class="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">No finance invoice has been created for this booking yet.</p>
                             <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
@@ -417,7 +416,7 @@ function closeAcceptedQuote() {
                             </div>
                         </section>
                         <section>
-                            <h3 class="mb-3 text-sm font-semibold text-slate-900">Actions</h3>
+                            <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-slate-900">Actions</h3><p v-if="bookingDetails.financeInvoiceId" class="text-sm font-semibold text-slate-700">Balance: {{ formatMoney(bookingDetails.invoiceBalance, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
                             <div class="flex flex-wrap gap-2">
                                 <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openSendDialog(bookingDetails)">{{ bookingDetails.latestQuoteStatus === 'SENT' ? 'Resend quote link' : 'Send quote link' }}</button>
                                 <button v-if="bookingDetails.status === 'QUOTED' && canCreateBooking" type="button" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" @click="confirmBooking(bookingDetails)">Confirm booking</button>
