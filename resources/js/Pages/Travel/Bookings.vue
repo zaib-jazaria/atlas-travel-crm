@@ -35,7 +35,9 @@ interface Booking {
     invoiceStatus: string | null;
     invoiceCustomerName: string | null;
     invoiceRefundedAmount: string | null;
+    invoiceLegacyRefundedAmount: string | null;
     invoicePendingRefundAmount: string | null;
+    payments: Array<{ paymentNumber: string; amount: string; date: string; method: string; reference: string | null }>;
 }
 
 const props = defineProps<{
@@ -54,6 +56,7 @@ const acceptanceLink = ref('');
 const copied = ref(false);
 const sendDialogOpen = ref(false);
 const selectedBooking = ref<Booking | null>(null);
+const bookingDetails = ref<Booking | null>(null);
 const selectedAcceptedQuote = ref<Booking | null>(null);
 const acceptedQuotePreviewUrl = ref('');
 const deliveryResult = ref<{ sent: string[]; failed: string[] }>({ sent: [], failed: [] });
@@ -69,7 +72,7 @@ const refundBooking = ref<Booking | null>(null);
 const refundForm = useForm({ requestId: crypto.randomUUID(), amount: '', reason: '' });
 function remainingRefundAmount(booking: Booking): number {
     const paidCents = Math.round(Number(booking.invoicePaid ?? 0) * 100);
-    const approvedCents = Math.round(Number(booking.invoiceRefundedAmount ?? 0) * 100);
+    const approvedCents = Math.round((Number(booking.invoiceRefundedAmount ?? 0) + Number(booking.invoiceLegacyRefundedAmount ?? 0)) * 100);
     const pendingCents = Math.round(Number(booking.invoicePendingRefundAmount ?? 0) * 100);
     return Math.max(0, paidCents - approvedCents - pendingCents) / 100;
 }
@@ -119,6 +122,14 @@ const statusTone = (booking: Booking) => {
 
 function searchBookings() {
     router.get('/modules/travel/bookings', { search: query.value, attention: props.attention || undefined }, { preserveState: true, replace: true });
+}
+
+function openBookingDetails(booking: Booking) {
+    bookingDetails.value = booking;
+}
+
+function closeBookingDetails() {
+    bookingDetails.value = null;
 }
 
 function whatsappUrl(booking: Booking): string | null {
@@ -231,7 +242,7 @@ function closeRefundDialog(): void {
     refundForm.clearErrors();
 }
 
-function saveRefundDebitNote(): void {
+function saveRefundRequest(): void {
     if (!refundBooking.value) return;
     refundForm.post(`/travel/bookings/${refundBooking.value.id}/refunds`, {
         preserveScroll: true,
@@ -356,32 +367,74 @@ function closeAcceptedQuote() {
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <tr v-for="booking in bookings.data" :key="booking.id" class="align-middle hover:bg-slate-50/60">
-                            <td class="px-5 py-3"><Link v-if="canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="font-medium text-slate-700 hover:text-atlas-700">{{ booking.reference }}</Link><span v-else class="font-medium text-slate-700">{{ booking.reference }}</span><span class="mt-1 block text-xs text-slate-500">{{ booking.salesName || '—' }}</span></td>
+                            <td class="px-5 py-3"><button type="button" class="cursor-pointer font-medium text-atlas-700 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500" @click="openBookingDetails(booking)">{{ booking.reference }}</button><span class="mt-1 block text-xs text-slate-500">{{ booking.salesName || '—' }}</span></td>
                             <td class="px-4 py-3"><span class="block font-medium text-slate-700">{{ booking.travelerName }}</span><span class="mt-1 block text-xs text-slate-500">{{ booking.travelerPhone || booking.travelerEmail || 'No contact details' }}</span></td>
                             <td class="px-4 py-3"><span class="block font-medium text-slate-700">{{ booking.packageName }}</span><span class="mt-1 block text-xs text-slate-500">{{ formatDate(booking.departureDate) }} · {{ booking.travelers }} pax</span></td>
                             <td class="px-4 py-3"><span class="inline-flex min-w-24 flex-col items-center rounded-full px-2.5 py-1 text-xs font-medium leading-tight text-center" :class="statusTone(booking)"><template v-if="booking.latestQuoteStatus === 'LINK_READY'"><span>Quote link</span><span>ready</span></template><template v-else>{{ statusLabel(booking) }}</template></span><span v-if="booking.financeSyncError" class="mt-1 block text-xs text-rose-600" :title="booking.financeSyncError">Invoice needs attention</span></td>
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{{ formatMoney(booking.total) }}</td>
                             <td class="px-4 py-3"><template v-if="booking.financeInvoiceId"><span class="font-semibold text-slate-700">{{ booking.invoiceNumber || 'Invoice issued' }}</span><span class="mt-1 block text-xs text-slate-500">Due {{ formatDate(booking.invoiceDueDate) }}</span></template><span v-else class="text-slate-400">—</span></td>
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{{ formatMoney(booking.invoiceBalance) }}</td>
-                            <td class="px-5 py-3">
-                                <div class="flex flex-wrap items-center gap-1 text-[11px] font-medium text-atlas-700">
-                                    <button v-if="booking.status === 'QUOTED' && booking.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" @click="openSendDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" :aria-label="booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link'" :title="booking.latestQuoteStatus === 'SENT' ? 'Resend quote' : 'Acceptance link'"><ActionIcon name="link" /></button>
-                                    <button v-if="booking.status === 'QUOTED' && canCreateBooking" type="button" @click="confirmBooking(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" aria-label="Confirm booking" title="Confirm booking"><ActionIcon name="approve" /></button>
-                                    <Link v-if="booking.status === 'QUOTED' && canCreateBooking" :href="`/travel/bookings/${booking.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit quote" title="Edit quote"><ActionIcon name="edit" /></Link>
-                                    <button v-if="booking.latestQuoteStatus === 'ACCEPTED'" type="button" @click="openAcceptedQuote(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Accepted quote" title="Accepted quote"><ActionIcon name="document" /></button>
-                                    <button v-if="booking.financeInvoiceId" type="button" @click="openInvoiceDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Open invoice" title="Open invoice"><ActionIcon name="document" /></button>
-                                    <button v-if="booking.status === 'CONFIRMED' && booking.financeInvoiceId && canRefundBooking && remainingRefundAmount(booking) > 0" type="button" @click="openRefundDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 text-amber-700 hover:bg-amber-50 hover:text-amber-800" aria-label="Refund" title="Refund"><ActionIcon name="refund" /></button>
-                                    <a v-if="whatsappUrl(booking)" :href="whatsappUrl(booking) || undefined" target="_blank" rel="noopener noreferrer" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700" aria-label="WhatsApp" title="WhatsApp"><ActionIcon name="whatsapp" /></a>
-                                    <button v-if="booking.status === 'CONFIRMED' && Number(booking.invoiceBalance || 0) > 0 && canCreateBooking" type="button" @click="openPaymentDialog(booking)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Record payment" title="Record payment"><ActionIcon name="payment" /></button>
-                                    <Link v-if="booking.status === 'CONFIRMED'" :href="`/travel/bookings/${booking.id}/passengers`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Passengers" title="Passengers"><ActionIcon name="people" /></Link>
-                                    <button v-if="booking.financeSyncError && canRetryInvoice" type="button" @click="router.post(`/travel/bookings/${booking.id}/retry-invoice`, {}, { preserveScroll: true })" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Retry invoice" title="Retry invoice"><ActionIcon name="refresh" /></button>
-                                    <Link v-if="!booking.financeInvoiceId && booking.status !== 'QUOTED'" :href="`/travel/bookings/${booking.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit booking" title="Open booking"><ActionIcon name="edit" /></Link>
-                                </div>
-                            </td>
+                            <td class="px-5 py-3"><button type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-atlas-300 hover:bg-atlas-50 hover:text-atlas-800" @click="openBookingDetails(booking)">View details &amp; actions</button></td>
                         </tr>
                         <tr v-if="bookings.data.length === 0"><td colspan="8" class="px-5 py-14 text-center text-sm text-slate-500">No bookings or quotations match your search.</td></tr>
                     </tbody>
                 </table>
+            </div>
+
+            <div v-if="bookingDetails" class="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-3 sm:p-6" role="presentation" @click.self="closeBookingDetails">
+                <section class="my-auto flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="booking-details-title">
+                    <header class="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+                        <div><h2 id="booking-details-title" class="text-lg font-semibold text-slate-900">Booking {{ bookingDetails.reference }}</h2><p class="mt-1 text-sm text-slate-500">{{ bookingDetails.travelerName }} · {{ bookingDetails.packageName }}</p></div>
+                        <button type="button" aria-label="Close booking details" class="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200" @click="closeBookingDetails"><span aria-hidden="true" class="text-xl">×</span></button>
+                    </header>
+                    <div class="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5 sm:px-6">
+                        <section>
+                            <h3 class="mb-3 text-sm font-semibold text-slate-900">Booking details</h3>
+                            <dl class="grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-3">
+                                <div><dt class="text-xs text-slate-500">Status</dt><dd class="mt-1 font-medium text-slate-900">{{ statusLabel(bookingDetails) }}</dd></div>
+                                <div><dt class="text-xs text-slate-500">Traveler</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.travelerName }}</dd></div>
+                                <div><dt class="text-xs text-slate-500">Contact</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.travelerPhone || '—' }}<span class="block text-xs font-normal text-slate-600">{{ bookingDetails.travelerEmail || '—' }}</span></dd></div>
+                                <div><dt class="text-xs text-slate-500">Package</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.packageName }}</dd></div>
+                                <div><dt class="text-xs text-slate-500">Destination / departure</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.destination || '—' }} · {{ formatDate(bookingDetails.departureDate) }}</dd></div>
+                                <div><dt class="text-xs text-slate-500">Travelers / salesperson</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.travelers }} travelers · {{ bookingDetails.salesName || '—' }}</dd></div>
+                            </dl>
+                        </section>
+                        <section>
+                            <div class="mb-3 flex items-center justify-between"><h3 class="text-sm font-semibold text-slate-900">Invoice and payments</h3><span v-if="bookingDetails.invoiceStatus" class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">{{ bookingDetails.invoiceStatus }}</span></div>
+                            <div v-if="bookingDetails.financeInvoiceId" class="grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-4">
+                                <div><p class="text-xs text-slate-500">Invoice</p><p class="mt-1 font-semibold text-slate-900">{{ bookingDetails.invoiceNumber || 'Invoice issued' }}</p></div>
+                                <div><p class="text-xs text-slate-500">Invoice date / due</p><p class="mt-1 font-medium text-slate-900">{{ formatDate(bookingDetails.invoiceDate) }} / {{ formatDate(bookingDetails.invoiceDueDate) }}</p></div>
+                                <div><p class="text-xs text-slate-500">Total / paid</p><p class="mt-1 font-medium text-slate-900">{{ formatMoney(bookingDetails.invoiceTotal, bookingDetails.invoiceCurrency || 'RM') }} / {{ formatMoney(bookingDetails.invoicePaid, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
+                                <div><p class="text-xs text-slate-500">Balance</p><p class="mt-1 font-semibold text-slate-900">{{ formatMoney(bookingDetails.invoiceBalance, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
+                            </div>
+                            <p v-else class="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">No finance invoice has been created for this booking yet.</p>
+                            <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+                                <table class="w-full min-w-[560px] text-left text-sm">
+                                    <thead class="bg-slate-50 text-xs font-semibold text-slate-600"><tr><th class="px-4 py-2.5">Receipt</th><th class="px-4 py-2.5">Date</th><th class="px-4 py-2.5">Method / reference</th><th class="px-4 py-2.5 text-right">Amount</th></tr></thead>
+                                    <tbody class="divide-y divide-slate-100"><tr v-for="payment in bookingDetails.payments" :key="payment.paymentNumber"><td class="px-4 py-2.5 font-medium">{{ payment.paymentNumber }}</td><td class="px-4 py-2.5">{{ formatDate(payment.date) }}</td><td class="px-4 py-2.5">{{ payment.method }}<span v-if="payment.reference" class="block text-xs text-slate-500">{{ payment.reference }}</span></td><td class="px-4 py-2.5 text-right font-medium">{{ formatMoney(payment.amount, bookingDetails.invoiceCurrency || 'RM') }}</td></tr><tr v-if="bookingDetails.payments.length === 0"><td colspan="4" class="px-4 py-5 text-center text-sm text-slate-500">No payments recorded yet.</td></tr></tbody>
+                                </table>
+                            </div>
+                        </section>
+                        <section>
+                            <h3 class="mb-3 text-sm font-semibold text-slate-900">Actions</h3>
+                            <div class="flex flex-wrap gap-2">
+                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openSendDialog(bookingDetails)">{{ bookingDetails.latestQuoteStatus === 'SENT' ? 'Resend quote link' : 'Send quote link' }}</button>
+                                <button v-if="bookingDetails.status === 'QUOTED' && canCreateBooking" type="button" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" @click="confirmBooking(bookingDetails)">Confirm booking</button>
+                                <Link v-if="canCreateBooking" :href="`/travel/bookings/${bookingDetails.id}/edit`" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{{ bookingDetails.status === 'QUOTED' ? 'Edit quote' : 'Edit booking' }}</Link>
+                                <button v-if="bookingDetails.latestQuoteStatus === 'ACCEPTED'" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openAcceptedQuote(bookingDetails)">Accepted quotation PDF</button>
+                                <button v-if="bookingDetails.financeInvoiceId" type="button" class="rounded-lg border border-atlas-300 px-3 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50" @click="openInvoiceDialog(bookingDetails)">View / send invoice</button>
+                                <button v-if="bookingDetails.status === 'CONFIRMED' && bookingDetails.financeInvoiceId && canRefundBooking && remainingRefundAmount(bookingDetails) > 0" type="button" class="rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50" @click="openRefundDialog(bookingDetails)">Request refund</button>
+                                <a v-if="whatsappUrl(bookingDetails)" :href="whatsappUrl(bookingDetails) || undefined" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">Open WhatsApp</a>
+                                <button v-if="bookingDetails.status === 'CONFIRMED' && Number(bookingDetails.invoiceBalance || 0) > 0 && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openPaymentDialog(bookingDetails)">Record payment</button>
+                                <Link v-if="bookingDetails.status === 'CONFIRMED'" :href="`/travel/bookings/${bookingDetails.id}/passengers`" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Passengers</Link>
+                                <button v-if="bookingDetails.financeSyncError && canRetryInvoice" type="button" class="rounded-lg border border-rose-300 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50" @click="router.post(`/travel/bookings/${bookingDetails.id}/retry-invoice`, {}, { preserveScroll: true })">Retry invoice creation</button>
+                            </div>
+                            <p v-if="bookingDetails.financeSyncError" class="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">Invoice sync needs attention: {{ bookingDetails.financeSyncError }}</p>
+                            <p v-if="bookingDetails.invoiceShareUrl" class="mt-3 text-xs text-slate-500">The invoice popup includes a customer link, WhatsApp handoff and email option. WhatsApp requires staff to press Send; opening WhatsApp alone does not confirm delivery.</p>
+                        </section>
+                    </div>
+                    <footer class="flex justify-end border-t border-slate-100 px-5 py-3 sm:px-6"><button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="closeBookingDetails">Close</button></footer>
+                </section>
             </div>
 
             <div v-if="selectedAcceptedQuote" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-3 sm:p-6" role="presentation" @click.self="closeAcceptedQuote">
@@ -456,8 +509,8 @@ function closeAcceptedQuote() {
                 </section>
             </div>
 
-            <TravelFormDialog v-if="refundBooking" title="Refund booking" :busy="refundForm.processing" compact @close="closeRefundDialog">
-                <form class="space-y-5" @submit.prevent="saveRefundDebitNote">
+            <TravelFormDialog v-if="refundBooking" title="Refund booking" :busy="refundForm.processing" @close="closeRefundDialog">
+                <form class="space-y-5" @submit.prevent="saveRefundRequest">
                     <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
                         <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Booking</p>
                         <p class="mt-1 font-semibold text-slate-900">{{ refundBooking.reference }}</p>
@@ -480,6 +533,7 @@ function closeAcceptedQuote() {
                         <span v-if="refundForm.errors.amount" class="mt-1 block text-xs font-normal text-rose-700">{{ refundForm.errors.amount }}</span>
                     </label>
                     <label class="block text-sm font-semibold text-slate-800">Reason (optional)<textarea v-model="refundForm.reason" rows="2" maxlength="2000" class="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm focus:border-atlas-500 focus:outline-none" /></label>
+                    <p class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">This request will appear as pending for Finance approval. Approval issues a customer credit note; the cash refund is handled separately.</p>
                     <div class="flex justify-end gap-3"><button type="button" :disabled="refundForm.processing" class="cursor-pointer rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeRefundDialog">Cancel</button><button type="submit" :disabled="refundForm.processing || refundableAmount <= 0" class="cursor-pointer rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700 disabled:cursor-not-allowed disabled:opacity-50">{{ refundForm.processing ? 'Saving…' : 'Request refund' }}</button></div>
                 </form>
             </TravelFormDialog>

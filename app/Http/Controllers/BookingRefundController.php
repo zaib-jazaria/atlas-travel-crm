@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Finance\GeneralLedgerService;
 use App\Support\DocumentNumber;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,12 +23,14 @@ class BookingRefundController extends Controller
             ->join('TravelBooking as booking', 'booking.id', '=', 'refund.bookingId')
             ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'refund.invoiceId')
             ->join('Customer as customer', 'customer.id', '=', 'refund.customerId')
-            ->leftJoin('AtlasBookingRefundDebitNote as note', 'note.id', '=', 'refund.debitNoteId')
+            ->leftJoin('CreditNote as note', function (JoinClause $join): void {
+                $join->on('note.id', '=', 'refund.creditNoteId')->on('note.accountBookId', '=', 'refund.accountBookId');
+            })
             ->where('refund.accountBookId', $companyId)->orderByDesc('refund.createdAt')
             ->paginate(25, ['refund.id', 'refund.amount', 'refund.currency', 'refund.status', 'refund.reason',
                 'refund.rejectionReason', 'refund.createdAt', 'refund.decidedAt', 'booking.reference as bookingReference',
                 'invoice.id as invoiceId', 'invoice.number as invoiceNumber', 'customer.name as customerName',
-                'note.number as debitNoteNumber']);
+                'note.number as creditNoteNumber']);
 
         return Inertia::render('Finance/Refunds', ['refunds' => $refunds]);
     }
@@ -82,11 +85,11 @@ class BookingRefundController extends Controller
         return redirect()->route('finance.refunds.index')->with('success', 'Refund request submitted for approval.');
     }
 
-    public function approve(Request $request, string $id, DocumentNumber $numbers): RedirectResponse
+    public function approve(Request $request, string $id, DocumentNumber $numbers, GeneralLedgerService $ledger): RedirectResponse
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        DB::transaction(function () use ($companyId, $id, $request, $numbers): void {
+        DB::transaction(function () use ($companyId, $id, $request, $numbers, $ledger): void {
             $refund = DB::table('AtlasBookingRefund')->where('accountBookId', $companyId)->where('id', $id)->lockForUpdate()->first();
             abort_unless($refund, 404);
             if ($refund->status !== 'PENDING') {
@@ -105,23 +108,41 @@ class BookingRefundController extends Controller
             if ($availableCents < GeneralLedgerService::toCents((string) $refund->amount)) {
                 throw ValidationException::withMessages(['refund' => 'The paid invoice amount no longer covers this refund.']);
             }
+            $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $refund->bookingId)->firstOrFail(['reference']);
             $noteId = (string) Str::uuid();
             $now = now();
-            DB::table('AtlasBookingRefundDebitNote')->insert([
-                'id' => $noteId, 'accountBookId' => $companyId, 'bookingId' => $refund->bookingId,
-                'invoiceId' => $refund->invoiceId, 'customerId' => $refund->customerId,
-                'number' => $numbers->next($companyId, 'RDN'), 'date' => now('Asia/Kuala_Lumpur')->toDateString(),
-                'amount' => $refund->amount, 'currency' => $refund->currency, 'status' => 'RECORDED',
-                'reason' => $refund->reason, 'requestId' => $refund->requestId,
-                'createdById' => $request->user()->id, 'createdAt' => $now, 'updatedAt' => $now,
+            $date = now('Asia/Kuala_Lumpur')->toDateString();
+            $number = $numbers->next($companyId, 'CN');
+            $amountCents = GeneralLedgerService::toCents((string) $refund->amount);
+            $reason = trim((string) $refund->reason) ?: 'Approved travel booking refund';
+            DB::table('CreditNote')->insert([
+                'id' => $noteId, 'accountBookId' => $companyId, 'customerId' => $refund->customerId,
+                'invoiceId' => $refund->invoiceId, 'number' => $number, 'date' => $date,
+                'reason' => $reason, 'currency' => $refund->currency,
+                'subtotal' => GeneralLedgerService::fromCents($amountCents), 'taxTotal' => '0.00',
+                'total' => GeneralLedgerService::fromCents($amountCents), 'status' => 'ISSUED',
+                'einvoiceStatus' => 'NOT_SUBMITTED',
+                'notes' => "Created when refund {$booking->reference} was approved. This credit note does not execute a cash refund.",
+                'createdAt' => $now, 'updatedAt' => $now,
             ]);
+            DB::table('CreditNoteLine')->insert([
+                'id' => (string) Str::uuid(), 'creditNoteId' => $noteId, 'itemId' => null,
+                'description' => "Travel booking refund · {$booking->reference}", 'quantity' => '1.0000',
+                'unitPrice' => GeneralLedgerService::fromCents($amountCents), 'discount' => '0.00',
+                'taxCodeId' => null, 'taxAmount' => '0.00', 'subtotal' => GeneralLedgerService::fromCents($amountCents),
+                'total' => GeneralLedgerService::fromCents($amountCents), 'lineNo' => 1,
+            ]);
+            DB::table('Customer')->where('accountBookId', $companyId)->where('id', $refund->customerId)
+                ->increment('outstanding', -GeneralLedgerService::fromCents($amountCents), ['updatedAt' => $now]);
+            $this->postRefundCreditNote($companyId, $number, $date, $amountCents, $ledger);
             DB::table('AtlasBookingRefund')->where('id', $id)->update([
-                'status' => 'APPROVED', 'debitNoteId' => $noteId, 'decidedById' => $request->user()->id,
+                'status' => 'APPROVED', 'creditNoteId' => $noteId, 'decidedById' => $request->user()->id,
                 'decidedAt' => $now, 'updatedAt' => $now,
             ]);
         }, 3);
 
-        return redirect()->route('finance.refunds.index')->with('success', 'Refund approved and debit note created.');
+        return redirect()->route('finance.adjustments', ['type' => 'credit'])
+            ->with('success', 'Refund approved. A customer credit note was issued; process the cash refund separately.');
     }
 
     public function reject(Request $request, string $id): RedirectResponse
@@ -148,5 +169,21 @@ class BookingRefundController extends Controller
     private function authorizeFinance(Request $request): void
     {
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+    }
+
+    private function postRefundCreditNote(string $companyId, string $number, string $date, int $amountCents, GeneralLedgerService $ledger): void
+    {
+        $year = DB::table('FiscalYear')->where('accountBookId', $companyId)->where('startDate', '<=', $date)
+            ->where('endDate', '>=', $date)->where('closed', false)->first();
+        $accounts = DB::table('Account')->where('accountBookId', $companyId)->whereIn('code', ['1200', '4000', '4100'])
+            ->where('active', true)->get()->keyBy('code');
+        if (! $year || ! $accounts->has('1200') || (! $accounts->has('4100') && ! $accounts->has('4000'))) {
+            throw ValidationException::withMessages(['refund' => 'An open fiscal year and customer control and sales accounts are required to issue the credit note.']);
+        }
+        $salesAccount = $accounts->has('4100') ? $accounts['4100'] : $accounts['4000'];
+        $ledger->post($companyId, $date, 'Auto-posted from credit note '.$number, $number, [
+            ['accountId' => $salesAccount->id, 'debitCents' => $amountCents, 'creditCents' => 0, 'description' => $number],
+            ['accountId' => $accounts['1200']->id, 'debitCents' => 0, 'creditCents' => $amountCents, 'description' => $number],
+        ]);
     }
 }

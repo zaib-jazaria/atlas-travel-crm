@@ -404,9 +404,17 @@ class ResourceController extends Controller
                 'invoiceCustomer.name as invoiceCustomerName',
             ])
             ->selectSub(
-                DB::table('AtlasBookingRefundDebitNote')->selectRaw('COALESCE(SUM(amount), 0)')
-                    ->whereColumn('invoiceId', 'invoice.id')->whereColumn('accountBookId', 'booking.accountBookId'),
+                DB::table('AtlasBookingRefund')->selectRaw('COALESCE(SUM(amount), 0)')
+                    ->whereColumn('invoiceId', 'invoice.id')->whereColumn('accountBookId', 'booking.accountBookId')
+                    ->where('status', 'APPROVED'),
                 'invoiceRefundedAmount',
+            )
+            ->selectSub(
+                DB::table('AtlasBookingRefundDebitNote as legacyNote')->selectRaw('COALESCE(SUM("legacyNote"."amount"), 0)')
+                    ->whereColumn('legacyNote.invoiceId', 'invoice.id')->whereColumn('legacyNote.accountBookId', 'booking.accountBookId')
+                    ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('AtlasBookingRefund as linkedRefund')
+                        ->whereColumn('linkedRefund.debitNoteId', 'legacyNote.id')),
+                'invoiceLegacyRefundedAmount',
             )
             ->selectSub(
                 DB::table('AtlasBookingRefund')->selectRaw('COALESCE(SUM(amount), 0)')
@@ -423,12 +431,20 @@ class ResourceController extends Controller
             ->orderByDesc('booking.createdAt')
             ->paginate(25)
             ->withQueryString();
+        $paymentsByBooking = DB::table('TravelBookingPayment as payment')
+            ->join('TravelBooking as booking', 'booking.id', '=', 'payment.bookingId')
+            ->where('booking.accountBookId', $companyId)
+            ->whereIn('payment.bookingId', $rows->getCollection()->pluck('id'))
+            ->orderBy('payment.date')->orderBy('payment.createdAt')
+            ->get(['payment.bookingId', 'payment.paymentNumber', 'payment.amount', 'payment.date', 'payment.method', 'payment.reference'])
+            ->groupBy('bookingId');
         $invoiceShareBaseUrl = rtrim((string) config('atlas.public_url') ?: $request->getSchemeAndHttpHost(), '/');
-        $rows->through(function (object $booking) use ($invoiceShareBaseUrl): object {
+        $rows->through(function (object $booking) use ($invoiceShareBaseUrl, $paymentsByBooking): object {
             $relativeUrl = $booking->financeInvoiceId
                 ? URL::temporarySignedRoute('travel.invoices.shared', now()->addDays(30), ['id' => $booking->financeInvoiceId], absolute: false)
                 : null;
             $booking->invoiceShareUrl = $relativeUrl ? $invoiceShareBaseUrl.$relativeUrl : null;
+            $booking->payments = ($paymentsByBooking[$booking->id] ?? collect())->values();
 
             return $booking;
         });

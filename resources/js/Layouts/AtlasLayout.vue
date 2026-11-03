@@ -246,6 +246,7 @@ const hrSettingsGroups = [
 ];
 const visibleModules = computed(() => modules.filter((item) => {
     const role = page.props.atlas.role;
+    if (item.key === 'marketing') return false;
     if (item.key === 'users') return !!page.props.atlas.canManageUsers;
     const permissions = page.props.atlas.permissions;
     if (permissions) return permissions.some(permission => permission.startsWith(`${item.key}.`));
@@ -369,23 +370,9 @@ function isModuleItemActive(moduleKey: string, key: string): boolean {
         || (key === 'myinvois' && currentPath.value.startsWith('/finance/myinvois'));
 }
 
-function openModuleOverview(key: string) {
+function toggleModuleMenu(key: string) {
     openModule.value = openModule.value === key ? null : key;
     nextTick(saveNavigationState);
-
-    if (openModule.value === null) {
-        return;
-    }
-
-    const permissions = page.props.atlas.permissions;
-    if (key !== 'users' && permissions && !permissions.includes(`${key}.view`) && !permissions.includes(`${key}.manage`)) {
-        return;
-    }
-
-    const href = key === 'users' ? '/users/users' : `/modules/${key}`;
-    if (currentPath.value !== href) {
-        router.get(href);
-    }
 }
 
 function hrSettingsHref(section: string): string {
@@ -426,9 +413,6 @@ function switchCompany(event: Event) {
             </label>
 
             <p class="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Workspaces</p>
-            <Link v-if="!page.props.atlas.permissions || page.props.atlas.permissions.includes('use-assistant')" href="/today" prefetch="hover" cache-for="30s" class="mb-2 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition" :class="currentPath === '/today' ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" aria-label="Open MyAtlas Today chat">
-                <span class="grid size-6 place-items-center" aria-hidden="true">☀</span><span>MyAtlas Today</span>
-            </Link>
             <nav ref="mainNavigation" class="flex gap-1 overflow-x-auto lg:max-h-[calc(100vh-13rem)] lg:flex-col lg:overflow-y-auto" aria-label="Main navigation" @scroll.passive="scheduleNavigationStateSave">
                 <div v-for="item in visibleModules" :key="item.key" class="shrink-0">
                     <Link v-if="item.key === 'marketing'" href="/modules/marketing" prefetch="hover" cache-for="30s" class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="currentPath.startsWith('/modules/marketing') ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'">
@@ -437,7 +421,7 @@ function switchCompany(event: Event) {
                         </span>
                         <span>Atlas Marketing</span>
                     </Link>
-                    <button v-else type="button" :aria-expanded="openModule === item.key" :aria-controls="`atlas-nav-${item.key}`" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" @click="openModuleOverview(item.key)">
+                    <button v-else type="button" :aria-expanded="openModule === item.key" :aria-controls="`atlas-nav-${item.key}`" class="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition" :class="openModule === item.key ? 'bg-atlas-500/15 text-atlas-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'" @click="toggleModuleMenu(item.key)">
                         <span class="grid size-6 place-items-center text-base" aria-hidden="true">
                             <svg v-if="item.key === 'travel'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]" aria-hidden="true"><path d="m17.8 19.2-1.8-8.2 3.5-3.5a2.12 2.12 0 0 0-3-3L13 8l-8.2-1.8a.5.5 0 0 0-.5.8l3.5 3.5-3.1 3.1-2.2-.4a.5.5 0 0 0-.5.8l2 2 2 2a.5.5 0 0 0 .8-.5l-.4-2.2 3.1-3.1 3.5 3.5a.5.5 0 0 0 .8-.5Z"/></svg>
                             <svg v-else-if="item.key === 'hr' || item.key === 'users'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" class="size-[18px]" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm12 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>

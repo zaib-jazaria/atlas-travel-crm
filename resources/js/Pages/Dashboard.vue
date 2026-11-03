@@ -193,7 +193,7 @@ const openDeparture = (departure: Departure) => openDashboardDetail(`${departure
         <div class="mx-auto max-w-[1600px] space-y-4">
             <header class="flex flex-wrap items-end justify-between gap-4 px-1 pb-2">
                 <div><p class="text-sm font-medium text-atlas-600">{{ page.props.atlas.company?.name }}</p><h1 class="mt-1 text-[28px] font-semibold tracking-tight text-slate-950">{{ greeting }}, {{ firstName }}</h1><p class="mt-1 text-sm text-slate-500">{{ todayLabel }}</p></div>
-                <div class="flex items-center gap-2"><Link v-if="access.createQuotation" href="/travel/bookings/create" class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-950">＋&nbsp; Create quotation</Link></div>
+                <div class="flex items-center gap-2"><Link v-if="access.createQuotation" href="/travel/bookings/create" class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-950">＋&nbsp; Create booking</Link></div>
             </header>
 
             <section class="grid gap-3" :class="access.departures ? 'xl:grid-cols-[minmax(0,1fr)_minmax(330px,.78fr)]' : ''" aria-label="Business overview">
