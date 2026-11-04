@@ -2,22 +2,26 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\UserAccessRequested;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Auth\UserInvitationService;
 use App\Support\AccessPermissions;
 use App\Support\AdministrationAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class UserAdministrationController extends Controller
 {
@@ -106,14 +110,17 @@ class UserAdministrationController extends Controller
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:255', Rule::unique('User', 'email')->ignore($id)],
             'role_id' => ['required', 'integer', Rule::exists('roles', 'id')],
-            'active' => ['required', 'boolean'],
-            'password' => [$existing ? 'nullable' : 'required', 'string', Password::min(12), 'confirmed'],
+            'active' => [$existing ? 'required' : 'exclude', 'boolean'],
+            'password' => [$existing ? 'nullable' : 'exclude', 'string', Password::min(12), 'confirmed'],
         ], ['role_id.required' => 'Select a role.', 'password.confirmed' => 'The passwords do not match.']);
+        if (! $existing) {
+            $data['active'] = false;
+        }
         $role = Role::query()->findOrFail($data['role_id']);
         if ($id === $request->user()->id && (! $data['active'] || ! $role->hasPermission('users.users.manage'))) {
             throw ValidationException::withMessages(['role_id' => 'Keep your own account active with permission to manage users.']);
         }
-        DB::transaction(function () use ($companyId, $existing, $data, $role): void {
+        DB::transaction(function () use ($companyId, $existing, $data, $role, $request): void {
             DB::table('AccountBook')->where('id', $companyId)->lockForUpdate()->firstOrFail();
             $user = $existing ?? new User;
             $user->id = $existing?->id ?? (string) Str::uuid();
@@ -123,7 +130,9 @@ class UserAdministrationController extends Controller
             $user->role = AccessPermissions::legacyRole($role->name);
             $user->accountBookId = $companyId;
             $user->active = $data['active'];
-            if (! empty($data['password'])) {
+            if (! $existing) {
+                $user->passwordHash = Hash::make(Str::random(64));
+            } elseif (! empty($data['password'])) {
                 $user->passwordHash = Hash::make($data['password']);
             }
             $user->save();
@@ -135,8 +144,20 @@ class UserAdministrationController extends Controller
                 DB::table('AtlasCompanyMembership')->insert(['id' => (string) Str::uuid(), 'userId' => $user->id,
                     'accountBookId' => $companyId, ...$values, 'createdAt' => now()]);
             }
+            if (! $existing) {
+                $setupUrl = app(UserInvitationService::class)->issue($user);
+                $companyName = (string) DB::table('AccountBook')->where('id', $companyId)->value('name');
+                try {
+                    Mail::to($user->email)->send(new UserAccessRequested(
+                        $user->name, $companyName, $role->display_name, $request->user()->name, $setupUrl,
+                    ));
+                } catch (TransportExceptionInterface $exception) {
+                    report($exception);
+                    throw ValidationException::withMessages(['email' => 'The invitation email could not be sent. Please try again or contact your administrator.']);
+                }
+            }
         });
 
-        return redirect()->route('administration.users.index')->with('success', $existing ? 'User updated.' : 'User created.');
+        return redirect()->route('administration.users.index')->with('success', $existing ? 'User updated.' : 'Invitation email sent. The account is pending setup.');
     }
 }

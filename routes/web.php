@@ -5,6 +5,7 @@ use App\Http\Controllers\AssistantProposalController;
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordRecoveryController;
+use App\Http\Controllers\Auth\UserInvitationController;
 use App\Http\Controllers\BookingConfirmationController;
 use App\Http\Controllers\BookingController;
 use App\Http\Controllers\BookingRefundController;
@@ -72,6 +73,11 @@ Route::get('/shared/travel-invoices/{id}', [TravelInvoiceController::class, 'sha
     ->whereUuid('id')->name('travel.invoices.shared');
 Route::get('/shared/travel-invoices/{id}/pdf', [TravelInvoiceController::class, 'sharedPdf'])
     ->whereUuid('id')->name('travel.invoices.shared-pdf');
+
+Route::get('/account/setup/{token}', [UserInvitationController::class, 'show'])
+    ->where('token', '[a-f0-9]{64}')->middleware('throttle:30,1')->name('user-invitations.show');
+Route::post('/account/setup/{token}', [UserInvitationController::class, 'store'])
+    ->where('token', '[a-f0-9]{64}')->middleware('throttle:5,1')->name('user-invitations.store');
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');

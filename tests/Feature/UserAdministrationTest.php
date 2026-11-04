@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\UserAccessRequested;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
@@ -10,11 +11,15 @@ use App\Services\Assistant\AssistantDomainActions;
 use App\Support\AccessPermissions;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Mail\PendingMail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia;
+use Mockery;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Mailer\Exception\TransportException;
 use Tests\TestCase;
 
 class UserAdministrationTest extends TestCase
@@ -22,6 +27,7 @@ class UserAdministrationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Mail::fake();
         Schema::create('AccountBook', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('name');
@@ -48,6 +54,13 @@ class UserAdministrationTest extends TestCase
             $table->boolean('active')->default(true);
             $table->timestamp('createdAt')->nullable();
         });
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('userId')->nullable();
+            $table->string('fullName');
+            $table->string('employmentStatus');
+        });
         Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
             $table->string('accountBookId');
             $table->text('logoData')->nullable();
@@ -56,6 +69,7 @@ class UserAdministrationTest extends TestCase
         foreach (['2026_10_22_181137_create_roles_and_permissions_tables.php', '2026_10_22_181139_add_role_id_to_user_table.php', '2026_10_22_182420_add_access_profile_to_roles_table.php', '2026_10_22_185641_remove_access_profile_from_roles_table.php'] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
+        (require database_path('migrations/2026_11_04_183238_create_atlas_user_invitations_table.php'))->up();
         DB::table('AccountBook')->insert([
             ['id' => 'company', 'name' => 'Company', 'code' => 'COMP', 'baseCurrency' => 'MYR'],
             ['id' => 'other', 'name' => 'Other', 'code' => 'OTHER', 'baseCurrency' => 'MYR'],
@@ -106,7 +120,11 @@ class UserAdministrationTest extends TestCase
             ->assertRedirect('/users/users')->assertSessionHasNoErrors();
         $user = User::query()->where('email', 'sales@example.test')->sole();
         $hash = $user->passwordHash;
-        $this->assertTrue(Hash::check('NewPassword123!', $hash));
+        $this->assertFalse(Hash::check('NewPassword123!', $hash));
+        $this->assertFalse($user->active);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['userId' => $user->id, 'active' => false]);
+        Mail::assertSent(UserAccessRequested::class, fn (UserAccessRequested $mail): bool => $mail->hasTo('sales@example.test')
+            && $mail->recipientName === 'Sales User' && $mail->companyName === 'Company' && $mail->roleName === $role->display_name);
         $this->assertSame('CLERK', $user->role);
         $this->assertDatabaseHas('AtlasCompanyMembership', ['userId' => $user->id, 'role' => 'CLERK']);
         $this->get('/users/users/'.$user->id.'/edit')->assertOk();
@@ -121,9 +139,81 @@ class UserAdministrationTest extends TestCase
         $this->assertTrue(Hash::check('ChangedPassword123!', $user->fresh()->passwordHash));
     }
 
+    public function test_send_request_accepts_the_visible_fields_and_sends_a_welcome_email(): void
+    {
+        $role = Role::query()->where('name', 'TICKETING')->sole();
+        $this->post('/users/users', ['name' => 'New Colleague', 'email' => 'COLLEAGUE@example.test', 'role_id' => $role->id])
+            ->assertRedirect('/users/users')->assertSessionHasNoErrors()
+            ->assertSessionHas('success', 'Invitation email sent. The account is pending setup.');
+        $this->assertDatabaseHas('User', ['email' => 'colleague@example.test', 'active' => false]);
+        Mail::assertSent(UserAccessRequested::class, 1);
+        $mail = new UserAccessRequested('New Colleague', 'Company', $role->display_name, 'Administrator', 'https://example.test/account/setup/token');
+        $mail->assertSeeInHtml('Welcome, New Colleague!');
+        $mail->assertSeeInHtml('Create my password');
+        $mail->assertSeeInHtml('https://example.test/account/setup/token');
+        $mail->assertSeeInText('Company');
+    }
+
+    public function test_email_failure_rolls_back_the_new_account_and_allows_retry(): void
+    {
+        $pendingMail = Mockery::mock(PendingMail::class);
+        $pendingMail->shouldReceive('send')->once()->andThrow(new TransportException('SMTP unavailable'));
+        Mail::shouldReceive('to')->once()->with('colleague@example.test')->andReturn($pendingMail);
+        $this->post('/users/users', ['name' => 'New Colleague', 'email' => 'colleague@example.test',
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])
+            ->assertSessionHasErrors('email');
+        $this->assertDatabaseMissing('User', ['email' => 'colleague@example.test']);
+        $this->assertSame(1, DB::table('AtlasCompanyMembership')->count());
+    }
+
+    public function test_invitation_is_public_and_activates_only_the_invited_account_once(): void
+    {
+        $this->post('/users/users', ['name' => 'Invited User', 'email' => 'invited@example.test',
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasNoErrors();
+        $mail = Mail::sent(UserAccessRequested::class)->sole();
+        $path = parse_url($mail->setupUrl, PHP_URL_PATH);
+        $token = basename($path);
+        $this->assertSame(64, strlen($token));
+        $this->assertSame(hash('sha256', $token), DB::table('AtlasUserInvitation')->value('tokenHash'));
+        $user = User::query()->where('email', 'invited@example.test')->sole();
+        DB::table('AtlasCompanyMembership')->insert(['id' => 'other-invitation-membership', 'userId' => $user->id,
+            'accountBookId' => 'other', 'role' => 'CLERK', 'active' => false]);
+        $this->app['auth']->guard()->logout();
+        $this->get($path)->assertOk()->assertHeader('Referrer-Policy', 'no-referrer')
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Auth/SetupPassword')->where('recipient.email', 'invited@example.test'));
+        $this->post($path, ['password' => 'short', 'password_confirmation' => 'short'])->assertSessionHasErrors('password');
+        $this->assertFalse($user->fresh()->active);
+        $password = ['password' => 'MySecurePassword123!', 'password_confirmation' => 'MySecurePassword123!'];
+        $this->post($path, $password)->assertRedirect('/login')->assertSessionHasNoErrors();
+        $this->assertTrue($user->fresh()->active);
+        $this->assertTrue(Hash::check($password['password'], $user->fresh()->passwordHash));
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['userId' => $user->id, 'accountBookId' => 'company', 'active' => true]);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'other-invitation-membership', 'active' => false]);
+        $this->assertNotNull(DB::table('AtlasUserInvitation')->value('acceptedAt'));
+        $this->post($path, $password)->assertSessionHasErrors('invitation');
+        $this->get($path)->assertInertia(fn (AssertableInertia $page) => $page->where('recipient', null));
+    }
+
+    public function test_invitation_rejects_invalid_expired_and_changed_recipient_links(): void
+    {
+        $this->post('/users/users', ['name' => 'Invited User', 'email' => 'invited@example.test',
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasNoErrors();
+        $path = parse_url(Mail::sent(UserAccessRequested::class)->sole()->setupUrl, PHP_URL_PATH);
+        $this->app['auth']->guard()->logout();
+        $password = ['password' => 'MySecurePassword123!', 'password_confirmation' => 'MySecurePassword123!'];
+        $this->post('/account/setup/'.str_repeat('0', 64), $password)->assertSessionHasErrors('invitation');
+        DB::table('AtlasUserInvitation')->update(['expiresAt' => now()->subMinute()]);
+        $this->post($path, $password)->assertSessionHasErrors('invitation');
+        $this->get($path)->assertInertia(fn (AssertableInertia $page) => $page->where('recipient', null));
+        DB::table('AtlasUserInvitation')->update(['expiresAt' => now()->addHour()]);
+        DB::table('User')->where('email', 'invited@example.test')->update(['email' => 'changed@example.test']);
+        $this->post($path, $password)->assertSessionHasErrors('invitation');
+        $this->assertDatabaseHas('User', ['email' => 'changed@example.test', 'active' => false]);
+    }
+
     public function test_validation_and_self_lockout_protection(): void
     {
-        $this->post('/users/users', [])->assertSessionHasErrors(['name', 'email', 'role_id', 'password']);
+        $this->post('/users/users', [])->assertSessionHasErrors(['name', 'email', 'role_id']);
         $this->put('/users/users/admin', ['name' => 'Administrator', 'email' => 'admin@atlascrm.com',
             'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id, 'active' => false])
             ->assertSessionHasErrors('role_id');
