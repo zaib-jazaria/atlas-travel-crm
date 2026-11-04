@@ -3,6 +3,7 @@
 namespace App\Services\Assistant;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -258,7 +259,7 @@ final class AssistantTravelContactActions
             $now = now();
             $reference = 'EN-'.$now->year.'-'.strtoupper(Str::random(8));
             DB::table('TravelEnquiry')->insert(['id' => $id, 'accountBookId' => $actor->companyId,
-                'reference' => $reference, ...$values, 'createdAt' => $now]);
+                'reference' => $reference, ...$values, 'created_by_id' => $actor->user->id, 'created_at' => $now->toDateString(), 'createdAt' => $now]);
         }
 
         return ['status' => 'SUCCEEDED', 'operation' => ! empty($input['enquiryId']) ? 'updated' : 'created', 'enquiryId' => $id,
@@ -298,7 +299,7 @@ final class AssistantTravelContactActions
         return $this->duplicateRows($action, $actor, $input)->pluck('id')->all();
     }
 
-    private function duplicateRows(string $action, AssistantActor $actor, array $input): \Illuminate\Support\Collection
+    private function duplicateRows(string $action, AssistantActor $actor, array $input): Collection
     {
         $email = mb_strtolower(trim((string) ($input['customerEmail'] ?? '')));
         $phone = preg_replace('/\D+/', '', (string) ($input['customerPhone'] ?? ''));
@@ -313,9 +314,15 @@ final class AssistantTravelContactActions
             $customerNameColumn = $grammar->wrap('customerName');
             $matches = $matches->merge(DB::table('TravelEnquiry')->where('accountBookId', $actor->companyId)
                 ->where(function ($query) use ($email, $phone, $name, $customerNameColumn): void {
-                    if ($email !== '') $query->orWhereRaw('LOWER(email) = ?', [$email]);
-                    if ($phone !== '') $query->orWhere('phone', 'like', '%'.substr($phone, -7).'%');
-                    if ($name !== '') $query->orWhereRaw('LOWER('.$customerNameColumn.') = ?', [$name]);
+                    if ($email !== '') {
+                        $query->orWhereRaw('LOWER(email) = ?', [$email]);
+                    }
+                    if ($phone !== '') {
+                        $query->orWhere('phone', 'like', '%'.substr($phone, -7).'%');
+                    }
+                    if ($name !== '') {
+                        $query->orWhereRaw('LOWER('.$customerNameColumn.') = ?', [$name]);
+                    }
                 })->limit(20)->get(['id', 'customerName as name', 'email', 'phone'])->map(function (object $row): object {
                     $row->recordType = 'enquiry';
 
@@ -324,9 +331,15 @@ final class AssistantTravelContactActions
         }
         $matches = $matches->merge(DB::table('TravelCustomer')->where('accountBookId', $actor->companyId)
             ->where(function ($query) use ($email, $phone, $name): void {
-                if ($email !== '') $query->orWhereRaw('LOWER(email) = ?', [$email]);
-                if ($phone !== '') $query->orWhere('phone', 'like', '%'.substr($phone, -7).'%');
-                if ($name !== '') $query->orWhereRaw('LOWER(name) = ?', [$name]);
+                if ($email !== '') {
+                    $query->orWhereRaw('LOWER(email) = ?', [$email]);
+                }
+                if ($phone !== '') {
+                    $query->orWhere('phone', 'like', '%'.substr($phone, -7).'%');
+                }
+                if ($name !== '') {
+                    $query->orWhereRaw('LOWER(name) = ?', [$name]);
+                }
             })->limit(20)->get(['id', 'name', 'email', 'phone'])->map(function (object $row): object {
                 $row->recordType = 'traveller';
 
@@ -344,7 +357,7 @@ final class AssistantTravelContactActions
         })->unique(fn (object $row): string => $row->recordType.':'.$row->id)->take(10)->values();
     }
 
-    private function companyUsers(AssistantActor $actor): \Illuminate\Support\Collection
+    private function companyUsers(AssistantActor $actor): Collection
     {
         $members = DB::table('AtlasCompanyMembership')->where('accountBookId', $actor->companyId)->where('active', true)->select('userId');
 
@@ -356,8 +369,12 @@ final class AssistantTravelContactActions
     private function defaultFollowUpDate(): string
     {
         $date = CarbonImmutable::now('Asia/Kuala_Lumpur')->setTime(9, 0);
-        if ($date->isPast()) $date = $date->addDay();
-        while ($date->isWeekend()) $date = $date->addDay();
+        if ($date->isPast()) {
+            $date = $date->addDay();
+        }
+        while ($date->isWeekend()) {
+            $date = $date->addDay();
+        }
 
         return $date->toDateString();
     }

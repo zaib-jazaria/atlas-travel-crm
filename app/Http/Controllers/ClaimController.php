@@ -125,7 +125,9 @@ class ClaimController extends Controller
             });
         }
 
-        return $query->first(['claim.*', 'employee.userId']) ?? abort(404);
+        return $query->select(['claim.*', 'employee.userId'])->selectSub(
+            DB::table('User')->select('name')->whereColumn('User.id', 'claim.created_by_id'), 'createdBy',
+        )->first() ?? abort(404);
     }
 
     private function canDecide(Request $request, string $requiredRole, ?string $managerUserId): bool

@@ -122,7 +122,7 @@ final class ClaimWorkflowService
             } else {
                 $id = (string) Str::uuid();
                 DB::table('AtlasHrClaim')->insert(['id' => $id, 'accountBookId' => $companyId, ...$values,
-                    'status' => count($this->approvalRoles($companyId)) ? 'PENDING' : 'APPROVED', 'approvalStep' => 0, 'createdAt' => now()]);
+                    'status' => count($this->approvalRoles($companyId)) ? 'PENDING' : 'APPROVED', 'approvalStep' => 0, 'created_by_id' => $userId, 'created_at' => now()->toDateString(), 'createdAt' => now()]);
             }
 
             return $id;

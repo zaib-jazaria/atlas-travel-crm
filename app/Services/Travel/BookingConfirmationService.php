@@ -54,7 +54,7 @@ final class BookingConfirmationService
                         'packageId' => $package->id, 'departureDate' => $day,
                         'returnDate' => Carbon::parse($day)->addDays(max(0, $package->durationDays - 1))->toDateString(),
                         'minimumPax' => $package->defaultMinPax ?? $booking->travelers, 'maximumPax' => $package->defaultMaxPax,
-                        'status' => 'OPEN', 'instructions' => $package->specialRequirements, 'createdAt' => $now, 'updatedAt' => $now]);
+                        'status' => 'OPEN', 'instructions' => $package->specialRequirements, 'created_by_id' => $userId, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now]);
                     $departure = DB::table('TravelDeparture')->where('id', $departureId)->first();
                 }
             }

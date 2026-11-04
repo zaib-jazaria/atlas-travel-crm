@@ -95,7 +95,10 @@ class BookingController extends Controller
             $query->lockForUpdate();
         }
 
-        return $query->firstOrFail();
+        return $query->select('TravelBooking.*')->selectSub(
+            DB::table('User')->select('name')->whereColumn('User.id', 'TravelBooking.created_by_id'),
+            'createdBy',
+        )->firstOrFail();
     }
 
     private function validated(Request $request, bool $requireCustomerPhone = false): array

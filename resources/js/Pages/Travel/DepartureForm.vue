@@ -1,21 +1,23 @@
 <script setup lang="ts">
+import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
 import { computed } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
-interface Departure { id: string; packageId: string; departureDate: string; returnDate: string; minimumPax: number; maximumPax: number | null; status: string; instructions: string | null }
+interface Departure { createdBy: string | null; created_at: string | null; id: string; packageId: string; departureDate: string; returnDate: string; minimumPax: number; maximumPax: number | null; status: string; instructions: string | null }
 const props = defineProps<{ departure: Departure | null; packages: Array<{ id: string; name: string; code: string }> }>();
 const editing = computed(() => props.departure !== null);
 const form = useForm({
     packageId: props.departure?.packageId ?? props.packages[0]?.id ?? '',
-    departureDate: props.departure?.departureDate?.slice(0, 10) ?? '',
-    returnDate: props.departure?.returnDate?.slice(0, 10) ?? '',
+    departureDate: displayDayMonthYear(props.departure?.departureDate),
+    returnDate: displayDayMonthYear(props.departure?.returnDate),
     minimumPax: props.departure?.minimumPax ?? 15,
     maximumPax: props.departure?.maximumPax ?? '',
     status: props.departure?.status ?? 'OPEN',
     instructions: props.departure?.instructions ?? '',
 });
 function save() {
+    form.transform((data) => ({ ...data, departureDate: submitDayMonthYear(data.departureDate), returnDate: submitDayMonthYear(data.returnDate) }));
     if (props.departure) form.put(`/travel/departures/${props.departure.id}`);
     else form.post('/travel/departures');
 }
@@ -27,11 +29,15 @@ function remove() {
 <template>
     <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-3xl">
+            <dl v-if="departure" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ departure.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(departure.created_at) || '—' }}</dd></div>
+            </dl>
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
                     <label class="text-sm font-medium text-slate-700 sm:col-span-2">Package *<select v-model="form.packageId" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5"><option v-for="item in packages" :key="item.id" :value="item.id">{{ item.name }} · {{ item.code }}</option></select><span v-if="form.errors.packageId" class="mt-1 block text-red-600">{{ form.errors.packageId }}</span></label>
-                    <label class="text-sm font-medium text-slate-700">Departure date *<input v-model="form.departureDate" type="date" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.departureDate" class="mt-1 block text-red-600">{{ form.errors.departureDate }}</span></label>
-                    <label class="text-sm font-medium text-slate-700">Return date *<input v-model="form.returnDate" type="date" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.returnDate" class="mt-1 block text-red-600">{{ form.errors.returnDate }}</span></label>
+                    <label class="text-sm font-medium text-slate-700">Departure date *<input v-model="form.departureDate" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.departureDate" class="mt-1 block text-red-600">{{ form.errors.departureDate }}</span></label>
+                    <label class="text-sm font-medium text-slate-700">Return date *<input v-model="form.returnDate" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.returnDate" class="mt-1 block text-red-600">{{ form.errors.returnDate }}</span></label>
                     <label class="text-sm font-medium text-slate-700">Minimum travellers<input v-model.number="form.minimumPax" type="number" min="1" max="10000" required class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"></label>
                     <label class="text-sm font-medium text-slate-700">Maximum travellers<input v-model="form.maximumPax" type="number" min="1" max="10000" class="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5"><span v-if="form.errors.maximumPax" class="mt-1 block text-red-600">{{ form.errors.maximumPax }}</span></label>
                     <label class="text-sm font-medium text-slate-700">Status<select v-model="form.status" class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5"><option v-for="status in ['PLANNED','OPEN','FULL','CANCELLED','COMPLETED']" :key="status" :value="status">{{ status }}</option></select></label>

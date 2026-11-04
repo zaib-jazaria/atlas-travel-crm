@@ -137,7 +137,7 @@ class EmployeeImportController extends Controller
                 'eisNumber' => trim((string) ($row['eisNumber'] ?? '')) ?: null, 'countryCode' => strtoupper(trim((string) ($row['countryCode'] ?? ''))) ?: null,
                 'citizenship' => strtoupper($row['citizenship']), 'dateOfBirth' => $dateOfBirth,
                 'oldIdentityNumber' => trim((string) ($row['oldIdentityNumber'] ?? '')) ?: null,
-                'passportNumber' => trim((string) ($row['passportNumber'] ?? '')) ?: null, 'createdAt' => $now, 'updatedAt' => $now];
+                'passportNumber' => trim((string) ($row['passportNumber'] ?? '')) ?: null, 'created_by_id' => $request->user()->id, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now];
         }
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);

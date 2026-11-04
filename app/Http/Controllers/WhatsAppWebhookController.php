@@ -113,7 +113,7 @@ class WhatsAppWebhookController extends Controller
                     'phone' => '+'.$phone, 'source' => 'WhatsApp',
                     'requestedDestination' => $mapping->targetPackageName, 'travelers' => 1,
                     'notes' => $body, 'status' => 'NEW', 'assignedToUserId' => $staffId,
-                    'createdAt' => $now, 'updatedAt' => $now]);
+                    'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now]);
             } else {
                 $enquiryId = $enquiry->id;
                 if ($contactName !== '') {
@@ -163,6 +163,7 @@ class WhatsAppWebhookController extends Controller
                 ->where('conversation.mappingId', $mapping->id)->first(['log.id', 'log.status']);
             if ($log && ($next === 'FAILED' || $ranks[$next] > ($ranks[$log->status] ?? 0))) {
                 DB::table('TravelCommunicationLog')->where('id', $log->id)->update(['status' => $next]);
+
                 continue;
             }
 

@@ -12,9 +12,9 @@ final class TravelReceiptPosting
     public function __construct(private DocumentNumber $numbers, private GeneralLedgerService $ledger) {}
 
     /** Post a receipt atomically to Finance, its journal and the Travel record. */
-    public function post(string $companyId, string $financeCustomerId, array $data, string $proofKey, string $proofName, string $proofMime, int $proofSize, ?object $booking = null, ?string $travelerId = null): string
+    public function post(string $companyId, string $financeCustomerId, array $data, string $proofKey, string $proofName, string $proofMime, int $proofSize, ?object $booking = null, ?string $travelerId = null, ?string $createdById = null): string
     {
-        return DB::transaction(function () use ($companyId, $financeCustomerId, $data, $proofKey, $proofName, $proofMime, $proofSize, $booking, $travelerId): string {
+        return DB::transaction(function () use ($companyId, $financeCustomerId, $data, $proofKey, $proofName, $proofMime, $proofSize, $booking, $travelerId, $createdById): string {
             $reference = $booking ? "ATLAS-PAYMENT:{$booking->reference}:{$data['requestId']}" : "ATLAS-DEPOSIT:{$data['requestId']}";
             $existing = DB::table('CustomerPayment')->where('accountBookId', $companyId)->where('externalReference', $reference)->first();
             if ($existing) {
@@ -73,13 +73,13 @@ final class TravelReceiptPosting
                 DB::table('TravelBookingPayment')->insert(['id' => (string) Str::uuid(), 'bookingId' => $booking->id,
                     'financePaymentId' => $paymentId, 'paymentNumber' => $number, 'amount' => $amountCents / 100,
                     'date' => $data['date'], 'method' => $data['method'], 'reference' => $data['reference'] ?? null,
-                    ...$proof, 'createdAt' => $now]);
+                    ...$proof, 'created_by_id' => $createdById, 'created_at' => $now->toDateString(), 'createdAt' => $now]);
             } else {
                 DB::table('TravelUnallocatedDeposit')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
                     'customerId' => $travelerId, 'financePaymentId' => $paymentId, 'paymentNumber' => $number,
                     'amount' => $amountCents / 100, 'date' => $data['date'], 'method' => $data['method'],
                     'reference' => $data['reference'] ?? null, 'notes' => $data['notes'] ?? null,
-                    ...$proof, 'createdAt' => $now]);
+                    ...$proof, 'created_by_id' => $createdById, 'created_at' => $now->toDateString(), 'createdAt' => $now]);
             }
 
             return $paymentId;

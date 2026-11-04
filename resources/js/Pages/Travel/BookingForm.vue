@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
 import { computed, inject, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
@@ -14,7 +15,7 @@ const props = defineProps<{
     canRetryInvoice: boolean;
     initialEnquiryId: string | null;
     initialPackageSearch: string;
-    booking: { id: string; reference: string; packageId: string; departureId: string | null; requestedDepartureDate: string | null; enquiryId: string | null; travelers: number; adults?: number | null; children?: number | null; childrenWithBed?: number | null; childrenWithoutBed?: number | null; infants?: number | null; single?: number | null; adultUnitPrice?: number | string | null; childWithBedUnitPrice?: number | string | null; childWithoutBedUnitPrice?: number | string | null; infantUnitPrice?: number | string | null; singleUnitPrice?: number | string | null; listUnitPrice: number | string; discountPerTraveler: number | string; extraItems: Extra[]; status: string; financeInvoiceId: string | null; financeInvoiceNumber: string | null; financeSyncError: string | null } | null;
+    booking: { createdBy: string | null; created_at: string | null; id: string; reference: string; packageId: string; departureId: string | null; requestedDepartureDate: string | null; enquiryId: string | null; travelers: number; adults?: number | null; children?: number | null; childrenWithBed?: number | null; childrenWithoutBed?: number | null; infants?: number | null; single?: number | null; adultUnitPrice?: number | string | null; childWithBedUnitPrice?: number | string | null; childWithoutBedUnitPrice?: number | string | null; infantUnitPrice?: number | string | null; singleUnitPrice?: number | string | null; listUnitPrice: number | string; discountPerTraveler: number | string; extraItems: Extra[]; status: string; financeInvoiceId: string | null; financeInvoiceNumber: string | null; financeSyncError: string | null } | null;
     customer: { name: string; email: string | null; phone: string | null } | null;
     packages: Package[];
     departures: Departure[];
@@ -59,6 +60,11 @@ const form = useForm({
     }) as Extra[],
 });
 
+const customDepartureDisplay = computed({
+    get: () => displayDayMonthYear(form.departureDate),
+    set: (value: string) => { form.departureDate = submitDayMonthYear(value); },
+});
+
 const selectedPackage = computed(() => props.packages.find((item) => item.id === form.packageId));
 const filteredPackages = computed(() => {
     const search = packageSearch.value.trim().toLowerCase();
@@ -71,8 +77,8 @@ const selectedDeparture = computed(() => availableDepartures.value.find((item) =
 function upcomingDeparturesFor(packageId: string): Departure[] {
     return props.departures.filter((item) => item.packageId === packageId && item.departureDate.slice(0, 10) >= todayIso);
 }
-function formatDepartureDate(value: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }): string {
-    return new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', options);
+function formatDepartureDate(value: string): string {
+    return displayDayMonthYear(value);
 }
 const packageDepartureSummary = (packageId: string): string => {
     const departures = upcomingDeparturesFor(packageId);
@@ -82,7 +88,7 @@ const packageDepartureSummary = (packageId: string): string => {
 };
 const departureDateOptions = computed(() => availableDepartures.value.map((departure) => ({
     ...departure,
-    label: `${formatDepartureDate(departure.departureDate, { day: 'numeric', month: 'short', year: 'numeric' })} · ${departure.maximumPax ?? 'Open'} seats`,
+    label: `${formatDepartureDate(departure.departureDate)} · ${departure.maximumPax ?? 'Open'} seats`,
 })));
 const passengerRows: PassengerRow[] = [
     { label: 'Adult', count: 'adults', price: 'adultUnitPrice' },
@@ -317,6 +323,10 @@ function submitConfirmation(): void {
 
 <template>
     <AtlasLayout>
+        <dl v-if="booking" class="mb-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+            <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ booking.createdBy || '—' }}</dd></div>
+            <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(booking.created_at) || '—' }}</dd></div>
+        </dl>
         <div class="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/45 p-0 backdrop-blur-[3px] sm:p-5">
             <section class="relative flex min-h-dvh w-full max-w-[860px] flex-col overflow-hidden bg-white shadow-2xl shadow-slate-950/20 sm:min-h-0 sm:max-h-[calc(100dvh-2.5rem)] sm:rounded-2xl" role="dialog" aria-modal="true" aria-labelledby="journey-title" aria-describedby="journey-description">
                 <header class="flex shrink-0 items-start justify-between gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-5">
@@ -459,7 +469,7 @@ function submitConfirmation(): void {
                                         <button v-if="!isReadOnly" type="button" class="text-xs font-semibold text-atlas-700 hover:underline" @click="goToStep(1)">Edit</button>
                                     </div>
                                     <p class="mt-1.5 text-sm font-semibold text-slate-900">{{ selectedPackage?.name || 'No package selected' }}</p>
-                                    <p class="mt-1 text-xs text-slate-500">{{ selectedPackage?.destination }}<span v-if="selectedPackage?.region"> · {{ selectedPackage.region }}</span><span> · {{ selectedDeparture ? formatDepartureDate(selectedDeparture.departureDate, { day: 'numeric', month: 'short', year: 'numeric' }) : form.departureDate ? formatDepartureDate(form.departureDate, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed' }}</span></p>
+                                    <p class="mt-1 text-xs text-slate-500">{{ selectedPackage?.destination }}<span v-if="selectedPackage?.region"> · {{ selectedPackage.region }}</span><span> · {{ selectedDeparture ? formatDepartureDate(selectedDeparture.departureDate) : form.departureDate ? formatDepartureDate(form.departureDate) : 'Date to be confirmed' }}</span></p>
                                 </section>
 
                                 <section class="border-b border-atlas-100 p-4 sm:border-b-0 sm:border-r" aria-labelledby="review-travelers-title">
@@ -514,7 +524,8 @@ function submitConfirmation(): void {
                             </select>
                             <div class="flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-600 transition focus-within:border-atlas-500 focus-within:ring-2 focus-within:ring-atlas-100" :class="!selectedPackage || isReadOnly ? 'bg-slate-100 text-slate-400' : ''">
                                 <label for="custom-departure-date" class="sr-only">Custom departure date</label>
-                                <input id="custom-departure-date" ref="customDepartureDateInput" v-model="form.departureDate" type="date" :min="todayIso" :disabled="isReadOnly || !selectedPackage" class="hide-native-calendar-icon min-w-0 flex-1 bg-transparent text-sm text-slate-700 outline-none disabled:text-slate-400">
+                                <input id="custom-departure-date" v-model="customDepartureDisplay" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" :disabled="isReadOnly || !selectedPackage" class="min-w-0 flex-1 bg-transparent text-sm text-slate-700 outline-none disabled:text-slate-400">
+                                <input aria-label="Choose custom departure date" tabindex="-1" ref="customDepartureDateInput" v-model="form.departureDate" type="date" :min="todayIso" :disabled="isReadOnly || !selectedPackage" class="sr-only">
                                 <button type="button" aria-label="Open custom departure date calendar" :disabled="isReadOnly || !selectedPackage" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-atlas-700 transition hover:bg-atlas-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:cursor-not-allowed disabled:text-slate-400" @click="openCustomDepartureCalendar">
                                     <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" class="h-4 w-4" xmlns="http://www.w3.org/2000/svg"><rect x="2.75" y="4.25" width="14.5" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6.25 2.75v3M13.75 2.75v3M3 8h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6.5 11h.01M10 11h.01M13.5 11h.01M6.5 14h.01M10 14h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                                 </button>

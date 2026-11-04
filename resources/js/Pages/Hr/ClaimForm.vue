@@ -5,6 +5,8 @@ import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
 
 interface Claim {
+    createdBy: string | null;
+    created_at: string | null;
     id: string;
     employeeId: string;
     claimDate: string;
@@ -77,6 +79,10 @@ function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
             <Link href="/modules/hr/claims" class="text-sm font-medium text-atlas-600">← Claims</Link>
 
             <p v-if="claim" class="mt-2 text-sm text-slate-600">Status: <strong>{{ claim.status }}</strong></p>
+            <dl v-if="claim" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ claim.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(claim.created_at) || '—' }}</dd></div>
+            </dl>
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
                     <label class="text-sm font-medium text-slate-700">Employee *<select v-model="form.employeeId" :disabled="!editable" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5"><option v-for="employee in employees" :key="employee.id" :value="employee.id">{{ employee.fullName }} · {{ employee.employeeNo }}</option></select><span v-if="form.errors.employeeId" class="mt-1 block text-red-600">{{ form.errors.employeeId }}</span></label>

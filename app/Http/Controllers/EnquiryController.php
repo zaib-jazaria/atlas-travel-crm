@@ -51,6 +51,8 @@ class EnquiryController extends Controller
             'accountBookId' => $companyId,
             'reference' => $reference,
             ...$data,
+            'created_by_id' => $request->user()->id,
+            'created_at' => $now->toDateString(),
             'createdAt' => $now,
             'updatedAt' => $now,
         ]);
@@ -121,6 +123,8 @@ class EnquiryController extends Controller
                 $data['followUpAt'] ??= $this->defaultFollowUpAt();
                 $rows[] = ['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
                     'reference' => 'EN-'.$now->year.'-'.strtoupper(Str::random(8)), ...$data,
+                    'created_by_id' => $request->user()->id,
+                    'created_at' => $now->toDateString(),
                     'createdAt' => $now, 'updatedAt' => $now];
             } catch (ValidationException $exception) {
                 foreach ($exception->errors() as $field => $messages) {
@@ -192,7 +196,10 @@ class EnquiryController extends Controller
             $query->where('assignedToUserId', $request->user()->id);
         }
 
-        return $query->firstOrFail();
+        return $query->select('TravelEnquiry.*')->selectSub(
+            DB::table('User')->select('name')->whereColumn('User.id', 'TravelEnquiry.created_by_id'),
+            'createdBy',
+        )->firstOrFail();
     }
 
     private function validatedData(Request $request, ?array $input = null): array

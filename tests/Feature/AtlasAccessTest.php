@@ -21,6 +21,8 @@ class AtlasAccessTest extends TestCase
             $table->text('data');
         });
         Schema::create('AtlasHrClaim', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('employeeId');
@@ -76,6 +78,8 @@ class AtlasAccessTest extends TestCase
             $table->text('data');
         });
         Schema::create('AtlasHrLeaveRequest', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('employeeId');
@@ -160,6 +164,17 @@ class AtlasAccessTest extends TestCase
         $this->assertNotNull($created);
         $this->assertSame('company-own', $created->accountBookId);
         $this->assertSame('staff-own', $created->assignedToUserId);
+        $this->assertSame($user->id, $created->created_by_id);
+        $this->assertSame(now()->toDateString(), $created->created_at);
+        $this->actingAs($user)->get('/travel/enquiries/'.$created->id.'/edit')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('enquiry.createdBy', 'Staff')->where('enquiry.created_at', $created->created_at));
+        $this->actingAs($user)->get('/modules/travel/enquiries')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('rows.data', fn ($rows): bool => collect($rows)->contains(fn ($row): bool => $row['id'] === $created->id && $row['createdBy'] === 'Staff' && $row['created_at'] === $created->created_at)));
+        $this->actingAs($user)->put('/travel/enquiries/'.$created->id, [
+            'customerName' => 'Updated Lead', 'travelers' => 2, 'status' => 'NEW',
+            'created_by_id' => 'someone-else', 'created_at' => '2000-01-01',
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('TravelEnquiry', ['id' => $created->id, 'created_by_id' => $user->id, 'created_at' => $created->created_at]);
     }
 
     public function test_employee_form_accepts_day_month_year_dates_and_validates_date_order(): void
@@ -171,12 +186,17 @@ class AtlasAccessTest extends TestCase
 
         $this->actingAs($user)->post('/hr/employees', $form)->assertSessionHasNoErrors();
         $this->assertDatabaseHas('AtlasEmployee', ['employeeNo' => 'EMP-1', 'startDate' => '2026-11-20',
-            'dateOfBirth' => '1994-06-15']);
+            'dateOfBirth' => '1994-06-15', 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
 
         $employeeId = DB::table('AtlasEmployee')->where('employeeNo', 'EMP-1')->value('id');
-        $this->put('/hr/employees/'.$employeeId, [...$form, 'endDate' => '21/11/2026'])
+        $this->get('/hr/employees/'.$employeeId.'/edit')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('employee.createdBy', $user->name)->where('employee.created_at', now()->toDateString()));
+        $this->get('/modules/hr/employees')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('rows.data.0.createdBy', $user->name)->where('rows.data.0.created_at', now()->toDateString()));
+
+        $this->put('/hr/employees/'.$employeeId, [...$form, 'endDate' => '21/11/2026', 'created_by_id' => 'other', 'created_at' => '2000-01-01'])
             ->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('AtlasEmployee', ['id' => $employeeId, 'endDate' => '2026-11-21']);
+        $this->assertDatabaseHas('AtlasEmployee', ['id' => $employeeId, 'endDate' => '2026-11-21', 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
 
         $this->put('/hr/employees/'.$employeeId, [...$form, 'endDate' => '19/11/2026'])
             ->assertSessionHasErrors('endDate');
@@ -202,7 +222,7 @@ class AtlasAccessTest extends TestCase
 
         $this->assertDatabaseHas('AtlasEmployee', ['employeeNo' => 'EMP-1', 'employmentStatus' => 'ACTIVE',
             'branchId' => 'branch-own', 'managerUserId' => 'staff-own', 'userId' => 'staff-own',
-            'startDate' => '2026-11-01', 'dateOfBirth' => '1994-06-15', 'basicSalary' => '2500.50']);
+            'startDate' => '2026-11-01', 'dateOfBirth' => '1994-06-15', 'basicSalary' => '2500.50', 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
 
         $this->get('/modules/hr/employees')->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->component('Modules/Resource')
@@ -493,7 +513,24 @@ class AtlasAccessTest extends TestCase
         $this->assertDatabaseHas('TravelPackage', [
             'code' => 'PKG-001', 'listPrice' => 3500, 'childWithBedListPrice' => 2800,
             'childWithoutBedListPrice' => 2300, 'infantListPrice' => 500, 'singleListPrice' => 4100,
+            'created_by_id' => $user->id, 'created_at' => now()->toDateString(),
         ]);
+        $packageId = DB::table('TravelPackage')->where('code', 'PKG-001')->value('id');
+        $this->actingAs($user)->get('/travel/packages/'.$packageId.'/edit')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('package.createdBy', $user->name)->where('package.created_at', now()->toDateString()));
+        $this->actingAs($user)->get('/modules/travel/packages')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('rows.data.0.createdBy', $user->name)->where('rows.data.0.created_at', now()->toDateString()));
+        Schema::create('TravelPackageInvoiceComponent', function (Blueprint $table): void {
+            $table->string('accountBookId');
+            $table->string('packageId');
+            $table->integer('sortOrder');
+        });
+        $this->actingAs($user)->get('/travel/packages/'.$packageId.'/details')
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('package.createdBy', $user->name)->where('package.created_at', now()->toDateString()));
+        $this->actingAs($user)->put('/travel/packages/'.$packageId, $this->packageData([
+            'created_by_id' => 'someone-else', 'created_at' => '2000-01-01',
+        ]))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('TravelPackage', ['id' => $packageId, 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
     }
 
     public function test_package_import_saves_valid_rows_with_optional_price_defaults(): void
@@ -507,7 +544,7 @@ class AtlasAccessTest extends TestCase
         ]])->assertRedirect('/modules/travel/packages')->assertSessionHas('success', '2 packages imported.');
 
         $this->assertDatabaseHas('TravelPackage', ['accountBookId' => 'company-own', 'code' => 'PKG-001',
-            'childWithBedListPrice' => 3500, 'currency' => 'MYR', 'active' => true]);
+            'childWithBedListPrice' => 3500, 'currency' => 'MYR', 'active' => true, 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
         $this->assertDatabaseHas('TravelPackage', ['accountBookId' => 'company-own', 'code' => 'PKG-002',
             'childWithBedListPrice' => 2800, 'region' => 'East Asia']);
     }
@@ -708,6 +745,11 @@ class AtlasAccessTest extends TestCase
             'currency' => 'MYR', 'active' => true, 'createdAt' => now(), 'updatedAt' => now(),
         ]);
         Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
+            $table->timestamp('createdAt')->nullable();
+            $table->timestamp('updatedAt')->nullable();
+            $table->text('instructions')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('packageId');
@@ -717,6 +759,17 @@ class AtlasAccessTest extends TestCase
             $table->integer('maximumPax')->nullable();
             $table->string('status');
         });
+        $departureData = ['packageId' => $packageId, 'departureDate' => '2026-12-10', 'returnDate' => '2026-12-17',
+            'minimumPax' => 1, 'status' => 'OPEN'];
+        $this->post('/travel/departures', $departureData)->assertSessionHasNoErrors();
+        $departure = DB::table('TravelDeparture')->first();
+        $this->assertSame($user->id, $departure->created_by_id);
+        $this->assertSame(now()->toDateString(), $departure->created_at);
+        $this->get('/travel/departures/'.$departure->id.'/edit')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('departure.createdBy', $user->name));
+        $this->put('/travel/departures/'.$departure->id, [...$departureData, 'created_by_id' => 'other', 'created_at' => '2000-01-01'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('TravelDeparture', ['id' => $departure->id, 'created_by_id' => $user->id, 'created_at' => $departure->created_at]);
+        DB::table('TravelDeparture')->where('id', $departure->id)->delete();
         foreach ([['own', 'company-own', $packageId], ['mismatched', 'company-own', 'foreign-package'], ['foreign', 'company-other', 'foreign-package']] as [$id, $companyId, $linkedPackageId]) {
             DB::table('TravelDeparture')->insert([
                 'id' => $id, 'accountBookId' => $companyId, 'packageId' => $linkedPackageId,
@@ -755,6 +808,8 @@ class AtlasAccessTest extends TestCase
         Schema::create('TravelPackage', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             foreach (['code', 'name', 'destination', 'currency', 'commissionType', 'commissionUnit'] as $column) {
                 $table->string($column);
             }
@@ -798,6 +853,8 @@ class AtlasAccessTest extends TestCase
         $user->refresh();
 
         Schema::table('AtlasEmployee', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('employeeNo')->nullable();
             $table->string('branchId')->nullable();
             $table->date('startDate')->nullable();
@@ -886,6 +943,8 @@ class AtlasAccessTest extends TestCase
             $table->integer('travelers')->default(1);
             $table->text('notes')->nullable();
             $table->string('status');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('assignedToUserId');
             $table->dateTime('followUpAt')->nullable();
             $table->dateTime('createdAt');

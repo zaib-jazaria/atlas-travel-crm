@@ -73,6 +73,8 @@ class TourOperationsTest extends TestCase
             $table->boolean('active');
         });
         Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('packageId');

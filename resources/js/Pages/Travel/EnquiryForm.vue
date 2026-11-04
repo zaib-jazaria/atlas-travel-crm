@@ -6,6 +6,7 @@ import type { SharedPageProps } from '../../types';
 import { usePage } from '@inertiajs/vue3';
 
 interface Enquiry {
+    created_by_id: string | null; createdBy: string | null; created_at: string | null;
     id: string; reference: string; customerName: string; email: string | null; phone: string | null;
     source: string | null; requestedDestination: string | null; requestedTravelDate: string | null;
     travelers: number; notes: string | null; followUpAt: string | null; status: string; assignedToUserId: string;
@@ -57,6 +58,11 @@ function remove() {
     <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-4xl">
             <p class="mt-2 text-sm text-slate-500">Record the customer request and assign follow-up to a team member.</p>
+
+            <dl v-if="enquiry" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ enquiry.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDate(enquiry.created_at) || '—' }}</dd></div>
+            </dl>
 
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">

@@ -34,7 +34,7 @@ class DepartureController extends Controller
         $now = now();
         DB::table('TravelDeparture')->insert([
             'id' => (string) Str::uuid(), 'accountBookId' => $request->attributes->get('atlas.company')->id,
-            ...$data, 'createdAt' => $now, 'updatedAt' => $now,
+            ...$data, 'created_by_id' => $request->user()->id, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now,
         ]);
 
         return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'departures'])->with('success', 'Departure created.');
@@ -73,7 +73,9 @@ class DepartureController extends Controller
 
     private function findDeparture(Request $request, string $id): object
     {
-        return DB::table('TravelDeparture')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)->firstOrFail();
+        return DB::table('TravelDeparture')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)->select('TravelDeparture.*')->selectSub(
+            DB::table('User')->select('name')->whereColumn('User.id', 'TravelDeparture.created_by_id'), 'createdBy',
+        )->firstOrFail();
     }
 
     private function packages(Request $request): array

@@ -38,7 +38,7 @@ class PackageController extends Controller
         DB::table('TravelPackage')->insert([
             'id' => (string) Str::uuid(), 'accountBookId' => $companyId, ...$data,
             'currency' => 'MYR', 'active' => true,
-            'createdAt' => $now, 'updatedAt' => $now,
+            'created_by_id' => $request->user()->id, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now,
         ]);
 
         return redirect()->route('resources.index', ['module' => 'travel', 'resource' => 'packages'])->with('success', 'Package created.');
@@ -84,7 +84,7 @@ class PackageController extends Controller
                 $seenCodes[$data['code']] = $index;
                 $seenNames[$nameKey] = $index;
                 $packages[] = ['id' => (string) Str::uuid(), 'accountBookId' => $companyId, ...$data,
-                    'currency' => 'MYR', 'active' => true, 'createdAt' => $now, 'updatedAt' => $now];
+                    'currency' => 'MYR', 'active' => true, 'created_by_id' => $request->user()->id, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now];
             } catch (ValidationException $exception) {
                 foreach ($exception->errors() as $field => $messages) {
                     $errors["rows.{$index}.{$field}"] = array_map(fn (string $message): string => 'Row '.($index + 1).': '.$message, $messages);
@@ -129,9 +129,10 @@ class PackageController extends Controller
     private function findPackage(Request $request, string $id): object
     {
         return DB::table('TravelPackage')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)
-            ->firstOrFail(['id', 'accountBookId', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice',
+            ->selectSub(DB::table('User')->select('name')->whereColumn('User.id', 'TravelPackage.created_by_id'), 'createdBy')
+            ->addSelect(['id', 'accountBookId', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice',
                 'childWithBedListPrice', 'childWithoutBedListPrice', 'infantListPrice', 'singleListPrice', 'promoPrice', 'defaultMinPax',
-                'defaultMaxPax', 'commissionType', 'commissionValue', 'commissionUnit', 'active']);
+                'defaultMaxPax', 'commissionType', 'commissionValue', 'commissionUnit', 'active', 'created_by_id', 'created_at'])->firstOrFail();
     }
 
     private function validatedData(Request $request, ?string $id = null, ?array $input = null): array

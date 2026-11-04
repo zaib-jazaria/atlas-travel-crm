@@ -166,7 +166,7 @@ class LeaveController extends Controller
             } else {
                 DB::table('AtlasHrLeaveRequest')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
                     ...$values, 'status' => count($this->approvalRoles($approval)) ? 'PENDING' : 'APPROVED',
-                    'approvalStep' => 0, 'createdAt' => $now]);
+                    'approvalStep' => 0, 'created_by_id' => $request->user()->id, 'created_at' => $now->toDateString(), 'createdAt' => $now]);
             }
         });
     }
@@ -230,7 +230,9 @@ class LeaveController extends Controller
             });
         }
 
-        return $query->first(['leave.*', 'employee.userId']) ?? abort(404);
+        return $query->select(['leave.*', 'employee.userId'])->selectSub(
+            DB::table('User')->select('name')->whereColumn('User.id', 'leave.created_by_id'), 'createdBy',
+        )->first() ?? abort(404);
     }
 
     private function manager(Request $request): bool

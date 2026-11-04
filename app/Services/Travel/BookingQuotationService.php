@@ -233,7 +233,7 @@ final class BookingQuotationService
             $id = (string) Str::uuid();
             DB::table('TravelBooking')->insert(['id' => $id, 'accountBookId' => $companyId,
                 'reference' => 'AT-'.$now->year.'-'.strtoupper(substr((string) Str::uuid(), 0, 8)),
-                'salesUserId' => $userId, 'status' => 'QUOTED', 'commissionStatus' => 'PENDING', ...$values, 'createdAt' => $now]);
+                'salesUserId' => $userId, 'status' => 'QUOTED', 'commissionStatus' => 'PENDING', ...$values, 'created_by_id' => $userId, 'created_at' => $now->toDateString(), 'createdAt' => $now]);
         }
         if ($data['enquiryId']) {
             DB::table('TravelEnquiry')->where('accountBookId', $companyId)->where('id', $data['enquiryId'])

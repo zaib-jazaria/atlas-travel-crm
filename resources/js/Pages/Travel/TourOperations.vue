@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import ActionIcon from '../../Components/ActionIcon.vue';
 import { computed, ref } from 'vue';
@@ -9,7 +10,7 @@ import { confirmAction } from '../../confirmAction';
 interface CostComponent { id: string; type: string; name: string; supplierName: string | null; costBasis: string; quantity: string; originalCurrency: string; unitCostOriginal: string; lockedFxRate: string; currentFxRate: string | null; notes: string | null }
 interface Allotment { id: string; type: string; supplierName: string; reference: string | null; blockedQuantity: number; releasedQuantity: number; depositCurrency: string; depositAmount: string; materializationDate: string | null; releaseDeadlineDate: string; status: string; notes: string | null }
 const props = defineProps<{
-    departure: { id: string; departureDate: string; returnDate: string; minimumPax: number; maximumPax: number | null; status: string };
+    departure: { createdBy: string | null; created_at: string | null; id: string; departureDate: string; returnDate: string; minimumPax: number; maximumPax: number | null; status: string };
     package: { name: string; destination: string };
     sheet: { sellingCurrency: string; notes: string | null } | null;
     components: CostComponent[];
@@ -83,8 +84,12 @@ async function removeMatch(id: string) {
 <template>
     <AtlasLayout>
         <Link href="/modules/travel/departures" class="text-sm font-medium text-atlas-600">← Departures</Link>
-        <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ package.name }} · Tour load</h1>
-        <p class="mt-1 text-sm text-slate-600">{{ package.destination }} · {{ departure.departureDate.slice(0, 10) }} to {{ departure.returnDate.slice(0, 10) }}</p>
+        <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ package.name }} · Tour load</h1><dl  class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ departure.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(departure.created_at) || '—' }}</dd></div>
+            </dl>
+
+        <p class="mt-1 text-sm text-slate-600">{{ package.destination }} · {{ displayDayMonthYear(departure.departureDate) }} to {{ displayDayMonthYear(departure.returnDate) }}</p>
         <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div v-for="metric in [{ label: 'Confirmed', value: `${pax} pax` }, { label: 'Revenue', value: myr(revenue) }, { label: 'Break even estimate', value: breakEven === null ? 'Add costing and sales' : `${breakEven} pax` }, { label: 'Margin at current load', value: components.length ? myr(margin) : 'Costing needed' }]" :key="metric.label" class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p class="text-sm text-slate-500">{{ metric.label }}</p><p class="mt-2 text-2xl font-semibold text-slate-950">{{ metric.value }}</p></div>
         </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import { computed } from 'vue';
 type Company = {
     name: string;
@@ -54,7 +55,7 @@ const props = defineProps<{
 
 const visibleLines = computed(() => props.lines.filter((line) => Number(line.quantity) !== 0));
 const money = (amount: string | number) => `${props.invoice.currency} ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const date = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+const date = (value: string | null) => displayDayMonthYear(value) || '—';
 const statusClass = props.invoice.status.toUpperCase() === 'PAID'
     ? 'bg-emerald-50 text-emerald-800 ring-emerald-200'
     : 'bg-amber-50 text-amber-800 ring-amber-200';

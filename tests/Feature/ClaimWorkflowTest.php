@@ -23,6 +23,22 @@ class ClaimWorkflowTest extends TestCase
         $claim = DB::table('AtlasHrClaim')->first();
         $this->assertSame('company', $claim->accountBookId);
         $this->assertSame('PENDING', $claim->status);
+        $this->assertSame('staff', $claim->created_by_id);
+        $this->assertSame(now()->toDateString(), $claim->created_at);
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('accountBookId');
+            $table->binary('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
+        });
+        $this->actingAs(User::query()->findOrFail('manager'))->get('/hr/claims/'.$claim->id.'/edit')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('claim.createdBy', 'Staff')->where('claim.created_at', $claim->created_at));
+        $this->get('/modules/hr/claims')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('rows.data.0.createdBy', 'Staff')->where('rows.data.0.created_at', $claim->created_at));
+        $this->actingAs(User::query()->findOrFail('staff'))->put('/hr/claims/'.$claim->id, [
+            'employeeId' => self::EMPLOYEE_ID, 'claimDate' => '2026-10-16', 'category' => 'Travel', 'description' => 'Airport transfer', 'amount' => '85.00',
+            'created_by_id' => 'manager', 'created_at' => '2000-01-01',
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('AtlasHrClaim', ['id' => $claim->id, 'created_by_id' => 'staff', 'created_at' => $claim->created_at]);
 
         DB::table('AtlasHrSetting')->insert([
             'id' => 'approval-reason', 'accountBookId' => 'company', 'key' => 'claims-approval',
@@ -126,6 +142,8 @@ class ClaimWorkflowTest extends TestCase
             $table->json('data');
         });
         Schema::create('AtlasHrClaim', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('employeeId');

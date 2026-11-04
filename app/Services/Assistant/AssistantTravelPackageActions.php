@@ -196,7 +196,7 @@ final class AssistantTravelPackageActions
             $id = (string) Str::uuid();
             DB::table('TravelPackage')->insert([
                 'id' => $id, 'accountBookId' => $actor->companyId, ...$values, 'currency' => 'MYR', 'active' => true,
-                'createdAt' => $now, 'updatedAt' => $now,
+                'created_by_id' => $actor->user->id, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now,
             ]);
 
             return ['status' => 'SUCCEEDED', 'message' => 'Travel package created.', 'packageId' => $id, 'code' => $values['code'], 'name' => $values['name']];

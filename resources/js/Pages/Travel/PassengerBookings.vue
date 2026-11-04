@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import ActionIcon from '../../Components/ActionIcon.vue';
 import { Link } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
@@ -19,11 +20,7 @@ defineProps<{
 }>();
 
 function displayDate(value: string | null): string {
-    if (!value) return 'Date to be confirmed';
-
-    return new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', {
-        day: 'numeric', month: 'short', year: 'numeric',
-    });
+    return displayDayMonthYear(value) || 'Date to be confirmed';
 }
 </script>
 

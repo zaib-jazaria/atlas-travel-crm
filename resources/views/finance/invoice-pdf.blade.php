@@ -81,8 +81,8 @@
     </tr></table>
 
     <table class="facts"><tr>
-        <td><h3>Departure</h3><strong>{{ $bookingInfo['departureDate'] ? \Illuminate\Support\Carbon::parse($bookingInfo['departureDate'])->format('d M Y') : 'To be confirmed' }}</strong></td>
-        <td><h3>Return</h3><strong>{{ $bookingInfo['returnDate'] ? \Illuminate\Support\Carbon::parse($bookingInfo['returnDate'])->format('d M Y') : 'To be confirmed' }}</strong></td>
+        <td><h3>Departure</h3><strong>{{ $bookingInfo['departureDate'] ? \Illuminate\Support\Carbon::parse($bookingInfo['departureDate'])->format('d/m/Y') : 'To be confirmed' }}</strong></td>
+        <td><h3>Return</h3><strong>{{ $bookingInfo['returnDate'] ? \Illuminate\Support\Carbon::parse($bookingInfo['returnDate'])->format('d/m/Y') : 'To be confirmed' }}</strong></td>
         <td><h3>Travellers</h3><strong>{{ $bookingInfo['travelers'] }}</strong></td>
     </tr></table>
 

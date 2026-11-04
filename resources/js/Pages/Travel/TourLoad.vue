@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import ActionIcon from '../../Components/ActionIcon.vue';
 import { Link } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
@@ -38,7 +39,7 @@ const props = defineProps<{
     summary: { departures: number; belowMinimum: number; costingRequired: number; seatsToReview: number; atRisk: number; belowBreakEven: number; marginAtRisk: number };
 }>();
 
-const formatDate = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : 'No allotment';
+const formatDate = (value: string | null) => displayDayMonthYear(value) || 'No allotment';
 const formatMoney = (value: number | null) => value === null ? '—' : `RM ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const capacity = (departure: Departure) => departure.maximumPax ?? departure.minimumPax;
 const loadPercent = (departure: Departure) => capacity(departure) > 0 ? Math.min(100, Math.round((departure.confirmedPax / capacity(departure)) * 100)) : 0;

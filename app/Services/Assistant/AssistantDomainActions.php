@@ -243,6 +243,7 @@ final class AssistantDomainActions
             $deposit = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $actor->companyId)->where('id', $arguments['depositId'])->first();
             $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first();
             $invoice = $booking?->financeInvoiceId ? DB::table('CustomerInvoice')->where('accountBookId', $actor->companyId)->where('id', $booking->financeInvoiceId)->first() : null;
+
             return ['action' => $name, 'deposit_hash' => $deposit ? hash('sha256', json_encode((array) $deposit)) : null,
                 'booking_hash' => $booking ? hash('sha256', json_encode((array) $booking)) : null,
                 'invoice_hash' => $invoice ? hash('sha256', json_encode((array) $invoice)) : null,
@@ -263,6 +264,7 @@ final class AssistantDomainActions
                 'customer_contact_hash' => (function () use ($actor, $arguments): ?string {
                     $booking = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first(['customerId']);
                     $customer = $booking ? DB::table('TravelCustomer')->where('accountBookId', $actor->companyId)->where('id', $booking->customerId)->first(['email', 'phone']) : null;
+
                     return $customer ? hash('sha256', json_encode(['email' => $customer->email, 'phone' => $customer->phone])) : null;
                 })()],
             'payment.record_receipt.v1' => ['balance_cents' => $row ? GeneralLedgerService::toCents((string) $row->balance) : null],
@@ -549,8 +551,11 @@ final class AssistantDomainActions
         }
         if (in_array($channel, ['whatsapp', 'both'], true)) {
             $phone = preg_replace('/\D+/', '', (string) ($arguments['customerPhone'] ?? $customer?->phone ?? '')) ?? '';
-            if (str_starts_with($phone, '00')) $phone = substr($phone, 2);
-            elseif (str_starts_with($phone, '0')) $phone = '60'.substr($phone, 1);
+            if (str_starts_with($phone, '00')) {
+                $phone = substr($phone, 2);
+            } elseif (str_starts_with($phone, '0')) {
+                $phone = '60'.substr($phone, 1);
+            }
             if (preg_match('/^\d{8,15}$/D', $phone) !== 1) {
                 $missing[] = 'customerPhone';
             }
@@ -638,19 +643,28 @@ final class AssistantDomainActions
             ->when(! empty($data['depositId']), fn ($q) => $q->where('id', $data['depositId']))
             ->when(empty($data['depositId']) && ! empty($data['depositNumber']), fn ($q) => $q->where('paymentNumber', $data['depositNumber']));
         $deposits = ! empty($data['depositId']) || ! empty($data['depositNumber']) ? $depositQuery->limit(2)->get() : collect();
-        if ($deposits->count() !== 1) $missing[] = 'depositNumber';
-        else $data['depositId'] = $deposits->first()->id;
+        if ($deposits->count() !== 1) {
+            $missing[] = 'depositNumber';
+        } else {
+            $data['depositId'] = $deposits->first()->id;
+        }
         $bookingQuery = DB::table('TravelBooking')->where('accountBookId', $actor->companyId)
             ->where('status', 'CONFIRMED')->whereNotNull('financeInvoiceId')
             ->when(! empty($data['bookingId']), fn ($q) => $q->where('id', $data['bookingId']))
             ->when(empty($data['bookingId']) && ! empty($data['bookingReference']), fn ($q) => $q->where('reference', trim($data['bookingReference'])));
         $bookings = ! empty($data['bookingId']) || ! empty($data['bookingReference']) ? $bookingQuery->limit(2)->get() : collect();
-        if ($bookings->count() !== 1) $missing[] = 'bookingReference';
-        else $data['bookingId'] = $bookings->first()->id;
-        if (! isset($data['amount']) || ! is_numeric($data['amount']) || (float) $data['amount'] <= 0) $missing[] = 'amount';
+        if ($bookings->count() !== 1) {
+            $missing[] = 'bookingReference';
+        } else {
+            $data['bookingId'] = $bookings->first()->id;
+        }
+        if (! isset($data['amount']) || ! is_numeric($data['amount']) || (float) $data['amount'] <= 0) {
+            $missing[] = 'amount';
+        }
 
         if ($deposits->count() === 1 && $bookings->count() === 1) {
-            $deposit = $deposits->first(); $booking = $bookings->first();
+            $deposit = $deposits->first();
+            $booking = $bookings->first();
             if ($deposit->customerId !== $booking->customerId) {
                 throw ValidationException::withMessages(['bookingReference' => 'Deposit and confirmed booking must belong to the same traveller.']);
             }
@@ -663,8 +677,12 @@ final class AssistantDomainActions
                 abort_unless($payment && $invoice, 404);
                 $remaining = GeneralLedgerService::toCents((string) $payment->amount) - GeneralLedgerService::toCents((string) DB::table('CustomerPaymentApplication')->where('paymentId', $payment->id)->sum('amount'));
                 $amountCents = GeneralLedgerService::toCents((string) $data['amount']);
-                if ($amountCents > $remaining) throw ValidationException::withMessages(['amount' => 'The allocation exceeds the remaining deposit credit.']);
-                if ($amountCents > GeneralLedgerService::toCents((string) $invoice->balance)) throw ValidationException::withMessages(['amount' => 'The allocation exceeds the invoice balance.']);
+                if ($amountCents > $remaining) {
+                    throw ValidationException::withMessages(['amount' => 'The allocation exceeds the remaining deposit credit.']);
+                }
+                if ($amountCents > GeneralLedgerService::toCents((string) $invoice->balance)) {
+                    throw ValidationException::withMessages(['amount' => 'The allocation exceeds the invoice balance.']);
+                }
             }
             $data['bookingReference'] = $booking->reference;
         }
@@ -903,6 +921,7 @@ final class AssistantDomainActions
 
         $channel = $arguments['channel'] ?? 'whatsapp';
         $recipient = in_array($channel, ['email', 'both'], true) ? ($arguments['customerEmail'] ?? $row->email) : $row->phone;
+
         return ['title' => 'Prepare quotation delivery for '.$row->reference, 'summary' => "Prepare the acceptance link for {$row->package} and deliver it to {$row->name} by {$channel}.",
             'booking' => $row->reference, 'customer' => $row->name, 'channel' => $channel, 'recipient' => $recipient,
             'total_myr' => number_format((float) $row->total, 2),
@@ -937,6 +956,7 @@ final class AssistantDomainActions
         $booking = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
             ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')->where('booking.accountBookId', $actor->companyId)
             ->where('booking.id', $arguments['bookingId'])->first(['customer.name', 'invoice.number', 'invoice.balance']);
+
         return ['title' => 'Apply deposit to '.$arguments['bookingReference'],
             'summary' => 'Apply RM '.number_format((float) $arguments['amount'], 2).' from receipt '.$deposit->paymentNumber.' to invoice '.$booking->number.' for '.$booking->name.'.',
             'side_effects' => ['Use the existing Travel deposit allocation service, update the invoice balance and post the Finance journal entry.'],
@@ -1015,8 +1035,11 @@ final class AssistantDomainActions
         ];
         if (in_array($channel, ['whatsapp', 'both'], true)) {
             $phone = preg_replace('/\D+/', '', (string) $link['phone']) ?? '';
-            if (str_starts_with($phone, '00')) $phone = substr($phone, 2);
-            elseif (str_starts_with($phone, '0')) $phone = '60'.substr($phone, 1);
+            if (str_starts_with($phone, '00')) {
+                $phone = substr($phone, 2);
+            } elseif (str_starts_with($phone, '0')) {
+                $phone = '60'.substr($phone, 1);
+            }
             abort_unless(preg_match('/^\d{8,15}$/D', $phone) === 1, 422, 'The customer WhatsApp number is not valid. Update it in the Travel customer record.');
             $message = "Hello {$link['customer']}, your quotation {$link['reference']} is ready. Please review and respond here:\n\n{$link['url']}";
             $result['whatsapp_url'] = 'https://wa.me/'.$phone.'?text='.rawurlencode($message);
@@ -1065,7 +1088,7 @@ final class AssistantDomainActions
                 'requestId' => $requestId, 'date' => $arguments['date'], 'amount' => (string) $arguments['amount'],
                 'method' => $arguments['method'], 'reference' => $arguments['reference'] ?? null, 'notes' => $arguments['notes'] ?? null,
             ], $proofKey, $attachment->original_name, $attachment->mime_type, $attachment->size_bytes,
-                DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first());
+                DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $arguments['bookingId'])->first(), createdById: $actor->user->id);
         } catch (\Throwable $exception) {
             Storage::disk('local')->delete($target);
             throw $exception;
@@ -1275,7 +1298,7 @@ final class AssistantDomainActions
             'sales-orders', 'purchase-orders' => route('finance.orders', [], false),
             default => route('resources.index', $routeParameters, false),
         };
-        $records = $rows->map(function (object $row) use ($actor, $module, $resource, $openUrl): array {
+        $records = $rows->map(function (object $row) use ($module, $resource, $openUrl): array {
             $record = [...(array) $row, 'open' => $openUrl];
             if ($module === 'travel' && $resource === 'packages') {
                 $record['itinerary'] = DB::table('TravelItineraryDay')->where('packageId', $row->id)

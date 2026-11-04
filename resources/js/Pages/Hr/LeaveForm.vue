@@ -5,6 +5,8 @@ import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
 
 interface Leave {
+    createdBy: string | null;
+    created_at: string | null;
     id: string;
     employeeId: string;
     leaveType: string;
@@ -69,6 +71,10 @@ function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
 
             <p v-if="leave" class="mt-2 text-sm text-slate-600">Status: <strong>{{ leave.status }}</strong></p>
 
+            <dl v-if="leave" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ leave.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(leave.created_at) || '—' }}</dd></div>
+            </dl>
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
                     <label class="text-sm font-medium text-slate-700">Employee *

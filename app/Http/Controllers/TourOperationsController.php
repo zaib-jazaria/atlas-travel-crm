@@ -152,7 +152,9 @@ class TourOperationsController extends Controller
     private function departure(Request $request, string $id): object
     {
         return DB::table('TravelDeparture')->where('accountBookId', $request->attributes->get('atlas.company')->id)
-            ->where('id', $id)->firstOrFail();
+            ->where('id', $id)->select('TravelDeparture.*')->selectSub(
+                DB::table('User')->select('name')->whereColumn('User.id', 'TravelDeparture.created_by_id'), 'createdBy',
+            )->firstOrFail();
     }
 
     private function authorizeManage(Request $request): void

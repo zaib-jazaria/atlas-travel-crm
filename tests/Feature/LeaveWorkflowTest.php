@@ -28,6 +28,22 @@ class LeaveWorkflowTest extends TestCase
         $row = DB::table('AtlasHrLeaveRequest')->first();
         $this->assertSame('company', $row->accountBookId);
         $this->assertSame('PENDING', $row->status);
+        $this->assertSame('staff', $row->created_by_id);
+        $this->assertSame(now()->toDateString(), $row->created_at);
+        Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
+            $table->string('accountBookId');
+            $table->binary('logoData')->nullable();
+            $table->string('logoMimeType')->nullable();
+        });
+        $this->actingAs(User::query()->findOrFail('manager'))->get('/hr/leave/'.$row->id.'/edit')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('leave.createdBy', 'Staff')->where('leave.created_at', $row->created_at));
+        $this->get('/modules/hr/leave')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('rows.data.0.createdBy', 'Staff')->where('rows.data.0.created_at', $row->created_at));
+        $this->actingAs(User::query()->findOrFail('staff'))->put('/hr/leave/'.$row->id, [
+            'employeeId' => self::EMPLOYEE_ID, 'leaveType' => 'Annual', 'startDate' => '2026-11-16', 'endDate' => '2026-11-17',
+            'created_by_id' => 'manager', 'created_at' => '2000-01-01',
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('AtlasHrLeaveRequest', ['id' => $row->id, 'created_by_id' => 'staff', 'created_at' => $row->created_at]);
 
         DB::table('AtlasHrSetting')->insert([
             'id' => 'approval-reason', 'accountBookId' => 'company', 'key' => 'leave-approval',
@@ -148,6 +164,8 @@ class LeaveWorkflowTest extends TestCase
             $table->json('data');
         });
         Schema::create('AtlasHrLeaveRequest', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('employeeId');

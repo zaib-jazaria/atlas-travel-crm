@@ -194,42 +194,80 @@ class FinanceDashboardTest extends TestCase
     private function createDashboardTables(): void
     {
         Schema::create('TravelPackage', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('name');
-            $table->string('destination'); $table->integer('defaultMaxPax')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('name');
+            $table->string('destination');
+            $table->integer('defaultMaxPax')->nullable();
         });
         Schema::create('TravelDeparture', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('packageId');
-            $table->date('departureDate')->nullable(); $table->integer('minimumPax')->default(0);
-            $table->integer('maximumPax')->nullable(); $table->string('status');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('packageId');
+            $table->date('departureDate')->nullable();
+            $table->integer('minimumPax')->default(0);
+            $table->integer('maximumPax')->nullable();
+            $table->string('status');
         });
         Schema::create('TravelBooking', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('salesUserId')->nullable();
-            $table->string('financeInvoiceId')->nullable(); $table->string('status'); $table->dateTime('createdAt')->nullable();
-            $table->decimal('total', 18, 2)->default(0); $table->integer('travelers')->default(0); $table->string('departureId')->nullable();
-            $table->string('commissionStatus')->nullable(); $table->decimal('commissionAmount', 18, 2)->default(0); $table->text('financeSyncError')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('salesUserId')->nullable();
+            $table->string('financeInvoiceId')->nullable();
+            $table->string('status');
+            $table->dateTime('createdAt')->nullable();
+            $table->decimal('total', 18, 2)->default(0);
+            $table->integer('travelers')->default(0);
+            $table->string('departureId')->nullable();
+            $table->string('commissionStatus')->nullable();
+            $table->decimal('commissionAmount', 18, 2)->default(0);
+            $table->text('financeSyncError')->nullable();
         });
         Schema::table('CustomerInvoice', function (Blueprint $table): void {
-            $table->decimal('total', 18, 2)->default(0); $table->string('einvoiceStatus')->nullable();
+            $table->decimal('total', 18, 2)->default(0);
+            $table->string('einvoiceStatus')->nullable();
         });
         Schema::create('AtlasEmployee', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('userId')->nullable(); $table->string('employmentStatus');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('userId')->nullable();
+            $table->string('employmentStatus');
         });
         Schema::create('AtlasHrAttendance', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->dateTime('clockIn')->nullable(); $table->dateTime('clockOut')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->dateTime('clockIn')->nullable();
+            $table->dateTime('clockOut')->nullable();
         });
         Schema::create('AtlasHrLeaveRequest', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('employeeId');
-            $table->string('status'); $table->date('startDate'); $table->date('endDate');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('employeeId');
+            $table->string('status');
+            $table->date('startDate');
+            $table->date('endDate');
         });
         Schema::create('AtlasHrClaim', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('employeeId'); $table->string('status');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('employeeId');
+            $table->string('status');
         });
         Schema::create('TravelReminder', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('status');
-            $table->dateTime('dueAt')->nullable(); $table->string('assigneeId')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('status');
+            $table->dateTime('dueAt')->nullable();
+            $table->string('assigneeId')->nullable();
         });
         Schema::create('TourCostSheet', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('departureId');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('departureId');
         });
     }
 

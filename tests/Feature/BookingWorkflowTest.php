@@ -70,7 +70,7 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'customerEmail' => 'AMINA@EXAMPLE.TEST', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'customerEmail' => 'AMINA@EXAMPLE.TEST', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2, 'sellUnitPrice' => 900,
             'extraItems' => [['name' => 'Tipping', 'quantity' => 1, 'unitPrice' => 40, 'perTraveler' => true]],
         ])->assertRedirect('/modules/travel/bookings');
@@ -81,6 +81,26 @@ class BookingWorkflowTest extends TestCase
         $this->assertEquals(100, $booking->discountPerTraveler);
         $this->assertSame('2026-12-15', $booking->requestedDepartureDate);
         $this->assertSame('amina@example.test', DB::table('TravelCustomer')->value('email'));
+        $this->assertSame('owner', $booking->created_by_id);
+        $this->assertSame(now()->toDateString(), $booking->created_at);
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('fullName');
+            $table->string('accountBookId');
+            $table->string('userId');
+            $table->string('employmentStatus');
+        });
+        (require database_path('migrations/2026_11_01_171925_create_atlas_booking_refund_debit_notes_table.php'))->up();
+        (require database_path('migrations/2026_11_01_173529_create_atlas_booking_refunds_table.php'))->up();
+        $this->actingAs(User::query()->findOrFail('owner'))->get('/modules/travel/bookings')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('bookings.data.0.createdBy', 'Owner')->where('bookings.data.0.created_at', $booking->created_at));
+        $this->actingAs(User::query()->findOrFail('owner'))->get('/travel/bookings/'.$booking->id.'/edit')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('booking.createdBy', 'Owner')->where('booking.created_at', $booking->created_at));
+        $this->actingAs(User::query()->findOrFail('owner'))->put('/travel/bookings/'.$booking->id, [
+            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15', 'travelers' => 2,
+            'created_by_id' => 'someone-else', 'created_at' => '2000-01-01',
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('TravelBooking', ['id' => $booking->id, 'created_by_id' => 'owner', 'created_at' => $booking->created_at]);
     }
 
     public function test_new_booking_uses_the_package_list_price_for_each_passenger_category(): void
@@ -227,7 +247,7 @@ class BookingWorkflowTest extends TestCase
         Storage::fake('local');
         $owner = User::query()->findOrFail('owner');
         $this->actingAs($owner)->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
@@ -240,12 +260,22 @@ class BookingWorkflowTest extends TestCase
         $this->assertEquals(1300, $invoice->balance);
         $this->assertSame(1, DB::table('TravelBookingPayment')->count());
         $this->assertSame(1, DB::table('CustomerPayment')->count());
+        $this->assertDatabaseHas('TravelBookingPayment', ['created_by_id' => $owner->id, 'created_at' => now()->toDateString()]);
         $this->assertSame(2, DB::table('JournalEntry')->count());
         $this->actingAs($owner)->get('/travel/payments/'.DB::table('CustomerPayment')->value('id').'/proof')->assertOk();
         $this->actingAs($owner)->post("/travel/payments/bookings/{$bookingId}", [
             ...$payload, 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n"),
         ])->assertRedirect();
         $this->assertSame(1, DB::table('CustomerPayment')->count());
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('fullName');
+            $table->string('accountBookId');
+            $table->string('userId');
+            $table->string('employmentStatus');
+        });
+        $this->get('/travel/payments')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('receipts.0.createdBy', 'Owner')->where('receipts.0.created_at', now()->toDateString()));
     }
 
     public function test_unallocated_deposit_posts_to_customer_deposit_account(): void
@@ -261,6 +291,16 @@ class BookingWorkflowTest extends TestCase
         $this->assertSame(0, DB::table('CustomerPaymentApplication')->count());
         $this->assertEquals(300, DB::table('CustomerPayment')->value('amount'));
         $this->assertSame('deposit', DB::table('JournalLine')->where('credit', 300)->value('accountId'));
+        $this->assertDatabaseHas('TravelUnallocatedDeposit', ['created_by_id' => 'owner', 'created_at' => now()->toDateString()]);
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('fullName');
+            $table->string('accountBookId');
+            $table->string('userId');
+            $table->string('employmentStatus');
+        });
+        $this->get('/travel/payments')->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('deposits.0.createdBy', 'Owner')->where('deposits.0.created_at', now()->toDateString()));
     }
 
     public function test_deposit_allocation_reduces_invoice_balance_and_posts_transfer(): void
@@ -422,6 +462,8 @@ class BookingWorkflowTest extends TestCase
             $table->text('specialRequirements')->nullable();
             $table->string('currency')->default('MYR');
             $table->integer('durationDays')->default(7);
+            $table->integer('durationNights')->default(6);
+            $table->string('region')->nullable();
             $table->integer('defaultMinPax')->nullable();
             $table->integer('defaultMaxPax')->nullable();
             $table->decimal('listPrice');
@@ -447,6 +489,8 @@ class BookingWorkflowTest extends TestCase
         Schema::create('TravelBooking', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('reference');
             $table->string('customerId')->nullable();
             $table->string('packageId')->nullable();
@@ -483,6 +527,8 @@ class BookingWorkflowTest extends TestCase
             $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('packageId');
@@ -498,11 +544,16 @@ class BookingWorkflowTest extends TestCase
         Schema::create('TravelEnquiry', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->string('reference')->nullable();
+            $table->string('customerName')->nullable();
+            $table->dateTime('createdAt')->nullable();
             $table->string('assignedToUserId');
             $table->string('status');
             $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelBookingPayment', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id');
             $table->string('bookingId');
             $table->string('financePaymentId');
@@ -636,6 +687,8 @@ class BookingWorkflowTest extends TestCase
             $table->dateTime('createdAt');
         });
         Schema::create('TravelUnallocatedDeposit', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id');
             $table->string('accountBookId');
             $table->string('customerId');

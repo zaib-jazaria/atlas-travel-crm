@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import { computed, ref } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 
@@ -57,7 +58,7 @@ const passengerTypes = computed(() => {
 });
 const passengerSummary = computed(() => passengerTypes.value.map((item) => `${item.count} ${item.type.toLowerCase()}${item.count === 1 ? '' : 's'}`).join(' · '));
 const money = (amount: number) => `${props.quote.snapshot.currency || 'MYR'} ${Number(amount || 0).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const date = (value?: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' }) : 'To be confirmed';
+const date = (value?: string | null) => displayDayMonthYear(value) || 'To be confirmed';
 const issuedDate = computed(() => date(props.quote.snapshot.issuedAt));
 const expiresDate = computed(() => date(props.quote.expiresAt));
 const address = computed(() => (props.quote.snapshot.company?.address ?? []).filter(Boolean).join(', '));

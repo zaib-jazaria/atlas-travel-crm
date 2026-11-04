@@ -9,9 +9,10 @@ use App\Services\Assistant\OpenAiResponsesModelClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\DevCommands;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -29,6 +30,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Validator::replacer('date_format', static function (string $message, string $attribute, string $rule, array $parameters): string {
+            $formats = array_map(static fn (string $format): string => match ($format) {
+                'Y-m-d', 'd/m/Y' => 'DD/MM/YYYY',
+                'Y-m-d H:i', 'd/m/Y H:i' => 'DD/MM/YYYY HH:mm',
+                default => $format,
+            }, $parameters);
+
+            return str_replace(':format', implode(' or ', $formats), $message);
+        });
+
         $caBundle = config('assistant.tls_ca_bundle');
         if (is_string($caBundle) && is_file($caBundle)) {
             Http::globalOptions(['verify' => $caBundle]);

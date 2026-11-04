@@ -148,6 +148,14 @@ class ResourceController extends Controller
         }
         $columns = $definition['columns'];
         $query->select(array_unique($rowColumns));
+        if (($module === 'travel' && in_array($resource, ['enquiries', 'packages', 'departures'], true))
+            || ($module === 'hr' && in_array($resource, ['employees', 'leave', 'claims'], true))) {
+            $columns = array_map(fn (string $column): string => $column === 'created_by_id' ? 'createdBy' : $column, $columns);
+            $query->selectSub(
+                DB::table('User')->select('name')->whereColumn('User.id', $definition['table'].'.created_by_id'),
+                'createdBy',
+            );
+        }
         if ($module === 'hr' && in_array($resource, ['leave', 'claims'], true)) {
             $requestTable = $resource === 'leave' ? 'AtlasHrLeaveRequest' : 'AtlasHrClaim';
             $columns = ['employeeName', ...$columns];
@@ -368,6 +376,7 @@ class ResourceController extends Controller
                 $join->on('invoiceCustomer.id', '=', 'invoice.customerId')->on('invoiceCustomer.accountBookId', '=', 'booking.accountBookId');
             })
             ->leftJoin('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
+            ->leftJoin('User as creator', 'creator.id', '=', 'booking.created_by_id')
             ->where('booking.accountBookId', $companyId)
             ->when($role === 'CLERK', fn ($filter) => $filter->where('booking.salesUserId', $request->user()->id));
 
@@ -395,6 +404,7 @@ class ResourceController extends Controller
         $rows = $bookings
             ->select([
                 'booking.id', 'booking.reference', 'booking.status', 'booking.travelers', 'booking.total',
+                'booking.created_by_id', 'booking.created_at', 'creator.name as createdBy',
                 'booking.financeInvoiceId', 'booking.financeSyncError', 'traveler.name as travelerName', 'traveler.email as travelerEmail',
                 'traveler.phone as travelerPhone', 'package.name as packageName', 'package.destination',
                 'salesperson.name as salesName', 'invoice.number as invoiceNumber', 'invoice.date as invoiceDate',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import { Link } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
@@ -13,7 +14,7 @@ const props = defineProps<{
     profile: { registrationNumber?: string; phonePrimary?: string; email?: string; legalAddress1?: string; legalAddress2?: string; legalCity?: string; legalPostCode?: string; legalState?: string; legalCountry?: string } | null;
 }>();
 const money = (value: string) => `${props.invoice.currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const date = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+const date = (value: string | null) => displayDayMonthYear(value) || '—';
 </script>
 
 <template>

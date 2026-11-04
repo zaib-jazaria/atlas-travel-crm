@@ -215,12 +215,12 @@ function voidInvoice(row: Record<string, unknown>) {
 }
 
 function titleCase(value: string): string {
-    return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (letter) => letter.toUpperCase());
+    return value.replaceAll('_', ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (letter) => letter.toUpperCase());
 }
 
 function display(value: unknown, column?: string): string {
     if (value === null || value === undefined || value === '') return '—';
-    if ((column === 'requestedTravelDate' || (employeeRegister && ['startDate', 'endDate', 'dateOfBirth'].includes(column ?? ''))
+    if ((column === 'requestedTravelDate' || column === 'created_at' || (props.module === 'travel' && props.resource === 'departures' && ['departureDate', 'returnDate'].includes(column ?? '')) || (employeeRegister && ['startDate', 'endDate', 'dateOfBirth'].includes(column ?? ''))
         || (props.module === 'hr' && ['leave', 'claims'].includes(props.resource) && ['startDate', 'endDate', 'claimDate', 'createdAt'].includes(column ?? '')))
         && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
         return displayDayMonthYear(value);

@@ -28,13 +28,15 @@ class TravelPaymentController extends Controller
             ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
             ->where('booking.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->leftJoin('User as creator', 'creator.id', '=', 'receipt.created_by_id')
             ->orderByDesc('receipt.createdAt')->limit(100)
-            ->get(['receipt.id', 'receipt.financePaymentId', 'receipt.paymentNumber', 'receipt.amount', 'receipt.date',
+            ->get(['receipt.created_at', 'creator.name as createdBy', 'receipt.id', 'receipt.financePaymentId', 'receipt.paymentNumber', 'receipt.amount', 'receipt.date',
                 'receipt.method', 'receipt.proofFileName', 'booking.reference as bookingReference', 'customer.name as customerName']);
         $deposits = DB::table('TravelUnallocatedDeposit as deposit')->join('TravelCustomer as customer', 'customer.id', '=', 'deposit.customerId')
             ->where('deposit.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
+            ->leftJoin('User as creator', 'creator.id', '=', 'deposit.created_by_id')
             ->orderByDesc('deposit.createdAt')->limit(100)
-            ->get(['deposit.id', 'deposit.customerId', 'deposit.financePaymentId', 'deposit.paymentNumber', 'deposit.amount', 'deposit.date',
+            ->get(['deposit.created_at', 'creator.name as createdBy', 'deposit.id', 'deposit.customerId', 'deposit.financePaymentId', 'deposit.paymentNumber', 'deposit.amount', 'deposit.date',
                 'deposit.method', 'deposit.proofFileName', 'customer.name as customerName']);
         $allocated = DB::table('TravelDepositAllocation')->whereIn('depositId', $deposits->pluck('id'))
             ->groupBy('depositId')->selectRaw('"depositId", SUM(amount) AS allocated')->pluck('allocated', 'depositId');
@@ -77,7 +79,7 @@ class TravelPaymentController extends Controller
         }
         [$proofKey, $proofName, $proofMime, $proofSize] = $this->storeProof($request->file('proof'));
         try {
-            DB::transaction(function () use ($companyId, $data, $proofKey, $proofName, $proofMime, $proofSize): void {
+            DB::transaction(function () use ($companyId, $data, $proofKey, $proofName, $proofMime, $proofSize, $request): void {
                 $email = $data['customerEmail'] ? strtolower(trim($data['customerEmail'])) : null;
                 $phone = trim($data['customerPhone'] ?? '') ?: null;
                 $traveler = $email ? DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('email', $email)->first() : null;
@@ -111,7 +113,7 @@ class TravelPaymentController extends Controller
                         'creditLimit' => 0, 'outstanding' => 0, 'active' => true, 'createdAt' => now(), 'updatedAt' => now()]);
                 }
                 $this->posting->post($companyId, $financeCustomerId, $data, $proofKey, $proofName, $proofMime, $proofSize,
-                    travelerId: $travelerId);
+                    travelerId: $travelerId, createdById: $request->user()->id);
             });
         } catch (Throwable $exception) {
             Storage::disk('local')->delete('atlas-payment-proofs/'.basename($proofKey));
@@ -145,7 +147,7 @@ class TravelPaymentController extends Controller
         $invoice = DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $booking->financeInvoiceId)->firstOrFail();
         [$proofKey, $proofName, $proofMime, $proofSize] = $this->storeProof($request->file('proof'));
         try {
-            $this->posting->post($companyId, $invoice->customerId, $data, $proofKey, $proofName, $proofMime, $proofSize, $booking);
+            $this->posting->post($companyId, $invoice->customerId, $data, $proofKey, $proofName, $proofMime, $proofSize, $booking, createdById: $request->user()->id);
         } catch (Throwable $exception) {
             Storage::disk('local')->delete('atlas-payment-proofs/'.basename($proofKey));
             throw $exception;

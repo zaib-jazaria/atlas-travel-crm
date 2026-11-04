@@ -25,7 +25,10 @@ class EmployeeController extends Controller
     {
         $this->authorizeManage($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail();
+        $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)
+            ->select('AtlasEmployee.*')->selectSub(
+                DB::table('User')->select('name')->whereColumn('User.id', 'AtlasEmployee.created_by_id'), 'createdBy',
+            )->firstOrFail();
 
         return $this->form($request, $employee);
     }
@@ -36,7 +39,7 @@ class EmployeeController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $data = $this->validated($request, $companyId);
         DB::table('AtlasEmployee')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
-            ...$data, 'createdAt' => now(), 'updatedAt' => now()]);
+            ...$data, 'created_by_id' => $request->user()->id, 'created_at' => now()->toDateString(), 'createdAt' => now(), 'updatedAt' => now()]);
 
         return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])->with('success', 'Employee added.');
     }

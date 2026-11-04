@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import { computed, watch } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
 
 interface Package {
-    id: string; code: string; name: string; destination: string; region: string | null;
+    createdBy: string | null; created_at: string | null; id: string; code: string; name: string; destination: string; region: string | null;
     durationDays: number; durationNights: number; listPrice: string; childWithBedListPrice?: string | null;
     childWithoutBedListPrice?: string | null; infantListPrice?: string | null; singleListPrice?: string | null; promoPrice: string | null;
     defaultMinPax: number | null; defaultMaxPax: number | null; commissionType: string;
@@ -52,6 +53,10 @@ function archive() {
 <template>
     <AtlasLayout :busy="form.processing">
         <div class="mx-auto max-w-4xl">
+            <dl v-if="package" class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ package.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(package.created_at) || '—' }}</dd></div>
+            </dl>
             <form novalidate class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <p v-if="form.hasErrors" role="alert" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">Please check the highlighted fields below and try again.</p>
                 <div class="grid gap-5 sm:grid-cols-2">

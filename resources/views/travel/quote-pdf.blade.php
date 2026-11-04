@@ -85,7 +85,7 @@
     </tr></table>
 
     <table class="facts"><tr>
-        <td><h3>Departure</h3><strong>{{ !empty($snapshot['departureDate']) ? \Illuminate\Support\Carbon::parse($snapshot['departureDate'])->format('d M Y') : 'To be confirmed' }}</strong></td>
+        <td><h3>Departure</h3><strong>{{ !empty($snapshot['departureDate']) ? \Illuminate\Support\Carbon::parse($snapshot['departureDate'])->format('d/m/Y') : 'To be confirmed' }}</strong></td>
         <td><h3>Travellers</h3><strong>{{ $snapshot['travelers'] ?? 0 }} total</strong><br><span class="muted">{{ $passengerSummary }}</span></td>
         <td><h3>Status</h3><strong>Accepted by customer</strong></td>
     </tr></table>

@@ -30,7 +30,7 @@ final class LeaveWorkflowService
             $values = ['id' => $id, 'accountBookId' => $companyId, 'employeeId' => $employee->id,
                 'leaveType' => trim($data['leaveType']), 'startDate' => $data['startDate'], 'endDate' => $data['endDate'],
                 'reason' => trim($data['reason'] ?? '') ?: null, 'status' => count($this->approvalRoles($approval)) ? 'PENDING' : 'APPROVED',
-                'approvalStep' => 0, 'createdAt' => $now, 'updatedAt' => $now];
+                'approvalStep' => 0, 'created_by_id' => $userId, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now];
             if ($attachment) {
                 $values['attachmentName'] = substr(preg_replace('/[^A-Za-z0-9._-]/', '_', $attachment['name']), 0, 120);
                 $values['attachmentMime'] = $attachment['mime'];

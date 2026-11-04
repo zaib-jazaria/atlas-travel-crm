@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { displayDayMonthYear } from '../../dateFormat';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import { ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
@@ -7,7 +8,7 @@ import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 interface Day { id: string; dayNumber: number; title: string; description: string; meals: string | null }
 interface Component { id: string; type: string; description: string; unitListPrice: string }
 const props = defineProps<{
-    package: { id: string; code: string; name: string; durationDays: number; listPrice: string; currency: string };
+    package: { createdBy: string | null; created_at: string | null; id: string; code: string; name: string; durationDays: number; listPrice: string; currency: string };
     days: Day[];
     components: Component[];
     canEditItinerary: boolean;
@@ -64,7 +65,11 @@ function removeDay(id: string) {
         <Link href="/modules/travel/packages" class="text-sm font-medium text-atlas-600">← Packages</Link>
         <h1 class="mt-3 text-3xl font-semibold text-slate-950">{{ package.name }}</h1>
         <p class="mt-1 text-sm text-slate-600">{{ package.code }} · {{ package.durationDays }} days · {{ package.currency }} {{ package.listPrice }} per traveller</p>
-        <section class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <dl  class="mt-5 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm sm:grid-cols-2">
+                <div><dt class="font-medium text-slate-500">Created by</dt><dd class="mt-1 text-slate-900">{{ package.createdBy || '—' }}</dd></div>
+                <div><dt class="font-medium text-slate-500">Created at</dt><dd class="mt-1 text-slate-900">{{ displayDayMonthYear(package.created_at) || '—' }}</dd></div>
+            </dl>
+            <section class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 class="text-xl font-semibold text-slate-950">Itinerary</h2>
             <div v-for="day in days" :key="day.id" class="mt-4 rounded-xl border border-slate-200 p-4">
                 <div class="flex items-start justify-between gap-3"><div><p class="font-semibold text-slate-900">Day {{ day.dayNumber }} · {{ day.title }}</p><p class="mt-2 whitespace-pre-line text-sm text-slate-600">{{ day.description }}</p><p v-if="day.meals" class="mt-2 text-xs text-slate-500">Meals: {{ day.meals }}</p></div><div v-if="canEditItinerary" class="flex gap-3 text-sm"><button class="text-atlas-600" @click="editDay(day)">Edit</button><button class="text-red-600" @click="removeDay(day.id)" aria-label="Delete record" title="Delete record"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button></div></div>

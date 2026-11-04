@@ -2,25 +2,30 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\ExecuteAssistantProposal;
 use App\Ai\Agents\MyAtlasAssistant;
+use App\Jobs\ExecuteAssistantProposal;
 use App\Models\User;
 use App\Services\Assistant\AssistantActionRegistry;
+use App\Services\Assistant\AssistantActor;
 use App\Services\Assistant\AssistantActorResolver;
 use App\Services\Assistant\AssistantDomainActions;
 use App\Services\Assistant\AssistantProposalExecutor;
 use App\Services\Assistant\AssistantToolActionRunner;
+use App\Services\Assistant\AssistantTravelContactActions;
+use App\Services\Assistant\AssistantTravelWorkflowActions;
 use App\Services\Assistant\FakeModelClient;
 use App\Services\Assistant\ModelClient;
 use App\Services\Assistant\SqlReportExecutor;
 use App\Services\Hr\PayrollWorkflowService;
+use App\Services\Travel\BookingQuotationService;
+use App\Services\Travel\TravelDepositAllocationService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -30,6 +35,7 @@ use Inertia\Testing\AssertableInertia;
 use Laravel\Ai\Responses\Data\ToolCall;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 final class AssistantWorkflowTest extends TestCase
@@ -151,7 +157,7 @@ final class AssistantWorkflowTest extends TestCase
 
     public function test_open_quotation_amendment_uses_existing_update_rules_and_approval(): void
     {
-        $service = app(\App\Services\Travel\BookingQuotationService::class);
+        $service = app(BookingQuotationService::class);
         $bookingId = $service->create('company-a', 'owner-a', 'OWNER', $service->validate([
             'customerName' => 'Amina', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'travelers' => 2,
         ]));
@@ -180,16 +186,23 @@ final class AssistantWorkflowTest extends TestCase
     public function test_email_quote_delivery_uses_configured_mail_transport_and_records_actual_send(): void
     {
         Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
-            $table->string('id'); $table->string('accountBookId'); $table->string('name');
+            $table->string('id');
+            $table->string('accountBookId');
+            $table->string('name');
             foreach (['registrationNumber', 'tin', 'tourismRegistrationNo', 'sstRegistrationNo', 'phonePrimary', 'email', 'website',
                 'legalAddress1', 'legalAddress2', 'legalPostCode', 'legalCity', 'legalState', 'legalCountry',
                 'mailingAddress1', 'mailingAddress2', 'mailingPostCode', 'mailingCity', 'mailingState', 'mailingCountry',
-                'logoData', 'logoMimeType'] as $column) $table->text($column)->nullable();
+                'logoData', 'logoMimeType'] as $column) {
+                $table->text($column)->nullable();
+            }
         });
         DB::table('TravelCompanyProfile')->insert(['id' => 'profile-a', 'accountBookId' => 'company-a', 'name' => 'Atlas Travel']);
         Schema::table('TravelQuoteRevision', function (Blueprint $table): void {
-            $table->string('tokenHash')->nullable(); $table->text('snapshot')->nullable();
-            $table->dateTime('expiresAt')->nullable(); $table->string('createdById')->nullable(); $table->dateTime('createdAt')->nullable();
+            $table->string('tokenHash')->nullable();
+            $table->text('snapshot')->nullable();
+            $table->dateTime('expiresAt')->nullable();
+            $table->string('createdById')->nullable();
+            $table->dateTime('createdAt')->nullable();
         });
         config(['mail.default' => 'smtp', 'atlas.public_url' => 'https://atlas.example.test']);
         Mail::shouldReceive('raw')->once()->withArgs(function (string $body, callable $configure): bool {
@@ -198,9 +211,10 @@ final class AssistantWorkflowTest extends TestCase
             $message->shouldReceive('to')->once()->with('amina@example.test')->andReturn($message);
             $message->shouldReceive('subject')->once()->withArgs(fn (string $subject): bool => str_starts_with($subject, 'Travel quotation ') && str_ends_with($subject, ' from Atlas Travel'))->andReturn($message);
             $configure($message);
+
             return true;
         })->andReturnNull();
-        $service = app(\App\Services\Travel\BookingQuotationService::class);
+        $service = app(BookingQuotationService::class);
         $bookingId = $service->create('company-a', 'owner-a', 'OWNER', $service->validate([
             'customerName' => 'Amina', 'customerEmail' => 'amina@example.test', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'travelers' => 2,
         ]));
@@ -229,21 +243,21 @@ final class AssistantWorkflowTest extends TestCase
 
     public function test_travel_workflow_respects_passenger_and_commission_special_permissions(): void
     {
-        $actions = app(\App\Services\Assistant\AssistantTravelWorkflowActions::class);
+        $actions = app(AssistantTravelWorkflowActions::class);
         $owner = User::query()->findOrFail('owner-a');
-        $passengerActor = new \App\Services\Assistant\AssistantActor($owner, 'company-a', 'OWNER', ['use-assistant', 'travel.passengers.view']);
+        $passengerActor = new AssistantActor($owner, 'company-a', 'OWNER', ['use-assistant', 'travel.passengers.view']);
         try {
             $actions->authorizeRead($passengerActor, ['operation' => 'passengers']);
             $this->fail('Passenger details should require the visa-pipeline permission used by the Travel screen.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
 
-        $commissionActor = new \App\Services\Assistant\AssistantActor($owner, 'company-a', 'OWNER', ['use-assistant', 'travel.commissions.manage']);
+        $commissionActor = new AssistantActor($owner, 'company-a', 'OWNER', ['use-assistant', 'travel.commissions.manage']);
         try {
             $actions->authorizeWrite($commissionActor, ['operation' => 'update_commission']);
             $this->fail('Commission edits should require the commission override permission used by the Travel controller.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
     }
@@ -251,20 +265,35 @@ final class AssistantWorkflowTest extends TestCase
     public function test_deposit_allocation_uses_an_approved_proposal_and_the_existing_finance_service(): void
     {
         Schema::create('TravelUnallocatedDeposit', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('customerId');
-            $table->string('financePaymentId'); $table->string('paymentNumber'); $table->decimal('amount', 18, 2);
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('customerId');
+            $table->string('financePaymentId');
+            $table->string('paymentNumber');
+            $table->decimal('amount', 18, 2);
         });
         Schema::create('CustomerPayment', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->decimal('amount', 18, 2);
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->decimal('amount', 18, 2);
         });
         Schema::create('CustomerInvoice', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('number'); $table->decimal('balance', 18, 2);
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('number');
+            $table->decimal('balance', 18, 2);
         });
         Schema::create('CustomerPaymentApplication', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('paymentId'); $table->decimal('amount', 18, 2);
+            $table->string('id')->primary();
+            $table->string('paymentId');
+            $table->decimal('amount', 18, 2);
         });
         Schema::create('TravelDepositAllocation', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('depositId'); $table->string('bookingId');
+            $table->string('id')->primary();
+            $table->string('depositId');
+            $table->string('bookingId');
         });
         $bookingId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
         DB::table('TravelCustomer')->insert(['id' => 'traveller-a', 'accountBookId' => 'company-a', 'name' => 'Amina']);
@@ -274,10 +303,10 @@ final class AssistantWorkflowTest extends TestCase
             'financePaymentId' => 'payment-a', 'paymentNumber' => 'RCP-0001', 'amount' => 500]);
         DB::table('CustomerPayment')->insert(['id' => 'payment-a', 'accountBookId' => 'company-a', 'amount' => 500]);
         DB::table('CustomerInvoice')->insert(['id' => 'invoice-a', 'accountBookId' => 'company-a', 'number' => 'INV-0001', 'balance' => 900]);
-        $service = \Mockery::mock(\App\Services\Travel\TravelDepositAllocationService::class);
+        $service = \Mockery::mock(TravelDepositAllocationService::class);
         $service->shouldReceive('allocate')->once()->with('company-a', 'owner-a', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', $bookingId, '200.00')
             ->andReturn(['deposit_id' => 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'booking_id' => $bookingId, 'amount' => '200.00']);
-        $this->app->instance(\App\Services\Travel\TravelDepositAllocationService::class, $service);
+        $this->app->instance(TravelDepositAllocationService::class, $service);
         $conversation = $this->createConversation('owner-a');
         [$messageId, $taskId] = $this->createAgentTask($conversation, 'Apply RM200 from receipt RCP-0001 to booking AT-DEPOSIT-01.');
         $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
@@ -407,8 +436,8 @@ final class AssistantWorkflowTest extends TestCase
     {
         DB::table('User')->insert(['id' => 'clerk-a', 'email' => 'clerk@example.test', 'name' => 'Travel Clerk',
             'passwordHash' => bcrypt('password'), 'role' => 'CLERK', 'accountBookId' => 'company-a', 'active' => true]);
-        $actor = new \App\Services\Assistant\AssistantActor(User::query()->findOrFail('clerk-a'), 'company-a', 'CLERK');
-        $actions = app(\App\Services\Assistant\AssistantTravelContactActions::class);
+        $actor = new AssistantActor(User::query()->findOrFail('clerk-a'), 'company-a', 'CLERK');
+        $actions = app(AssistantTravelContactActions::class);
         $enquiry = $actions->validate('travel.enquiry.save.v1', $actor, [
             'customerName' => 'Nadia', 'travelers' => 1, 'assignedToUserId' => 'owner-a',
         ]);
@@ -418,13 +447,13 @@ final class AssistantWorkflowTest extends TestCase
         try {
             $actions->authorize('travel.enquiry.save.v1', $actor, ['enquiryId' => 'not-assigned-to-clerk']);
             $this->fail('A clerk must not access an enquiry that is not assigned to them.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(404, $exception->getStatusCode());
         }
         try {
             $actions->authorize('travel.traveller.save.v1', $actor, ['travelerName' => 'Nadia']);
             $this->fail('A clerk must not create a traveller record.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
     }
@@ -578,49 +607,115 @@ final class AssistantWorkflowTest extends TestCase
     public function test_travel_departure_passenger_room_cost_commission_and_reminder_actions_use_approval_flow(): void
     {
         Schema::table('TravelDeparture', function (Blueprint $table): void {
-            $table->string('packageId')->nullable(); $table->date('departureDate')->nullable(); $table->date('returnDate')->nullable();
-            $table->integer('minimumPax')->nullable(); $table->integer('maximumPax')->nullable(); $table->string('status')->nullable();
-            $table->text('instructions')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('packageId')->nullable();
+            $table->date('departureDate')->nullable();
+            $table->date('returnDate')->nullable();
+            $table->integer('minimumPax')->nullable();
+            $table->integer('maximumPax')->nullable();
+            $table->string('status')->nullable();
+            $table->text('instructions')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::table('TravelPassenger', function (Blueprint $table): void {
-            $table->string('fullName')->nullable(); $table->string('category')->nullable(); $table->string('gender')->nullable();
-            $table->date('dateOfBirth')->nullable(); $table->string('nationality')->nullable(); $table->string('visaStatus')->nullable();
-            $table->boolean('passportChecked')->default(false); $table->boolean('visaDocsChecked')->default(false); $table->boolean('ticketChecked')->default(false);
-            $table->text('notes')->nullable(); $table->string('roomId')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('fullName')->nullable();
+            $table->string('category')->nullable();
+            $table->string('gender')->nullable();
+            $table->date('dateOfBirth')->nullable();
+            $table->string('nationality')->nullable();
+            $table->string('visaStatus')->nullable();
+            $table->boolean('passportChecked')->default(false);
+            $table->boolean('visaDocsChecked')->default(false);
+            $table->boolean('ticketChecked')->default(false);
+            $table->text('notes')->nullable();
+            $table->string('roomId')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelRoom', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('departureId'); $table->string('label'); $table->integer('capacity');
-            $table->string('type'); $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('id')->primary();
+            $table->string('departureId');
+            $table->string('label');
+            $table->integer('capacity');
+            $table->string('type');
+            $table->text('notes')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TourCostSheet', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('departureId');
-            $table->string('sellingCurrency')->default('MYR'); $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('departureId');
+            $table->string('sellingCurrency')->default('MYR');
+            $table->text('notes')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TourCostComponent', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('costSheetId'); $table->string('type'); $table->string('name');
-            $table->string('supplierName')->nullable(); $table->string('costBasis'); $table->decimal('quantity', 18, 4); $table->string('originalCurrency');
-            $table->decimal('unitCostOriginal', 18, 4); $table->decimal('lockedFxRate', 18, 6); $table->decimal('currentFxRate', 18, 6)->nullable();
-            $table->dateTime('fxCheckedAt')->nullable(); $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('id')->primary();
+            $table->string('costSheetId');
+            $table->string('type');
+            $table->string('name');
+            $table->string('supplierName')->nullable();
+            $table->string('costBasis');
+            $table->decimal('quantity', 18, 4);
+            $table->string('originalCurrency');
+            $table->decimal('unitCostOriginal', 18, 4);
+            $table->decimal('lockedFxRate', 18, 6);
+            $table->decimal('currentFxRate', 18, 6)->nullable();
+            $table->dateTime('fxCheckedAt')->nullable();
+            $table->text('notes')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelReminder', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('key'); $table->string('kind');
-            $table->string('title'); $table->text('detail')->nullable(); $table->string('targetType'); $table->string('targetId');
-            $table->string('assigneeId')->nullable(); $table->dateTime('dueAt')->nullable(); $table->string('status');
-            $table->dateTime('closedAt')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('key');
+            $table->string('kind');
+            $table->string('title');
+            $table->text('detail')->nullable();
+            $table->string('targetType');
+            $table->string('targetId');
+            $table->string('assigneeId')->nullable();
+            $table->dateTime('dueAt')->nullable();
+            $table->string('status');
+            $table->dateTime('closedAt')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TourAllotment', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('departureId'); $table->string('type');
-            $table->string('supplierName'); $table->string('reference')->nullable(); $table->integer('blockedQuantity');
-            $table->integer('releasedQuantity'); $table->string('depositCurrency'); $table->decimal('depositAmount', 18, 2);
-            $table->date('materializationDate')->nullable(); $table->date('releaseDeadlineDate'); $table->string('status');
-            $table->text('notes')->nullable(); $table->dateTime('createdAt')->nullable(); $table->dateTime('updatedAt')->nullable();
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('departureId');
+            $table->string('type');
+            $table->string('supplierName');
+            $table->string('reference')->nullable();
+            $table->integer('blockedQuantity');
+            $table->integer('releasedQuantity');
+            $table->string('depositCurrency');
+            $table->decimal('depositAmount', 18, 2);
+            $table->date('materializationDate')->nullable();
+            $table->date('releaseDeadlineDate');
+            $table->string('status');
+            $table->text('notes')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelUnallocatedDeposit', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('customerId');
-            $table->string('financePaymentId'); $table->string('paymentNumber'); $table->decimal('amount', 18, 2); $table->date('date'); $table->string('method');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('customerId');
+            $table->string('financePaymentId');
+            $table->string('paymentNumber');
+            $table->decimal('amount', 18, 2);
+            $table->date('date');
+            $table->string('method');
         });
         Schema::create('CustomerPaymentApplication', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('paymentId'); $table->decimal('amount', 18, 2);
+            $table->string('id')->primary();
+            $table->string('paymentId');
+            $table->decimal('amount', 18, 2);
         });
         $departureId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
         DB::table('TravelDeparture')->insert(['id' => $departureId, 'accountBookId' => 'company-a', 'packageId' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -1545,6 +1640,8 @@ final class AssistantWorkflowTest extends TestCase
     {
         $this->seedLeaveData();
         Schema::create('AtlasHrClaim', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('employeeId');
@@ -1851,6 +1948,8 @@ final class AssistantWorkflowTest extends TestCase
             $table->json('data');
         });
         Schema::create('AtlasHrLeaveRequest', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('employeeId');
@@ -1983,6 +2082,8 @@ final class AssistantWorkflowTest extends TestCase
         Schema::create('TravelPackage', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('code')->nullable();
             $table->string('name');
             $table->string('destination');
@@ -2028,6 +2129,8 @@ final class AssistantWorkflowTest extends TestCase
         Schema::create('TravelBooking', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('reference');
             $table->string('customerId')->nullable();
             $table->string('packageId')->nullable();
@@ -2056,6 +2159,8 @@ final class AssistantWorkflowTest extends TestCase
             $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('TravelBookingPayment', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('bookingId');
             $table->string('paymentNumber')->nullable();
@@ -2075,6 +2180,8 @@ final class AssistantWorkflowTest extends TestCase
             $table->string('bookingId');
         });
         Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
         });

@@ -2,6 +2,7 @@
 
 namespace App\Services\Assistant;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -97,6 +98,7 @@ final class AssistantTravelWorkflowActions
             'close_reminder' => $this->validateReminder($actor, $args),
             default => throw new \InvalidArgumentException('Unsupported Travel operation.'),
         };
+
         return ['operation' => $op, ...$values, '_missing_fields' => []];
     }
 
@@ -160,6 +162,7 @@ final class AssistantTravelWorkflowActions
         if ($roomId) {
             $fingerprint['room_occupancy'] = DB::table('TravelPassenger')->where('roomId', $roomId)->count();
         }
+
         return $fingerprint;
     }
 
@@ -167,6 +170,7 @@ final class AssistantTravelWorkflowActions
     {
         $clean = $this->validate($actor, $args);
         unset($clean['_missing_fields']);
+
         return match ($clean['operation']) {
             'save_departure' => $this->executeDeparture($actor, $clean),
             'save_passenger' => $this->executePassenger($actor, $clean),
@@ -183,10 +187,14 @@ final class AssistantTravelWorkflowActions
     private function packageDetails(AssistantActor $actor, array $args, string $query): array
     {
         $q = DB::table('TravelPackage')->where('accountBookId', $actor->companyId)->where('active', true);
-        if (! empty($args['packageId'])) $q->where('id', $args['packageId']);
-        elseif ($query !== '') $q->where(fn ($b) => $b->where('name', 'like', "%{$query}%")->orWhere('code', 'like', "%{$query}%")->orWhere('destination', 'like', "%{$query}%"));
+        if (! empty($args['packageId'])) {
+            $q->where('id', $args['packageId']);
+        } elseif ($query !== '') {
+            $q->where(fn ($b) => $b->where('name', 'like', "%{$query}%")->orWhere('code', 'like', "%{$query}%")->orWhere('destination', 'like', "%{$query}%"));
+        }
         $rows = $q->orderBy('name')->limit(10)->get();
         $packages = $rows->map(fn ($p) => [...(array) $p, 'itinerary' => DB::table('TravelItineraryDay')->where('packageId', $p->id)->orderBy('dayNumber')->get(['dayNumber', 'title', 'description', 'meals'])->all()])->all();
+
         return ['packages' => $packages];
     }
 
@@ -200,8 +208,10 @@ final class AssistantTravelWorkflowActions
             ->when($query !== '', fn ($b) => $b->where(fn ($x) => $x->where('p.name', 'like', "%{$query}%")->orWhere('p.destination', 'like', "%{$query}%")))
             ->when(! empty($args['packageId']), fn ($b) => $b->where('d.packageId', $args['packageId']))
             ->orderBy('d.departureDate')->limit(30)->get(['d.id', 'd.packageId', 'd.departureDate', 'd.returnDate', 'd.minimumPax', 'd.maximumPax', 'd.status', 'p.name as packageName', 'p.destination']);
+
         return ['departures' => $rows->map(function ($d) use ($actor): array {
             $confirmed = (int) DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('departureId', $d->id)->where('status', 'CONFIRMED')->sum('travelers');
+
             return [...(array) $d, 'confirmedSeats' => $confirmed, 'remainingSeats' => $d->maximumPax === null ? null : max(0, (int) $d->maximumPax - $confirmed)];
         })->all()];
     }
@@ -238,7 +248,9 @@ final class AssistantTravelWorkflowActions
 
         abort_if($departure->count() > 1, 422, 'More than one departure matches. Please provide a departure date or select a specific departure.');
         $departure = $departure->first();
-        if (! $departure) return ['manifest' => null, 'passengers' => [], 'rooming' => []];
+        if (! $departure) {
+            return ['manifest' => null, 'passengers' => [], 'rooming' => []];
+        }
 
         $rows = DB::table('TravelBooking as booking')->join('TravelPassenger as passenger', 'passenger.bookingId', '=', 'booking.id')
             ->leftJoin('TravelRoom as room', 'room.id', '=', 'passenger.roomId')
@@ -264,11 +276,10 @@ final class AssistantTravelWorkflowActions
         return ['manifest' => (array) $departure, 'passengerCount' => count($passengers),
             'passengers' => $passengers, 'rooming' => $rooming,
             'unassignedRoomCount' => collect($passengers)->whereNull('roomId')->count(),
-            'verificationOutstandingCount' => collect($passengers)->filter(fn (array $passenger): bool =>
-                ! $passenger['passportChecked'] || ! $passenger['visaDocsChecked'] || ! $passenger['ticketChecked'])->count()];
+            'verificationOutstandingCount' => collect($passengers)->filter(fn (array $passenger): bool => ! $passenger['passportChecked'] || ! $passenger['visaDocsChecked'] || ! $passenger['ticketChecked'])->count()];
     }
 
-    private function monthlyPassengerManifest(AssistantActor $actor, string $month, \Illuminate\Support\Collection $departures): array
+    private function monthlyPassengerManifest(AssistantActor $actor, string $month, Collection $departures): array
     {
         if ($departures->isEmpty()) {
             return ['period' => $month, 'totalConfirmedPax' => 0, 'listedPassengerRecords' => 0,
@@ -364,6 +375,7 @@ final class AssistantTravelWorkflowActions
                 'breakEvenPax' => $breakEven, 'liveMarginMyr' => $sheet ? round($margin, 2) : null,
                 'fxExposureMyr' => $sheet ? round($fxExposure, 2) : null, 'releaseDeadlineDate' => $activeDeadline];
         }
+
         return ['operations' => $result];
     }
 
@@ -391,6 +403,7 @@ final class AssistantTravelWorkflowActions
             $applied = (float) DB::table('CustomerPaymentApplication')->where('paymentId', function ($query) use ($row): void {
                 $query->select('financePaymentId')->from('TravelUnallocatedDeposit')->where('id', $row->id);
             })->sum('amount');
+
             return [...(array) $row, 'appliedAmount' => round($applied, 2), 'remainingAmount' => round((float) $row->amount - $applied, 2)];
         })->filter(fn (array $row): bool => $row['remainingAmount'] > 0)->values()->all()];
     }
@@ -423,9 +436,12 @@ final class AssistantTravelWorkflowActions
             ->when(! empty($args['bookingId']), fn ($b) => $b->where('id', $args['bookingId']))
             ->when(! empty($args['bookingReference']), fn ($b) => $b->where('reference', trim($args['bookingReference'])))
             ->when($actor->role === 'CLERK', fn ($b) => $b->where('salesUserId', $actor->user->id));
-        if ($lock) $q->lockForUpdate();
+        if ($lock) {
+            $q->lockForUpdate();
+        }
         $matches = $q->limit(2)->get();
         abort_if($matches->count() > 1, 422, 'The booking reference is ambiguous.');
+
         return $matches->first();
     }
 
@@ -436,7 +452,10 @@ final class AssistantTravelWorkflowActions
         if (! empty($v['departureId'])) {
             abort_unless(DB::table('TravelDeparture')->where('accountBookId', $actor->companyId)->where('id', $v['departureId'])->exists(), 404);
         }
-        if (isset($v['maximumPax']) && $v['maximumPax'] < $v['minimumPax']) throw ValidationException::withMessages(['maximumPax' => 'Maximum passenger count cannot be lower than minimum.']);
+        if (isset($v['maximumPax']) && $v['maximumPax'] < $v['minimumPax']) {
+            throw ValidationException::withMessages(['maximumPax' => 'Maximum passenger count cannot be lower than minimum.']);
+        }
+
         return $v;
     }
 
@@ -448,13 +467,18 @@ final class AssistantTravelWorkflowActions
         $v['bookingId'] = $booking->id;
         $old = ! empty($v['passengerId']) ? DB::table('TravelPassenger')->where('bookingId', $booking->id)->where('id', $v['passengerId'])->first() : null;
         abort_if(! empty($v['passengerId']) && ! $old, 404);
-        if (! $old && DB::table('TravelPassenger')->where('bookingId', $booking->id)->count() >= $booking->travelers) throw ValidationException::withMessages(['bookingId' => 'All booked seats already have passenger records.']);
+        if (! $old && DB::table('TravelPassenger')->where('bookingId', $booking->id)->count() >= $booking->travelers) {
+            throw ValidationException::withMessages(['bookingId' => 'All booked seats already have passenger records.']);
+        }
         if (! empty($v['roomId'])) {
             $room = DB::table('TravelRoom')->where('departureId', $booking->departureId)->where('id', $v['roomId'])->first();
             abort_unless($room, 422, 'Choose a room on this booking departure.');
             $occupied = DB::table('TravelPassenger')->where('roomId', $room->id)->when($old, fn ($q) => $q->where('id', '!=', $old->id))->count();
-            if ($occupied >= $room->capacity) throw ValidationException::withMessages(['roomId' => 'The selected room is full.']);
+            if ($occupied >= $room->capacity) {
+                throw ValidationException::withMessages(['roomId' => 'The selected room is full.']);
+            }
         }
+
         return $v;
     }
 
@@ -462,7 +486,10 @@ final class AssistantTravelWorkflowActions
     {
         abort_unless(DB::table('TravelDeparture')->where('accountBookId', $actor->companyId)->where('id', $a['departureId'] ?? '')->exists(), 404);
         $v = validator($a, ['departureId' => ['required', 'uuid'], 'roomId' => ['nullable', 'uuid'], 'label' => ['required', 'string', 'min:1', 'max:80'], 'capacity' => ['required', 'integer', 'between:1,8'], 'type' => ['required', Rule::in(['SINGLE', 'TWIN', 'TRIPLE', 'QUAD', 'OTHER'])], 'notes' => ['nullable', 'string', 'max:1000']])->validate();
-        if (! empty($v['roomId'])) abort_unless(DB::table('TravelRoom')->where('departureId', $v['departureId'])->where('id', $v['roomId'])->exists(), 404);
+        if (! empty($v['roomId'])) {
+            abort_unless(DB::table('TravelRoom')->where('departureId', $v['departureId'])->where('id', $v['roomId'])->exists(), 404);
+        }
+
         return $v;
     }
 
@@ -475,6 +502,7 @@ final class AssistantTravelWorkflowActions
                 ->where('s.accountBookId', $actor->companyId)->where('s.departureId', $v['departureId'])->where('c.id', $v['componentId'])->exists();
             abort_unless($component, 404);
         }
+
         return $v;
     }
 
@@ -483,8 +511,13 @@ final class AssistantTravelWorkflowActions
         $departure = DB::table('TravelDeparture')->where('accountBookId', $actor->companyId)->where('id', $a['departureId'] ?? '')->first();
         abort_unless($departure, 404);
         $v = validator($a, ['departureId' => ['required', 'uuid'], 'allotmentId' => ['nullable', 'uuid'], 'type' => ['required', Rule::in(['AIR', 'HOTEL'])], 'supplierName' => ['required', 'string', 'max:160'], 'reference' => ['nullable', 'string', 'max:160'], 'blockedQuantity' => ['required', 'integer', 'min:1'], 'releasedQuantity' => ['required', 'integer', 'min:0', 'lte:blockedQuantity'], 'depositCurrency' => ['required', 'alpha', 'size:3'], 'depositAmount' => ['required', 'numeric', 'min:0'], 'materializationDate' => ['nullable', 'date_format:Y-m-d'], 'releaseDeadlineDate' => ['required', 'date_format:Y-m-d'], 'status' => ['required', Rule::in(['ACTIVE', 'RELEASED', 'FINALIZED', 'CANCELLED'])], 'notes' => ['nullable', 'string', 'max:5000']])->validate();
-        if (! empty($v['allotmentId'])) abort_unless(DB::table('TourAllotment')->where('accountBookId', $actor->companyId)->where('departureId', $v['departureId'])->where('id', $v['allotmentId'])->exists(), 404);
-        if ($v['releaseDeadlineDate'] > substr($departure->departureDate, 0, 10)) throw ValidationException::withMessages(['releaseDeadlineDate' => 'The release deadline must be on or before departure.']);
+        if (! empty($v['allotmentId'])) {
+            abort_unless(DB::table('TourAllotment')->where('accountBookId', $actor->companyId)->where('departureId', $v['departureId'])->where('id', $v['allotmentId'])->exists(), 404);
+        }
+        if ($v['releaseDeadlineDate'] > substr($departure->departureDate, 0, 10)) {
+            throw ValidationException::withMessages(['releaseDeadlineDate' => 'The release deadline must be on or before departure.']);
+        }
+
         return $v;
     }
 
@@ -493,8 +526,11 @@ final class AssistantTravelWorkflowActions
         $booking = $this->booking($actor, $a, false);
         abort_unless($booking && $booking->commissionStatus === 'PENDING', 422, 'Only pending commissions can be edited.');
         $v = validator($a, ['bookingId' => ['nullable', 'uuid'], 'bookingReference' => ['nullable', 'string', 'max:80'], 'commissionType' => ['required', Rule::in(['PERCENT', 'FIXED'])], 'commissionUnit' => ['required', Rule::in(['PER_TRAVELER', 'PER_BOOKING'])], 'commissionValue' => ['required', 'numeric', 'min:0', 'max:999999', 'decimal:0,4']])->validate();
-        if ($v['commissionType'] === 'PERCENT' && $v['commissionValue'] > 100) throw ValidationException::withMessages(['commissionValue' => 'Percentage commission cannot exceed 100%.']);
+        if ($v['commissionType'] === 'PERCENT' && $v['commissionValue'] > 100) {
+            throw ValidationException::withMessages(['commissionValue' => 'Percentage commission cannot exceed 100%.']);
+        }
         $v['bookingId'] = $booking->id;
+
         return $v;
     }
 
@@ -503,9 +539,14 @@ final class AssistantTravelWorkflowActions
         $booking = $this->booking($actor, $a, false);
         abort_unless($booking, 404);
         $v = validator($a, ['bookingId' => ['nullable', 'uuid'], 'bookingReference' => ['nullable', 'string', 'max:80'], 'status' => ['required', Rule::in(['APPROVED', 'PAID', 'VOID'])]])->validate();
-        $allowed = match ($v['status']) { 'APPROVED', 'VOID' => $booking->commissionStatus === 'PENDING', 'PAID' => $booking->commissionStatus === 'APPROVED' };
-        if (! $allowed) throw ValidationException::withMessages(['status' => 'This commission state transition is not allowed.']);
+        $allowed = match ($v['status']) {
+            'APPROVED', 'VOID' => $booking->commissionStatus === 'PENDING', 'PAID' => $booking->commissionStatus === 'APPROVED'
+        };
+        if (! $allowed) {
+            throw ValidationException::withMessages(['status' => 'This commission state transition is not allowed.']);
+        }
         $v['bookingId'] = $booking->id;
+
         return $v;
     }
 
@@ -514,6 +555,7 @@ final class AssistantTravelWorkflowActions
         $r = DB::table('TravelReminder')->where('accountBookId', $actor->companyId)->where('id', $a['reminderId'] ?? '')
             ->where('status', 'OPEN')->when($actor->role === 'CLERK', fn ($q) => $q->where('assigneeId', $actor->user->id))->first();
         abort_unless($r, 404);
+
         return ['reminderId' => $r->id, 'title' => $r->title];
     }
 
@@ -524,12 +566,21 @@ final class AssistantTravelWorkflowActions
             $row = ! empty($a['departureId']) ? $q->where('id', $a['departureId'])->lockForUpdate()->first() : null;
             abort_if(! empty($a['departureId']) && ! $row, 404);
             $confirmed = $row ? (int) DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('departureId', $row->id)->where('status', 'CONFIRMED')->sum('travelers') : 0;
-            if ($a['status'] === 'CANCELLED' && $confirmed > 0) throw ValidationException::withMessages(['status' => 'A departure with confirmed bookings cannot be cancelled here. Review affected bookings first.']);
-            if ($a['maximumPax'] !== null && $confirmed > $a['maximumPax']) throw ValidationException::withMessages(['maximumPax' => 'Maximum seats cannot be below confirmed passengers.']);
+            if ($a['status'] === 'CANCELLED' && $confirmed > 0) {
+                throw ValidationException::withMessages(['status' => 'A departure with confirmed bookings cannot be cancelled here. Review affected bookings first.']);
+            }
+            if ($a['maximumPax'] !== null && $confirmed > $a['maximumPax']) {
+                throw ValidationException::withMessages(['maximumPax' => 'Maximum seats cannot be below confirmed passengers.']);
+            }
             $values = array_diff_key($a, ['operation' => true, 'departureId' => true]);
             $now = now();
-            if ($row) DB::table('TravelDeparture')->where('id', $row->id)->update([...$values, 'updatedAt' => $now]);
-            else { $id = (string) Str::uuid(); DB::table('TravelDeparture')->insert(['id' => $id, 'accountBookId' => $actor->companyId, ...$values, 'createdAt' => $now, 'updatedAt' => $now]); }
+            if ($row) {
+                DB::table('TravelDeparture')->where('id', $row->id)->update([...$values, 'updatedAt' => $now]);
+            } else {
+                $id = (string) Str::uuid();
+                DB::table('TravelDeparture')->insert(['id' => $id, 'accountBookId' => $actor->companyId, ...$values, 'created_by_id' => $actor->user->id, 'created_at' => $now->toDateString(), 'createdAt' => $now, 'updatedAt' => $now]);
+            }
+
             return ['status' => 'SUCCEEDED', 'message' => 'Departure saved.', 'departureId' => $row->id ?? $id];
         }, 3);
     }
@@ -541,32 +592,52 @@ final class AssistantTravelWorkflowActions
             $passengerId = $a['passengerId'] ?? null;
             $existing = $passengerId ? DB::table('TravelPassenger')->where('bookingId', $booking->id)->where('id', $passengerId)->lockForUpdate()->first() : null;
             abort_if($passengerId && ! $existing, 404);
-            if (! $existing && DB::table('TravelPassenger')->where('bookingId', $booking->id)->count() >= $booking->travelers) throw ValidationException::withMessages(['bookingId' => 'All booked seats already have passenger records.']);
+            if (! $existing && DB::table('TravelPassenger')->where('bookingId', $booking->id)->count() >= $booking->travelers) {
+                throw ValidationException::withMessages(['bookingId' => 'All booked seats already have passenger records.']);
+            }
             if (! empty($a['roomId'])) {
                 $room = DB::table('TravelRoom')->where('departureId', $booking->departureId)->where('id', $a['roomId'])->lockForUpdate()->first();
                 abort_unless($room, 404);
                 $occupied = DB::table('TravelPassenger')->where('roomId', $room->id)->when($existing, fn ($q) => $q->where('id', '!=', $existing->id))->count();
-                if ($occupied >= $room->capacity) throw ValidationException::withMessages(['roomId' => 'The selected room is full.']);
+                if ($occupied >= $room->capacity) {
+                    throw ValidationException::withMessages(['roomId' => 'The selected room is full.']);
+                }
             }
             $values = array_intersect_key($a, array_flip(['fullName', 'category', 'gender', 'dateOfBirth', 'nationality', 'visaStatus', 'passportChecked', 'visaDocsChecked', 'ticketChecked', 'roomId', 'notes']));
-            $values['fullName'] = trim($values['fullName']); $values['nationality'] = strtoupper($values['nationality'] ?? '') ?: null; $values['updatedAt'] = now();
-            if ($passengerId) DB::table('TravelPassenger')->where('bookingId', $booking->id)->where('id', $passengerId)->update($values);
-            else { $passengerId = (string) Str::uuid(); DB::table('TravelPassenger')->insert(['id' => $passengerId, 'bookingId' => $booking->id, ...$values, 'createdAt' => now()]); }
+            $values['fullName'] = trim($values['fullName']);
+            $values['nationality'] = strtoupper($values['nationality'] ?? '') ?: null;
+            $values['updatedAt'] = now();
+            if ($passengerId) {
+                DB::table('TravelPassenger')->where('bookingId', $booking->id)->where('id', $passengerId)->update($values);
+            } else {
+                $passengerId = (string) Str::uuid();
+                DB::table('TravelPassenger')->insert(['id' => $passengerId, 'bookingId' => $booking->id, ...$values, 'createdAt' => now()]);
+            }
+
             return ['status' => 'SUCCEEDED', 'message' => 'Passenger record saved. Passport and visa verification remain a staff responsibility.', 'passengerId' => $passengerId, 'bookingReference' => $booking->reference];
         }, 3);
     }
 
     private function executeRoom(AssistantActor $actor, array $a): array
     {
-        return DB::transaction(function () use ($actor, $a): array {
+        return DB::transaction(function () use ($a): array {
             $room = ! empty($a['roomId']) ? DB::table('TravelRoom')->where('departureId', $a['departureId'])->where('id', $a['roomId'])->lockForUpdate()->first() : null;
             abort_if(! empty($a['roomId']) && ! $room, 404);
             $duplicate = DB::table('TravelRoom')->where('departureId', $a['departureId'])->where('label', $a['label'])->when($room, fn ($q) => $q->where('id', '!=', $room->id))->exists();
-            if ($duplicate) throw ValidationException::withMessages(['label' => 'A room with this label already exists on this departure.']);
-            if ($room && $a['capacity'] < DB::table('TravelPassenger')->where('roomId', $room->id)->count()) throw ValidationException::withMessages(['capacity' => 'Capacity cannot be lower than current occupancy.']);
+            if ($duplicate) {
+                throw ValidationException::withMessages(['label' => 'A room with this label already exists on this departure.']);
+            }
+            if ($room && $a['capacity'] < DB::table('TravelPassenger')->where('roomId', $room->id)->count()) {
+                throw ValidationException::withMessages(['capacity' => 'Capacity cannot be lower than current occupancy.']);
+            }
             $values = ['label' => trim($a['label']), 'capacity' => $a['capacity'], 'type' => $a['type'], 'notes' => $a['notes'] ?? null, 'updatedAt' => now()];
-            if ($room) DB::table('TravelRoom')->where('id', $room->id)->update($values);
-            else { $id = (string) Str::uuid(); DB::table('TravelRoom')->insert(['id' => $id, 'departureId' => $a['departureId'], ...$values, 'createdAt' => now()]); }
+            if ($room) {
+                DB::table('TravelRoom')->where('id', $room->id)->update($values);
+            } else {
+                $id = (string) Str::uuid();
+                DB::table('TravelRoom')->insert(['id' => $id, 'departureId' => $a['departureId'], ...$values, 'createdAt' => now()]);
+            }
+
             return ['status' => 'SUCCEEDED', 'message' => 'Room saved.', 'roomId' => $room->id ?? $id];
         }, 3);
     }
@@ -575,13 +646,22 @@ final class AssistantTravelWorkflowActions
     {
         return DB::transaction(function () use ($actor, $a): array {
             $sheet = DB::table('TourCostSheet')->where('accountBookId', $actor->companyId)->where('departureId', $a['departureId'])->lockForUpdate()->first();
-            if (! $sheet) { $sheetId = (string) Str::uuid(); DB::table('TourCostSheet')->insert(['id' => $sheetId, 'accountBookId' => $actor->companyId, 'departureId' => $a['departureId'], 'sellingCurrency' => 'MYR', 'createdAt' => now(), 'updatedAt' => now()]); }
-            else $sheetId = $sheet->id;
+            if (! $sheet) {
+                $sheetId = (string) Str::uuid();
+                DB::table('TourCostSheet')->insert(['id' => $sheetId, 'accountBookId' => $actor->companyId, 'departureId' => $a['departureId'], 'sellingCurrency' => 'MYR', 'createdAt' => now(), 'updatedAt' => now()]);
+            } else {
+                $sheetId = $sheet->id;
+            }
             $id = $a['componentId'] ?? (string) Str::uuid();
             $values = array_intersect_key($a, array_flip(['type', 'name', 'supplierName', 'costBasis', 'quantity', 'originalCurrency', 'unitCostOriginal', 'lockedFxRate', 'currentFxRate', 'notes']));
             $values = [...$values, 'name' => trim($values['name']), 'supplierName' => trim($values['supplierName'] ?? '') ?: null, 'originalCurrency' => strtoupper($values['originalCurrency']), 'fxCheckedAt' => isset($values['currentFxRate']) ? now() : null, 'updatedAt' => now()];
-            if (! empty($a['componentId'])) { $count = DB::table('TourCostComponent')->where('costSheetId', $sheetId)->where('id', $id)->update($values); abort_unless($count, 404); }
-            else DB::table('TourCostComponent')->insert(['id' => $id, 'costSheetId' => $sheetId, ...$values, 'createdAt' => now()]);
+            if (! empty($a['componentId'])) {
+                $count = DB::table('TourCostComponent')->where('costSheetId', $sheetId)->where('id', $id)->update($values);
+                abort_unless($count, 404);
+            } else {
+                DB::table('TourCostComponent')->insert(['id' => $id, 'costSheetId' => $sheetId, ...$values, 'createdAt' => now()]);
+            }
+
             return ['status' => 'SUCCEEDED', 'message' => 'Tour cost component saved.', 'componentId' => $id, 'departureId' => $a['departureId']];
         }, 3);
     }
@@ -591,8 +671,13 @@ final class AssistantTravelWorkflowActions
         $id = $a['allotmentId'] ?? (string) Str::uuid();
         $values = array_intersect_key($a, array_flip(['type', 'supplierName', 'reference', 'blockedQuantity', 'releasedQuantity', 'depositCurrency', 'depositAmount', 'materializationDate', 'releaseDeadlineDate', 'status', 'notes']));
         $values = [...$values, 'supplierName' => trim($values['supplierName']), 'reference' => trim($values['reference'] ?? '') ?: null, 'depositCurrency' => strtoupper($values['depositCurrency']), 'updatedAt' => now()];
-        if (! empty($a['allotmentId'])) { $count = DB::table('TourAllotment')->where('accountBookId', $actor->companyId)->where('departureId', $a['departureId'])->where('id', $id)->update($values); abort_unless($count, 404); }
-        else DB::table('TourAllotment')->insert(['id' => $id, 'accountBookId' => $actor->companyId, 'departureId' => $a['departureId'], ...$values, 'createdAt' => now()]);
+        if (! empty($a['allotmentId'])) {
+            $count = DB::table('TourAllotment')->where('accountBookId', $actor->companyId)->where('departureId', $a['departureId'])->where('id', $id)->update($values);
+            abort_unless($count, 404);
+        } else {
+            DB::table('TourAllotment')->insert(['id' => $id, 'accountBookId' => $actor->companyId, 'departureId' => $a['departureId'], ...$values, 'createdAt' => now()]);
+        }
+
         return ['status' => 'SUCCEEDED', 'message' => 'Supplier allotment saved.', 'allotmentId' => $id, 'departureId' => $a['departureId']];
     }
 
@@ -600,7 +685,9 @@ final class AssistantTravelWorkflowActions
     {
         return DB::transaction(function () use ($actor, $a): array {
             $booking = $this->booking($actor, $a, true);
-            if ($booking->commissionStatus !== 'PENDING') throw ValidationException::withMessages(['commission' => 'Only pending commissions can be edited.']);
+            if ($booking->commissionStatus !== 'PENDING') {
+                throw ValidationException::withMessages(['commission' => 'Only pending commissions can be edited.']);
+            }
             $list = (float) $booking->listUnitPrice * $booking->travelers;
             $legacyPrice = (float) $booking->listUnitPrice - (float) $booking->discountPerTraveler;
             $categories = [
@@ -615,6 +702,7 @@ final class AssistantTravelWorkflowActions
             $base = $a['commissionUnit'] === 'PER_TRAVELER' ? $a['commissionValue'] * $booking->travelers : $a['commissionValue'];
             $amount = $a['commissionType'] === 'PERCENT' ? $sale * $a['commissionValue'] / 100 : $base * $factor;
             DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $booking->id)->update(['commissionType' => $a['commissionType'], 'commissionUnit' => $a['commissionUnit'], 'commissionValue' => $a['commissionValue'], 'commissionAmount' => round($amount, 2), 'updatedAt' => now()]);
+
             return ['status' => 'SUCCEEDED', 'message' => 'Pending commission updated.', 'bookingReference' => $booking->reference, 'commissionAmount' => round($amount, 2)];
         }, 3);
     }
@@ -623,9 +711,14 @@ final class AssistantTravelWorkflowActions
     {
         return DB::transaction(function () use ($actor, $a): array {
             $booking = $this->booking($actor, $a, true);
-            $allowed = match ($a['status']) { 'APPROVED', 'VOID' => $booking->commissionStatus === 'PENDING', 'PAID' => $booking->commissionStatus === 'APPROVED' };
-            if (! $allowed) throw ValidationException::withMessages(['status' => 'Commission status changed; prepare a fresh proposal.']);
+            $allowed = match ($a['status']) {
+                'APPROVED', 'VOID' => $booking->commissionStatus === 'PENDING', 'PAID' => $booking->commissionStatus === 'APPROVED'
+            };
+            if (! $allowed) {
+                throw ValidationException::withMessages(['status' => 'Commission status changed; prepare a fresh proposal.']);
+            }
             DB::table('TravelBooking')->where('accountBookId', $actor->companyId)->where('id', $booking->id)->update(['commissionStatus' => $a['status'], 'updatedAt' => now()]);
+
             return ['status' => 'SUCCEEDED', 'message' => 'Commission status updated.', 'bookingReference' => $booking->reference, 'commissionStatus' => $a['status']];
         }, 3);
     }
@@ -633,9 +726,12 @@ final class AssistantTravelWorkflowActions
     private function executeReminder(AssistantActor $actor, array $a): array
     {
         $query = DB::table('TravelReminder')->where('accountBookId', $actor->companyId)->where('id', $a['reminderId'])->where('status', 'OPEN');
-        if ($actor->role === 'CLERK') $query->where('assigneeId', $actor->user->id);
+        if ($actor->role === 'CLERK') {
+            $query->where('assigneeId', $actor->user->id);
+        }
         $count = $query->update(['status' => 'DONE', 'closedAt' => now(), 'updatedAt' => now()]);
         abort_unless($count, 409, 'Reminder is no longer open or assigned to you.');
+
         return ['status' => 'SUCCEEDED', 'message' => 'Travel reminder closed.', 'reminderId' => $a['reminderId']];
     }
 

@@ -5,10 +5,12 @@ import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import { confirmAction } from '../../confirmAction';
-import { displayDayMonthYear } from '../../dateFormat';
+import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
 import { generateRequestId } from '../../requestId';
 
 interface Booking {
+    createdBy: string | null;
+    created_at: string | null;
     id: string;
     reference: string;
     status: string;
@@ -94,7 +96,7 @@ const invoiceWhatsAppUrl = computed(() => {
     return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
 });
 
-const formatDate = (value: string | null) => value ? new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Date to be confirmed';
+const formatDate = (value: string | null) => displayDayMonthYear(value) || 'Date to be confirmed';
 const formatMoney = (value: string | null, currency = 'RM') => value === null ? '—' : `${currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const todayInMalaysia = () => {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
@@ -224,7 +226,7 @@ function openPaymentDialog(booking: Booking) {
     paymentForm.reset();
     paymentForm.clearErrors();
     paymentForm.requestId = generateRequestId();
-    paymentForm.date = todayInMalaysia();
+    paymentForm.date = displayDayMonthYear(todayInMalaysia());
     paymentForm.method = 'BANK';
     paymentDialogOpen.value = true;
 }
@@ -262,6 +264,7 @@ function closePaymentDialog() {
 
 function submitBookingPayment() {
     if (!selectedPaymentBooking.value) return;
+    paymentForm.transform((data) => ({ ...data, date: submitDayMonthYear(data.date) }));
     paymentForm.post(`/travel/payments/bookings/${selectedPaymentBooking.value.id}`, {
         forceFormData: true,
         preserveScroll: true,
@@ -363,7 +366,7 @@ function closeAcceptedQuote() {
                 <table class="w-full min-w-[1120px] text-left text-sm">
                     <thead class="border-b border-slate-200 bg-slate-50/80 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                         <tr>
-                            <th class="px-5 py-3">Quote / booking</th><th class="px-4 py-3">Traveler</th><th class="px-4 py-3">Package / departure</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Total</th><th class="px-4 py-3">Finance invoice</th><th class="px-4 py-3">Balance</th><th class="px-5 py-3">Actions</th>
+                            <th class="px-5 py-3">Quote / booking</th><th class="px-4 py-3">Traveler</th><th class="px-4 py-3">Package / departure</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Total</th><th class="px-4 py-3">Finance invoice</th><th class="px-4 py-3">Balance</th><th class="px-4 py-3">Created by</th><th class="px-4 py-3">Created at</th><th class="px-5 py-3">Actions</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
@@ -375,9 +378,11 @@ function closeAcceptedQuote() {
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{{ formatMoney(booking.total) }}</td>
                             <td class="px-4 py-3"><template v-if="booking.financeInvoiceId"><span class="font-semibold text-slate-700">{{ booking.invoiceNumber || 'Invoice issued' }}</span><span class="mt-1 block text-xs text-slate-500">Due {{ formatDate(booking.invoiceDueDate) }}</span></template><span v-else class="text-slate-400">—</span></td>
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{{ formatMoney(booking.invoiceBalance) }}</td>
+                            <td class="px-4 py-3">{{ booking.createdBy || '—' }}</td>
+                            <td class="whitespace-nowrap px-4 py-3">{{ displayDayMonthYear(booking.created_at) || '—' }}</td>
                             <td class="px-5 py-3"><button type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-atlas-300 hover:bg-atlas-50 hover:text-atlas-800" @click="openBookingDetails(booking)">View details &amp; actions</button></td>
                         </tr>
-                        <tr v-if="bookings.data.length === 0"><td colspan="8" class="px-5 py-14 text-center text-sm text-slate-500">No bookings or quotations match your search.</td></tr>
+                        <tr v-if="bookings.data.length === 0"><td colspan="10" class="px-5 py-14 text-center text-sm text-slate-500">No bookings or quotations match your search.</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -398,6 +403,8 @@ function closeAcceptedQuote() {
                                 <div><dt class="text-xs text-slate-500">Package</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.packageName }}</dd></div>
                                 <div><dt class="text-xs text-slate-500">Destination / departure</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.destination || '—' }} · {{ formatDate(bookingDetails.departureDate) }}</dd></div>
                                 <div><dt class="text-xs text-slate-500">Travelers / salesperson</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.travelers }} travelers · {{ bookingDetails.salesName || '—' }}</dd></div>
+                                <div><dt class="text-xs text-slate-500">Created by</dt><dd class="mt-1 font-medium text-slate-900">{{ bookingDetails.createdBy || '—' }}</dd></div>
+                                <div><dt class="text-xs text-slate-500">Created at</dt><dd class="mt-1 font-medium text-slate-900">{{ displayDayMonthYear(bookingDetails.created_at) || '—' }}</dd></div>
                             </dl>
                         </section>
                         <section>
@@ -547,7 +554,7 @@ function closeAcceptedQuote() {
                     </header>
                     <form @submit.prevent="submitBookingPayment">
                         <div class="grid gap-4 px-6 py-5 sm:grid-cols-2">
-                            <label class="text-sm font-medium text-slate-700">Date *<input v-model="paymentForm.date" required type="date" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.date" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.date }}</span></label>
+                            <label class="text-sm font-medium text-slate-700">Date *<input v-model="paymentForm.date" required type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.date" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.date }}</span></label>
                             <label class="text-sm font-medium text-slate-700">Amount (MYR) *<input v-model="paymentForm.amount" required type="number" min="0.01" step="0.01" :max="selectedPaymentBooking.invoiceBalance || undefined" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.amount" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.amount }}</span></label>
                             <label class="text-sm font-medium text-slate-700">Method *<select v-model="paymentForm.method" required class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><option>BANK</option><option>CASH</option><option>CARD</option><option>EFT</option><option>CHEQUE</option><option>OTHER</option></select><span v-if="paymentForm.errors.method" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.method }}</span></label>
                             <label class="text-sm font-medium text-slate-700">Bank / transaction reference<input v-model="paymentForm.reference" maxlength="120" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.reference" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.reference }}</span></label>
