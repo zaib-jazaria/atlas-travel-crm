@@ -95,7 +95,7 @@ class TicketingDashboardService
             $companyId = $request->attributes->get('atlas.company')->id;
             $query->leftJoin('TravelCustomer as customer', fn ($join) => $join->on('customer.id', '=', 'booking.customerId')->where('customer.accountBookId', $companyId))
                 ->leftJoin('TravelPackage as package', fn ($join) => $join->on('package.id', '=', 'booking.packageId')->where('package.accountBookId', $companyId))
-                ->select(['booking.id', 'booking.reference', 'booking.total', 'quote.createdAt', 'quote.expiresAt',
+                ->select(['booking.id', 'booking.reference', 'booking.status', 'booking.total', 'quote.createdAt', 'quote.expiresAt',
                     'customer.name as customerName', 'customer.email', 'customer.phone', 'package.destination as requestedDestination'])
                 ->orderBy('quote.createdAt')->orderBy('booking.id');
         }
@@ -106,7 +106,7 @@ class TicketingDashboardService
                 ? route($resource.'.edit', ['id' => $row->id], false)
                 : route('resources.index', ['module' => 'travel', 'resource' => $resource, 'search' => $row->reference], false);
 
-            return ['id' => $row->id, 'reference' => $row->reference, 'customerName' => $row->customerName,
+            return ['id' => $row->id, 'reference' => $row->reference, 'status' => $row->status, 'customerName' => $row->customerName,
                 'destination' => $row->requestedDestination, 'contact' => $row->phone ?: $row->email,
                 'date' => CarbonImmutable::parse($row->createdAt, 'UTC')->setTimezone(self::TIMEZONE)->format('Y-m-d'),
                 'expiresOn' => $isEnquiry ? null : CarbonImmutable::parse($row->expiresAt, 'UTC')->setTimezone(self::TIMEZONE)->format('Y-m-d'),

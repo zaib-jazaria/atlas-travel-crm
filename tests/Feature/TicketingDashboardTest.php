@@ -127,7 +127,7 @@ class TicketingDashboardTest extends TestCase
         $this->enquiry('foreign', ['accountBookId' => 'other']);
         $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page->where('actions.0.count', 2));
         $this->getJson('/dashboard/ticketing/records/recent-enquiries')->assertOk()->assertJsonPath('total', 2)
-            ->assertJsonPath('data.0.reference', 'EN-new')->assertJsonPath('data.0.href', '/travel/enquiries/new/edit')
+            ->assertJsonPath('data.0.status', 'NEW')->assertJsonPath('data.0.reference', 'EN-new')->assertJsonPath('data.0.href', '/travel/enquiries/new/edit')
             ->assertJsonMissing(['reference' => 'EN-foreign'])->assertJsonMissing(['reference' => 'EN-unassigned']);
     }
 
@@ -150,7 +150,7 @@ class TicketingDashboardTest extends TestCase
         $this->quote('ready', 2, 'LINK_READY');
         $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page->where('actions.1.count', 1));
         $this->getJson('/dashboard/ticketing/records/awaiting-approval')->assertOk()->assertJsonPath('total', 1)
-            ->assertJsonPath('data.0.reference', 'AT-waiting')->assertJsonPath('data.0.href', '/travel/bookings/waiting/edit')
+            ->assertJsonPath('data.0.status', 'QUOTED')->assertJsonPath('data.0.reference', 'AT-waiting')->assertJsonPath('data.0.href', '/travel/bookings/waiting/edit')
             ->assertJsonPath('data.0.customerName', 'Amina Customer')->assertJsonPath('data.0.destination', 'Tokyo');
     }
 
