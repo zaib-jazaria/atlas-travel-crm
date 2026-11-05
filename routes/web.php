@@ -52,6 +52,7 @@ use App\Http\Controllers\ResourceController;
 use App\Http\Controllers\RoleAdministrationController;
 use App\Http\Controllers\RoomingController;
 use App\Http\Controllers\SupplierMatchController;
+use App\Http\Controllers\TicketingDashboardController;
 use App\Http\Controllers\TodayController;
 use App\Http\Controllers\TourLoadController;
 use App\Http\Controllers\TourOperationsController;
@@ -111,6 +112,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/settings/whatsapp-business/test-message', [WhatsAppBusinessSettingsController::class, 'testMessage'])->middleware('throttle:5,1')->name('settings.whatsapp-business.test-message');
         Route::post('/settings/whatsapp-business/sender-lines', [WhatsAppBusinessSettingsController::class, 'addSenderLine'])->name('settings.whatsapp-business.sender-lines');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
+        Route::get('/dashboard/ticketing/records/{type}', [TicketingDashboardController::class, 'records'])->name('dashboard.ticketing.records');
         Route::get('/today', TodayController::class)->middleware('can:use-assistant')->name('today');
         Route::middleware('can:use-assistant')->prefix('/assistant')->name('assistant.')->group(function (): void {
             Route::post('/conversations', [AssistantConversationController::class, 'store'])->middleware('throttle:assistant-conversations')->name('conversations.store');

@@ -186,13 +186,26 @@ class FinanceDashboardTest extends TestCase
         $ticketingRole = Role::query()->where('name', 'TICKETING')->sole();
         DB::table('User')->where('id', 'admin')->update(['role_id' => $ticketingRole->id, 'role' => 'CLERK']);
         $this->actingAs(User::query()->findOrFail('admin'))->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
-            ->component('Dashboard')->where('access.travel', true)->where('access.bookings', true)
-            ->where('access.invoices', false)->where('access.employees', false)
-            ->where('people', null)->where('cashflow', null));
+            ->component('Travel/TicketingDashboard')->where('access.enquiries', true)->where('access.bookings', true)
+            ->where('actions.0.count', 0)->where('actions.1.count', 0)->has('bookingTrend', 6));
     }
 
     private function createDashboardTables(): void
     {
+        Schema::create('TravelEnquiry', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('assignedToUserId');
+            $table->string('status');
+            $table->dateTime('createdAt');
+        });
+        Schema::create('TravelQuoteRevision', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('bookingId');
+            $table->integer('version');
+            $table->string('status');
+            $table->dateTime('expiresAt');
+        });
         Schema::create('TravelPackage', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
@@ -231,11 +244,13 @@ class FinanceDashboardTest extends TestCase
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('userId')->nullable();
+            $table->string('fullName')->default('HR Person');
             $table->string('employmentStatus');
         });
         Schema::create('AtlasHrAttendance', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->string('employeeId')->nullable();
             $table->dateTime('clockIn')->nullable();
             $table->dateTime('clockOut')->nullable();
         });

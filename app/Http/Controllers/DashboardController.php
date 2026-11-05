@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Travel\TicketingDashboardService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,8 +34,11 @@ class DashboardController extends Controller
         };
         $hasAnyPermission = static function (array $candidates) use ($hasPermission): bool {
             foreach ($candidates as $permission) {
-                if ($hasPermission($permission)) return true;
+                if ($hasPermission($permission)) {
+                    return true;
+                }
             }
+
             return false;
         };
         $canViewBookings = $hasAnyPermission(['travel.view', 'travel.bookings.view']);
@@ -57,6 +61,9 @@ class DashboardController extends Controller
         $canSeeTourLoad = $hasAnyPermission(['travel.tour-load.view']);
         $canSeeCommissions = $hasAnyPermission(['travel.commissions.view']);
         $canSeeReminders = $hasAnyPermission(['travel.reminders.view']);
+        if (in_array($role, ['CLERK', 'TICKETING'], true) && $canViewTravel) {
+            return Inertia::render('Travel/TicketingDashboard', app(TicketingDashboardService::class)->data($request));
+        }
         $monthStart = now()->startOfMonth();
         $nextMonth = $monthStart->copy()->addMonth();
         $today = now()->startOfDay();
