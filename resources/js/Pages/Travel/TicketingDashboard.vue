@@ -81,12 +81,12 @@ onBeforeUnmount(() => activeRequest?.abort());
                 <div>
                     <p class="text-xs font-semibold uppercase tracking-[0.18em] text-atlas-600">Ticketing &amp; tours</p>
                     <h1 class="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Your next great journey starts here, {{ firstName }}.</h1>
-                    <p class="mt-2 text-sm text-slate-500">Follow up on new leads, keep quotations moving, and see how your bookings are doing.</p>
+                    <p class="mt-2 text-sm text-slate-500">Follow up on new leads, keep bookings moving, and see how your bookings are doing.</p>
                     <p class="mt-3 inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600"><span class="size-1.5 rounded-full bg-teal-500" />Your assigned records <span class="text-slate-300">|</span> Updated {{ asOf }}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
                     <Link v-if="access.createEnquiry" href="/travel/enquiries/create" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">New enquiry</Link>
-                    <Link v-if="access.createBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-atlas-700">Create quotation <span aria-hidden="true">↗</span></Link>
+                    <Link v-if="access.createBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-atlas-700">Create booking <span aria-hidden="true">↗</span></Link>
                 </div>
             </header>
 
@@ -112,7 +112,7 @@ onBeforeUnmount(() => activeRequest?.abort());
                 <div class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-xs font-medium text-slate-500">Confirmed bookings · this month</p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.confirmedThisMonth }}</p><p class="mt-2 text-xs text-slate-500">Bookings created in {{ period }}</p></div>
                 <div class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-xs font-medium text-slate-500">Confirmed booking value</p><p class="mt-3 text-3xl font-semibold text-teal-700">{{ money(metrics.confirmedValue) }}</p><p class="mt-2 text-xs text-slate-500">For bookings created this month</p></div>
                 <div class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-xs font-medium text-slate-500">Travellers booked · this month</p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.travelersThisMonth }}</p><p class="mt-2 text-xs text-slate-500">On this month's confirmed bookings</p></div>
-                <Link href="/modules/travel/bookings" class="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-atlas-300 hover:shadow-sm"><p class="text-xs font-medium text-slate-500">Open quotations <span aria-hidden="true">↗</span></p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.openQuotes }}</p><p class="mt-2 text-xs text-slate-500">Your quotations across all dates</p></Link>
+                <Link href="/modules/travel/bookings" class="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-atlas-300 hover:shadow-sm"><p class="text-xs font-medium text-slate-500">Open bookings <span aria-hidden="true">↗</span></p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.openQuotes }}</p><p class="mt-2 text-xs text-slate-500">Your open bookings across all dates</p></Link>
             </section>
 
             <section class="grid gap-5" :class="access.enquiries && access.bookings ? 'xl:grid-cols-[0.85fr_1.35fr]' : ''" aria-label="Sales analytics">
@@ -133,9 +133,9 @@ onBeforeUnmount(() => activeRequest?.abort());
 
                 <article v-if="access.bookings" class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
                     <div class="flex flex-wrap items-start justify-between gap-3"><div><h2 class="font-semibold text-slate-900">Bookings over time</h2><p class="mt-1 text-xs text-slate-500">Bookings created each month, grouped by their current status</p></div><span class="rounded-lg bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700">{{ totalConfirmed }} confirmed</span></div>
-                    <div class="mt-5 flex flex-wrap gap-4 text-[11px] text-slate-500"><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-teal-500" />Confirmed</span><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-sky-400" />Quoted</span><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-rose-300" />Cancelled</span></div>
+                    <div class="mt-5 flex flex-wrap gap-4 text-[11px] text-slate-500"><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-teal-500" />Confirmed</span><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-sky-400" />Open</span><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-rose-300" />Cancelled</span></div>
                     <div class="mt-5 grid h-52 grid-cols-6 items-end gap-3 border-b border-slate-200 px-2 sm:gap-6" role="img" aria-label="Booking counts for the last six months. Detailed values follow in an accessible table.">
-                        <div v-for="month in bookingTrend" :key="month.month" class="flex h-full min-w-0 flex-col justify-end" :title="`${month.month}: ${month.confirmed} confirmed, ${month.quoted} quoted, ${month.cancelled} cancelled`">
+                        <div v-for="month in bookingTrend" :key="month.month" class="flex h-full min-w-0 flex-col justify-end" :title="`${month.month}: ${month.confirmed} confirmed, ${month.quoted} open, ${month.cancelled} cancelled`">
                             <span class="mb-2 text-center text-[10px] font-semibold text-slate-500">{{ month.confirmed + month.quoted + month.cancelled }}</span>
                             <div class="flex min-h-0 flex-1 flex-col justify-end">
                                 <div class="w-full rounded-t-md bg-rose-300" :style="{ height: `${month.cancelled / bookingPeak * 100}%` }" />
@@ -145,8 +145,8 @@ onBeforeUnmount(() => activeRequest?.abort());
                         </div>
                     </div>
                     <div class="mt-2 grid grid-cols-6 gap-3 px-2 text-center text-[11px] text-slate-500 sm:gap-6"><span v-for="month in bookingTrend" :key="month.month">{{ month.label }}</span></div>
-                    <table class="sr-only"><caption>Booking counts by creation month and current status</caption><thead><tr><th>Month</th><th>Confirmed</th><th>Quoted</th><th>Cancelled</th></tr></thead><tbody><tr v-for="month in bookingTrend" :key="month.month"><th>{{ month.month }}</th><td>{{ month.confirmed }}</td><td>{{ month.quoted }}</td><td>{{ month.cancelled }}</td></tr></tbody></table>
-                    <p v-if="!bookingTrend.some(month => month.confirmed + month.quoted + month.cancelled)" class="mt-3 text-xs text-slate-500">No bookings in this period. Your next quotation starts the chart.</p>
+                    <table class="sr-only"><caption>Booking counts by creation month and current status</caption><thead><tr><th>Month</th><th>Confirmed</th><th>Open</th><th>Cancelled</th></tr></thead><tbody><tr v-for="month in bookingTrend" :key="month.month"><th>{{ month.month }}</th><td>{{ month.confirmed }}</td><td>{{ month.quoted }}</td><td>{{ month.cancelled }}</td></tr></tbody></table>
+                    <p v-if="!bookingTrend.some(month => month.confirmed + month.quoted + month.cancelled)" class="mt-3 text-xs text-slate-500">No bookings in this period. Your next booking starts the chart.</p>
                 </article>
             </section>
 
@@ -155,7 +155,7 @@ onBeforeUnmount(() => activeRequest?.abort());
                 <div v-if="error" role="alert" class="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700">{{ error }}<button type="button" class="ml-2 font-semibold underline" @click="loadRecords(records?.current_page ?? 1)">Try again</button></div>
                 <div v-else-if="loading" role="status" class="rounded-xl bg-slate-50 px-5 py-14 text-center text-sm text-slate-500">Loading your records…</div>
                 <div v-else-if="records?.data.length" class="overflow-x-auto rounded-xl border border-slate-200">
-                    <table class="w-full text-left text-sm"><thead class="bg-slate-50 text-xs text-slate-500"><tr><th class="px-4 py-3">{{ selected.type === 'recent-enquiries' ? 'Enquiry' : 'Quotation' }}</th><th class="px-4 py-3">Customer / destination</th><th class="px-4 py-3">{{ selected.type === 'recent-enquiries' ? 'Received' : 'Issued / expires' }}</th><th v-if="selected.type === 'awaiting-approval'" class="px-4 py-3 text-right">Value</th><th class="px-4 py-3"><span class="sr-only">Open record</span></th></tr></thead>
+                    <table class="w-full text-left text-sm"><thead class="bg-slate-50 text-xs text-slate-500"><tr><th class="px-4 py-3">{{ selected.type === 'recent-enquiries' ? 'Enquiry' : 'Booking' }}</th><th class="px-4 py-3">Customer / destination</th><th class="px-4 py-3">{{ selected.type === 'recent-enquiries' ? 'Received' : 'Issued / expires' }}</th><th v-if="selected.type === 'awaiting-approval'" class="px-4 py-3 text-right">Value</th><th class="px-4 py-3"><span class="sr-only">Open record</span></th></tr></thead>
                         <tbody class="divide-y divide-slate-100"><tr v-for="row in records.data" :key="row.id" class="hover:bg-slate-50"><td class="whitespace-nowrap px-4 py-4 font-semibold text-slate-700">{{ row.reference }}</td><td class="px-4 py-4"><span class="block font-medium text-slate-800">{{ row.customerName || '—' }}</span><span class="mt-1 block text-xs text-slate-500">{{ row.destination || 'Destination to confirm' }}</span><span v-if="row.contact" class="mt-1 block text-xs text-slate-500">{{ row.contact }}</span></td><td class="whitespace-nowrap px-4 py-4 text-xs text-slate-600">{{ displayDayMonthYear(row.date) }}<span v-if="row.expiresOn" class="mt-1 block text-slate-400">Expires {{ displayDayMonthYear(row.expiresOn) }}</span></td><td v-if="row.amount !== null" class="whitespace-nowrap px-4 py-4 text-right font-medium text-slate-700">{{ money(row.amount) }}</td><td class="px-4 py-4"><Link :href="row.href" class="whitespace-nowrap rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-atlas-700 hover:bg-atlas-50" @click="closeRecords">Open <span aria-hidden="true">↗</span></Link></td></tr></tbody>
                     </table>
                 </div>

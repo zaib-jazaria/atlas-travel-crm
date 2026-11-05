@@ -38,7 +38,7 @@ class TicketingDashboardService
         }
         if ($bookingsAllowed) {
             $actions[] = ['type' => 'awaiting-approval', 'label' => 'Waiting for customer approval',
-                'detail' => 'Sent quotations · no acceptance or rejection yet',
+                'detail' => 'Sent bookings · no acceptance or rejection yet',
                 'count' => $this->awaitingApproval($request)->count(), 'tone' => 'blue',
                 'recordsUrl' => route('dashboard.ticketing.records', ['type' => 'awaiting-approval'], false)];
         }
