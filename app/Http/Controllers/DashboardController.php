@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Travel\TicketingDashboardService;
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,7 @@ class DashboardController extends Controller
         $role = $request->attributes->get('atlas.role');
         $permissions = $request->attributes->get('atlas.permissions', []);
         $legacyPermissions = match ($role) {
-            'OWNER', 'ADMIN' => ['travel.view', 'finance.view', 'hr.view', 'marketing.view', 'settings.view', 'users.view'],
+            'OWNER', 'ADMIN' => ['travel.view', 'finance.view', 'hr.view', 'marketing.view', 'settings.view'],
             'ACCOUNTANT' => ['finance.view'],
             'HR' => ['hr.view'],
             'CLERK', 'TICKETING' => ['travel.view'],
@@ -68,18 +69,18 @@ class DashboardController extends Controller
         $nextMonth = $monthStart->copy()->addMonth();
         $today = now()->startOfDay();
         $chartStart = $monthStart->copy()->subMonths(5);
-        $bookingQuery = DB::table('TravelBooking')->where('accountBookId', $accountBookId)->where('status', '<>', 'CANCELLED')
+        $bookingQuery = RecordAccess::table($request, 'TravelBooking')->where('accountBookId', $accountBookId)->where('status', '<>', 'CANCELLED')
             ->when(! $canViewBookings, fn ($query) => $query->whereRaw('1 = 0'))
             ->when($role === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id));
-        $employeeIds = DB::table('AtlasEmployee')->where('accountBookId', $accountBookId)->where('userId', $request->user()->id)->select('id');
-        $reviewableEmployeeIds = DB::table('AtlasEmployee')->where('accountBookId', $accountBookId)
+        $employeeIds = RecordAccess::table($request, 'AtlasEmployee')->where('accountBookId', $accountBookId)->where('userId', $request->user()->id)->select('id');
+        $reviewableEmployeeIds = RecordAccess::table($request, 'AtlasEmployee')->where('accountBookId', $accountBookId)
             ->where(fn ($query) => $query->where('userId', $request->user()->id)->orWhere('managerUserId', $request->user()->id))->select('id');
-        $confirmedPax = DB::table('TravelBooking')->select('departureId')->selectRaw('SUM(travelers) as confirmed_pax')
+        $confirmedPax = RecordAccess::table($request, 'TravelBooking')->select('departureId')->selectRaw('SUM(travelers) as confirmed_pax')
             ->where('accountBookId', $accountBookId)->where('status', 'CONFIRMED')
             ->when(! $canViewBookings && ! $canViewDepartures, fn ($query) => $query->whereRaw('1 = 0'))
             ->when($role === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
             ->groupBy('departureId');
-        $departures = DB::table('TravelDeparture as departure')
+        $departures = RecordAccess::scope($request, DB::table('TravelDeparture as departure'), 'TravelDeparture', 'departure')
             ->join('TravelPackage as package', 'package.id', '=', 'departure.packageId')
             ->leftJoinSub($confirmedPax, 'pax', fn ($join) => $join->on('pax.departureId', '=', 'departure.id'))
             ->where('departure.accountBookId', $accountBookId)
@@ -110,7 +111,7 @@ class DashboardController extends Controller
         )->first();
         $confirmedBookings = (int) $bookingSummary->confirmed_bookings;
         $openQuotes = (int) $bookingSummary->open_quotes;
-        $receivablesQuery = DB::table('CustomerInvoice')->where('CustomerInvoice.accountBookId', $accountBookId)
+        $receivablesQuery = RecordAccess::table($request, 'CustomerInvoice')->where('CustomerInvoice.accountBookId', $accountBookId)
             ->where('CustomerInvoice.balance', '>', 0)->where('CustomerInvoice.status', '<>', 'VOID')
             ->when($role === 'CLERK', function ($query) use ($bookingQuery): void {
                 $query->whereIn('id', (clone $bookingQuery)->whereNotNull('financeInvoiceId')->select('financeInvoiceId'));
@@ -122,7 +123,7 @@ class DashboardController extends Controller
             .'SUM(CASE WHEN '.$grammar->wrap('einvoiceStatus').' IN (?, ?) THEN 1 ELSE 0 END) as pending_einvoices',
             [$today->toDateString(), $today->toDateString(), 'NOT_SUBMITTED', 'INVALID'],
         )->first();
-        $costingRequired = $canSeeTourLoad ? DB::table('TravelDeparture as departure')->where('departure.accountBookId', $accountBookId)
+        $costingRequired = $canSeeTourLoad ? RecordAccess::scope($request, DB::table('TravelDeparture as departure'), 'TravelDeparture', 'departure')->where('departure.accountBookId', $accountBookId)
             ->where('departure.departureDate', '>=', $today->toDateString())->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('TourCostSheet as sheet')->whereColumn('sheet.departureId', 'departure.id')->where('sheet.accountBookId', $accountBookId))->count() : 0;
         $pendingCommission = ! $canSeeCommissions ? (object) ['amount' => 0, 'count' => 0] : (object) [
@@ -131,7 +132,7 @@ class DashboardController extends Controller
         ];
         $financeSyncErrors = (int) $bookingSummary->finance_sync_errors;
         $pendingEinvoices = $hasAnyPermission(['finance.view', 'finance.myinvois.view']) ? (int) $receivableSummary->pending_einvoices : 0;
-        $dueReminders = $canSeeReminders ? DB::table('TravelReminder')->where('accountBookId', $accountBookId)->where('status', 'OPEN')->where('dueAt', '<=', now())
+        $dueReminders = $canSeeReminders ? RecordAccess::table($request, 'TravelReminder')->where('accountBookId', $accountBookId)->where('status', 'OPEN')->where('dueAt', '<=', now())
             ->when($role === 'CLERK', fn ($query) => $query->where('assigneeId', $request->user()->id))->count() : 0;
         $belowMinimumDepartures = $canViewDepartures ? (clone $departures)->where('departure.departureDate', '<=', $today->copy()->addDays(90)->toDateString())
             ->where('departure.departureDate', '>=', $today->toDateString())->get()
@@ -151,7 +152,7 @@ class DashboardController extends Controller
             };
 
             if ($monthExpression !== null) {
-                foreach (DB::table('CustomerInvoice')->where('accountBookId', $accountBookId)->where('status', '<>', 'VOID')
+                foreach (RecordAccess::table($request, 'CustomerInvoice')->where('accountBookId', $accountBookId)->where('status', '<>', 'VOID')
                     ->where('date', '>=', $chartStart->toDateString())->where('date', '<', $nextMonth->toDateString())
                     ->selectRaw($monthExpression.' as period, COALESCE(SUM(total), 0) as amount')->groupByRaw($monthExpression)->get() as $row) {
                     if (isset($cashflow[$row->period])) {
@@ -159,7 +160,7 @@ class DashboardController extends Controller
                     }
                 }
 
-                foreach (DB::table('CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
+                foreach (RecordAccess::table($request, 'CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
                     ->where('date', '>=', $chartStart->toDateString())->where('date', '<', $nextMonth->toDateString())
                     ->selectRaw($monthExpression.' as period, COALESCE(SUM(amount), 0) as amount')->groupByRaw($monthExpression)->get() as $row) {
                     if (isset($cashflow[$row->period])) {
@@ -168,11 +169,11 @@ class DashboardController extends Controller
                 }
             }
         }
-        $clockedIn = $canSeeHrAttendance ? DB::table('AtlasHrAttendance')->where('accountBookId', $accountBookId)->whereNull('clockOut')->count() : 0;
-        $leaveReviewQuery = DB::table('AtlasHrLeaveRequest')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
+        $clockedIn = $canSeeHrAttendance ? RecordAccess::table($request, 'AtlasHrAttendance')->where('accountBookId', $accountBookId)->whereNull('clockOut')->count() : 0;
+        $leaveReviewQuery = RecordAccess::table($request, 'AtlasHrLeaveRequest')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
             ->when(! $canSeeHrLeave, fn ($query) => $query->whereRaw('1 = 0'))
             ->when($canSeeHrLeave && ! $canManageLeave, fn ($query) => $query->whereIn('employeeId', $reviewableEmployeeIds));
-        $claimReviewQuery = DB::table('AtlasHrClaim')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
+        $claimReviewQuery = RecordAccess::table($request, 'AtlasHrClaim')->where('accountBookId', $accountBookId)->where('status', 'PENDING')
             ->when(! $canSeeHrClaims, fn ($query) => $query->whereRaw('1 = 0'))
             ->when($canSeeHrClaims && ! $canManageClaims, fn ($query) => $query->whereIn('employeeId', $reviewableEmployeeIds));
         $leaveToReview = $leaveReviewQuery->count();
@@ -200,7 +201,7 @@ class DashboardController extends Controller
             }
         }
         if ($canViewInvoices && (int) $receivableSummary->overdue_count > 0) {
-            $records = DB::table('CustomerInvoice as invoice')->leftJoin('Customer as customer', function ($join) use ($accountBookId): void {
+            $records = RecordAccess::scope($request, DB::table('CustomerInvoice as invoice'), 'CustomerInvoice', 'invoice')->leftJoin('Customer as customer', function ($join) use ($accountBookId): void {
                 $join->on('customer.id', '=', 'invoice.customerId')->where('customer.accountBookId', '=', $accountBookId);
             })->where('invoice.accountBookId', $accountBookId)->where('invoice.status', '<>', 'VOID')->where('invoice.balance', '>', 0)
                 ->where('invoice.dueDate', '<', $today->toDateString())->when($role === 'CLERK', function ($query) use ($bookingQuery): void {
@@ -210,7 +211,7 @@ class DashboardController extends Controller
             $attention[] = ['label' => 'Overdue invoices', 'detail' => 'RM '.number_format((float) $receivableSummary->overdue_amount, 0).' requires collection', 'count' => (int) $receivableSummary->overdue_count, 'tone' => 'danger', 'href' => '/modules/finance/invoices?attention=overdue', 'records' => $records];
         }
         if ($canSeeFinance && $pendingEinvoices > 0) {
-            $records = DB::table('CustomerInvoice as invoice')->leftJoin('Customer as customer', function ($join) use ($accountBookId): void {
+            $records = RecordAccess::scope($request, DB::table('CustomerInvoice as invoice'), 'CustomerInvoice', 'invoice')->leftJoin('Customer as customer', function ($join) use ($accountBookId): void {
                 $join->on('customer.id', '=', 'invoice.customerId')->where('customer.accountBookId', '=', $accountBookId);
             })->where('invoice.accountBookId', $accountBookId)->where('invoice.status', '<>', 'VOID')->where('invoice.balance', '>', 0)
                 ->whereIn('invoice.einvoiceStatus', ['NOT_SUBMITTED', 'INVALID'])->orderByDesc('invoice.date')->limit(25)
@@ -224,14 +225,14 @@ class DashboardController extends Controller
             $attention[] = ['label' => 'Departures below minimum pax', 'detail' => 'Within the next 90 days', 'count' => $belowMinimumSoon, 'tone' => 'warning', 'href' => '/modules/travel/departures?attention=below-minimum', 'records' => $records];
         }
         if ($dueReminders > 0) {
-            $records = DB::table('TravelReminder')->where('accountBookId', $accountBookId)->where('status', 'OPEN')->where('dueAt', '<=', now())
+            $records = RecordAccess::table($request, 'TravelReminder')->where('accountBookId', $accountBookId)->where('status', 'OPEN')->where('dueAt', '<=', now())
                 ->when($role === 'CLERK', fn ($query) => $query->where('assigneeId', $request->user()->id))->orderBy('dueAt')->limit(25)
                 ->get(['title', 'kind', 'detail', 'dueAt'])->map(fn (object $row): array => $attentionRecord($row->title,
                     str_replace('_', ' ', $row->kind), ($row->detail ? $row->detail.' · ' : '').'Due '.$row->dueAt))->all();
             $attention[] = ['label' => 'Operational reminders', 'detail' => 'Follow-ups, documents, payments and allotments', 'count' => $dueReminders, 'tone' => 'warning', 'href' => '/travel/reminders?attention=due', 'records' => $records];
         }
         if ((int) $pendingCommission->count > 0 && $role !== 'VIEWER') {
-            $records = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', function ($join) use ($accountBookId): void {
+            $records = RecordAccess::scope($request, DB::table('TravelBooking as booking'), 'TravelBooking', 'booking')->join('TravelCustomer as customer', function ($join) use ($accountBookId): void {
                 $join->on('customer.id', '=', 'booking.customerId')->where('customer.accountBookId', '=', $accountBookId);
             })->where('booking.accountBookId', $accountBookId)->where('booking.status', '<>', 'CANCELLED')->where('booking.commissionStatus', 'PENDING')
                 ->when($role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
@@ -240,7 +241,7 @@ class DashboardController extends Controller
             $attention[] = ['label' => $role === 'CLERK' ? 'My pending commission' : 'Pending commission approval', 'detail' => 'Awaiting action', 'count' => (int) $pendingCommission->count, 'tone' => 'warning', 'href' => '/travel/commissions?attention=pending', 'records' => $records];
         }
         if ($canSeeHrLeave && $leaveToReview > 0) {
-            $records = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', function ($join) use ($accountBookId): void {
+            $records = RecordAccess::scope($request, DB::table('AtlasHrLeaveRequest as leave'), 'AtlasHrLeaveRequest', 'leave')->join('AtlasEmployee as employee', function ($join) use ($accountBookId): void {
                 $join->on('employee.id', '=', 'leave.employeeId')->where('employee.accountBookId', '=', $accountBookId);
             })->where('leave.accountBookId', $accountBookId)->where('leave.status', 'PENDING')
                 ->when(! $canManageLeave, fn ($query) => $query->whereIn('leave.employeeId', $reviewableEmployeeIds))
@@ -249,7 +250,7 @@ class DashboardController extends Controller
             $attention[] = ['label' => 'Leave requests to review', 'detail' => 'Pending HR applications', 'count' => $leaveToReview, 'tone' => 'warning', 'href' => '/modules/hr/leave?attention=pending', 'records' => $records];
         }
         if ($canSeeHrClaims && $claimsToReview > 0) {
-            $records = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', function ($join) use ($accountBookId): void {
+            $records = RecordAccess::scope($request, DB::table('AtlasHrClaim as claim'), 'AtlasHrClaim', 'claim')->join('AtlasEmployee as employee', function ($join) use ($accountBookId): void {
                 $join->on('employee.id', '=', 'claim.employeeId')->where('employee.accountBookId', '=', $accountBookId);
             })->where('claim.accountBookId', $accountBookId)->where('claim.status', 'PENDING')
                 ->when(! $canManageClaims, fn ($query) => $query->whereIn('claim.employeeId', $reviewableEmployeeIds))
@@ -276,12 +277,12 @@ class DashboardController extends Controller
                 'Departure '.$row['departureDate'], $row['confirmedPax'].' confirmed · '.$row['minimumPax'].' minimum'))->all(),
             'upcomingDepartures' => $upcomingRows->map(fn (array $row): array => $attentionRecord($row['travelPackage']['name'].' · '.$row['travelPackage']['destination'],
                 'Departure '.$row['departureDate'], $row['confirmedPax'].' confirmed · '.($row['maximumPax'] ?? $row['minimumPax']).' capacity'))->all(),
-            'employees' => $canSeeHrEmployees ? DB::table('AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->orderBy(Schema::hasColumn('AtlasEmployee', 'fullName') ? 'fullName' : 'id')->limit(25)->get()
+            'employees' => $canSeeHrEmployees ? RecordAccess::table($request, 'AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->orderBy(Schema::hasColumn('AtlasEmployee', 'fullName') ? 'fullName' : 'id')->limit(25)->get()
                 ->map(fn (object $row): array => $attentionRecord($row->fullName ?? $row->employeeNo ?? $row->id, $row->department ?? null, $row->jobTitle ?? 'Active employee'))->all() : [],
-            'receipts' => $canViewReceipts ? DB::table('CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
+            'receipts' => $canViewReceipts ? RecordAccess::table($request, 'CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
                 ->where('date', '>=', $monthStart->toDateString())->where('date', '<', $nextMonth->toDateString())->orderByDesc('date')->limit(25)->get()
                 ->map(fn (object $row): array => $attentionRecord($row->number ?? $row->id, $row->reference ?? 'Posted receipt', 'RM '.number_format((float) ($row->amount ?? 0), 2).' · '.$row->date))->all() : [],
-            'leaveOnToday' => $canSeeHrLeave && Schema::hasColumn('AtlasEmployee', 'fullName') ? DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+            'leaveOnToday' => $canSeeHrLeave && Schema::hasColumn('AtlasEmployee', 'fullName') ? RecordAccess::scope($request, DB::table('AtlasHrLeaveRequest as leave'), 'AtlasHrLeaveRequest', 'leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
                 ->where('leave.accountBookId', $accountBookId)->where('employee.accountBookId', $accountBookId)->where('employee.employmentStatus', 'ACTIVE')
                 ->where('leave.status', 'APPROVED')->whereDate('leave.startDate', '<=', $today->toDateString())->whereDate('leave.endDate', '>=', $today->toDateString())
                 ->orderBy('employee.fullName')->limit(25)->get(['employee.fullName', 'leave.startDate', 'leave.endDate'])
@@ -290,7 +291,7 @@ class DashboardController extends Controller
                 ->map(fn (object $row): array => $attentionRecord($row->leaveType ?? 'Leave request', 'Employee ID '.$row->employeeId, ($row->startDate ?? '').' – '.($row->endDate ?? '')))->all() : [],
             'claims' => $canSeeHrClaims ? (clone $claimReviewQuery)->orderByDesc(Schema::hasColumn('AtlasHrClaim', 'claimDate') ? 'claimDate' : 'id')->limit(25)->get()
                 ->map(fn (object $row): array => $attentionRecord($row->category ?? 'Claim', $row->description ?? 'Pending review', 'RM '.number_format((float) ($row->amount ?? 0), 2).' · '.($row->claimDate ?? '')))->all() : [],
-            'attendance' => $canSeeHrAttendance && Schema::hasColumn('AtlasHrAttendance', 'employeeId') && Schema::hasColumn('AtlasEmployee', 'fullName') ? DB::table('AtlasHrAttendance as attendance')->join('AtlasEmployee as employee', 'employee.id', '=', 'attendance.employeeId')
+            'attendance' => $canSeeHrAttendance && Schema::hasColumn('AtlasHrAttendance', 'employeeId') && Schema::hasColumn('AtlasEmployee', 'fullName') ? RecordAccess::scope($request, DB::table('AtlasHrAttendance as attendance'), 'AtlasHrAttendance', 'attendance')->join('AtlasEmployee as employee', 'employee.id', '=', 'attendance.employeeId')
                 ->where('attendance.accountBookId', $accountBookId)->where('employee.accountBookId', $accountBookId)->whereNull('attendance.clockOut')
                 ->orderBy('attendance.clockIn')->limit(25)->get(['employee.fullName', 'attendance.clockIn'])
                 ->map(fn (object $row): array => $attentionRecord($row->fullName, 'Currently clocked in', (string) $row->clockIn))->all() : [],
@@ -315,8 +316,8 @@ class DashboardController extends Controller
             'dashboardDetails' => $dashboardDetails,
             'cashflow' => $canViewInvoices && $canViewReceipts ? array_values($cashflow) : null,
             'people' => $canSeeHr ? [
-                'activeEmployees' => $canSeeHrEmployees ? DB::table('AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->count() : null,
-                'peopleOnLeave' => $canSeeHrLeave ? DB::table('AtlasHrLeaveRequest as leave')
+                'activeEmployees' => $canSeeHrEmployees ? RecordAccess::table($request, 'AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->count() : null,
+                'peopleOnLeave' => $canSeeHrLeave ? RecordAccess::scope($request, DB::table('AtlasHrLeaveRequest as leave'), 'AtlasHrLeaveRequest', 'leave')
                     ->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
                     ->where('leave.accountBookId', $accountBookId)
                     ->where('employee.accountBookId', $accountBookId)

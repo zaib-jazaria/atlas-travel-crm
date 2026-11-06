@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class FinanceDocumentController extends Controller
 {
@@ -25,7 +27,7 @@ class FinanceDocumentController extends Controller
         $documentColumns = $definition['lineTable']
             ? ['id', 'number', 'date', 'dueDate', 'currency', 'subtotal', 'taxTotal', 'total', 'paid', 'balance', 'status', 'notes', ...($kind === 'invoices' ? ['einvoiceStatus', 'einvoiceUuid', 'einvoiceLongId'] : []), $definition['partyKey']]
             : ['id', 'number', 'date', 'amount', 'status', 'method', 'reference', 'notes', $definition['partyKey']];
-        $document = DB::table($definition['table'])->where('id', $id)->where('accountBookId', $companyId)->first($documentColumns);
+        $document = RecordAccess::table($request, $definition['table'])->where('id', $id)->where('accountBookId', $companyId)->first($documentColumns);
         abort_unless($document, 404);
 
         $party = DB::table($definition['partyTable'])->where('id', $document->{$definition['partyKey']})
@@ -34,7 +36,7 @@ class FinanceDocumentController extends Controller
             ->when($kind === 'invoices', fn ($query) => $query->where('quantity', '!=', 0))
             ->orderBy('lineNo')->get(['description', 'quantity', 'unitPrice', 'discount', 'taxAmount', 'total'])->all() : [];
         $applicationForeignKey = $definition['lineTable'] ? 'invoiceId' : 'paymentId';
-        $applications = DB::table($definition['applicationTable'].' as a')
+        $applications = RecordAccess::scope($request, DB::table($definition['applicationTable'].' as a'), $definition['relatedTable'], 'related')
             ->join($definition['relatedTable'].' as related', 'related.id', '=', 'a.'.$definition['relatedKey'])
             ->where('a.'.$applicationForeignKey, $id)
             ->where('related.accountBookId', $companyId)
@@ -58,11 +60,11 @@ class FinanceDocumentController extends Controller
         ]);
     }
 
-    public function pdf(Request $request, string $id): \Symfony\Component\HttpFoundation\Response
+    public function pdf(Request $request, string $id): Response
     {
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $invoice = DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $id)->first();
+        $invoice = RecordAccess::table($request, 'CustomerInvoice')->where('accountBookId', $companyId)->where('id', $id)->first();
         abort_unless($invoice, 404);
         $customer = DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->first();
         $lines = DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->where('quantity', '!=', 0)->orderBy('lineNo')->get();

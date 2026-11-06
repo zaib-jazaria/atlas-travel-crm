@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,7 @@ class BookingEditRequestController extends Controller
         $data = $request->validate(['reason' => ['required', 'string', 'min:10', 'max:2000']]);
         DB::transaction(function () use ($request, $companyId, $id, $data): void {
             $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)
-                ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
+                ->when(RecordAccess::restricted($request), fn ($query) => $query->where('salesUserId', $request->user()->id))
                 ->lockForUpdate()->first();
             abort_unless($booking, 404);
             if ($booking->status !== 'QUOTED' || $booking->financeInvoiceId || DB::table('TravelBookingPayment')->where('bookingId', $id)->exists()) {

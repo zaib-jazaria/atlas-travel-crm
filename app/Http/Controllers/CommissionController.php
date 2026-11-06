@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,7 +23,7 @@ class CommissionController extends Controller
             ->where('booking.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->where('package.accountBookId', $companyId)->where('booking.status', '!=', 'CANCELLED')
             ->when($request->query('attention') === 'pending', fn ($query) => $query->where('booking.commissionStatus', 'PENDING'))
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->orderByDesc('booking.createdAt')
             ->paginate(25, ['booking.id', 'booking.reference', 'booking.travelers', 'booking.listUnitPrice', 'booking.discountPerTraveler',
                 'booking.total', 'booking.commissionType', 'booking.commissionValue', 'booking.commissionUnit',
@@ -83,7 +84,7 @@ class CommissionController extends Controller
 
     private function booking(Request $request, string $id): object
     {
-        return DB::table('TravelBooking')->where('accountBookId', $request->attributes->get('atlas.company')->id)
+        return RecordAccess::table($request, 'TravelBooking')->where('accountBookId', $request->attributes->get('atlas.company')->id)
             ->where('id', $id)->where('status', '!=', 'CANCELLED')->lockForUpdate()->firstOrFail();
     }
 

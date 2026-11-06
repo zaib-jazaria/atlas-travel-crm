@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Services\Travel\QuoteLinkIssuer;
+use App\Support\RecordAccess;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -26,7 +28,7 @@ class QuoteAcceptanceController extends Controller
         abort_unless(in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true), 403);
         $companyId = $request->attributes->get('atlas.company')->id;
         $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)
-            ->when($role === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('salesUserId', $request->user()->id))
             ->first(['id', 'reference']);
         abort_unless($booking, 404);
 
@@ -145,7 +147,7 @@ class QuoteAcceptanceController extends Controller
     public function issue(Request $request, string $id, ?array $contact = null): string
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $result = $this->quoteLinks->issue($companyId, $request->attributes->get('atlas.role'), $request->user()->id, $id, $contact);
+        $result = $this->quoteLinks->issue($companyId, RecordAccess::workflowRole($request), $request->user()->id, $id, $contact);
 
         return $result['url'];
     }
@@ -223,7 +225,7 @@ class QuoteAcceptanceController extends Controller
             $now = now();
             $decision = $data['decision'] === 'ACCEPTED' ? 'accepted' : 'declined';
             DB::table('TravelReminder')->upsert([[
-                'id' => (string) \Illuminate\Support\Str::uuid(), 'accountBookId' => $booking->accountBookId,
+                'id' => (string) Str::uuid(), 'accountBookId' => $booking->accountBookId,
                 'key' => 'QUOTE_RESPONSE:'.$quote->id, 'kind' => 'QUOTE_RESPONSE',
                 'title' => "Customer {$decision} quote {$booking->reference}",
                 'detail' => 'Quotation version '.$quote->version.' · '.$decision.' by '.trim($data['respondent']),
@@ -257,7 +259,7 @@ class QuoteAcceptanceController extends Controller
 
         DB::transaction(function () use ($request, $companyId, $id, $data): void {
             $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)
-                ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
+                ->when(RecordAccess::restricted($request), fn ($query) => $query->where('salesUserId', $request->user()->id))
                 ->lockForUpdate()->first(['id', 'status']);
             abort_unless($booking, 404);
             if ($booking->status !== 'QUOTED') {
@@ -316,7 +318,7 @@ class QuoteAcceptanceController extends Controller
      * Persist validated inline images beside the accepted quotation PDF and
      * return local paths so Dompdf can embed the exact archived assets.
      *
-     * @param list<string> $allowedMimeTypes
+     * @param  list<string>  $allowedMimeTypes
      */
     private function storePdfImage(?string $dataUri, string $directory, string $prefix, array $allowedMimeTypes): ?string
     {

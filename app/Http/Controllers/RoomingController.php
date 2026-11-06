@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -92,7 +93,7 @@ class RoomingController extends Controller
 
     private function departure(Request $request, string $departureId): object
     {
-        return DB::table('TravelDeparture')->where('accountBookId', $request->attributes->get('atlas.company')->id)
+        return RecordAccess::table($request, 'TravelDeparture')->where('accountBookId', $request->attributes->get('atlas.company')->id)
             ->where('id', $departureId)->firstOrFail(['id', 'departureDate', 'returnDate', 'packageId']);
     }
 

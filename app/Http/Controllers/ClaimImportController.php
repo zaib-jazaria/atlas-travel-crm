@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Hr\ClaimWorkflowService;
+use App\Support\RecordAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ class ClaimImportController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+        abort_unless(in_array(RecordAccess::workflowRole($request), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         $request->validate(['rows' => ['required', 'array', 'min:1', 'max:500'], 'rows.*' => ['required', 'array']]);
         if (! array_is_list($request->input('rows'))) {
             throw ValidationException::withMessages(['rows' => 'Provide claims as a list of rows.']);
@@ -72,7 +73,7 @@ class ClaimImportController extends Controller
                         }
                         $values[$name] = $value;
                     }
-                    $this->workflow->save($companyId, $request->user()->id, $request->attributes->get('atlas.role'), [
+                    $this->workflow->save($companyId, $request->user()->id, RecordAccess::workflowRole($request), [
                         'employeeId' => $employee->id, 'claimDate' => $claimDate, 'category' => $category,
                         'description' => $data['description'], 'amount' => $data['amount'],
                         'receiptRef' => $data['receiptRef'] ?? null, 'distanceKm' => $data['distanceKm'] ?? null,

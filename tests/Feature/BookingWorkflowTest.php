@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
@@ -14,6 +16,68 @@ use Tests\TestCase;
 class BookingWorkflowTest extends TestCase
 {
     private const PACKAGE_ID = '11111111-1111-4111-8111-111111111111';
+
+    public function test_custom_travel_role_keeps_quotation_links_and_advance_payments_scoped_to_assigned_bookings(): void
+    {
+        $this->seedData();
+        Storage::fake('local');
+        $salesUser = $this->assignCustomTravelRole();
+        $payload = ['customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2];
+        $this->actingAs($salesUser)->post('/travel/bookings', $payload)
+            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('quoteUrl');
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->assertDatabaseHas('TravelQuoteRevision', ['bookingId' => $bookingId, 'status' => 'LINK_READY']);
+
+        $this->put('/travel/bookings/'.$bookingId, [...$payload, 'travelers' => 3])
+            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('quoteUrl');
+        $this->assertDatabaseHas('TravelQuoteRevision', ['bookingId' => $bookingId, 'version' => 2, 'status' => 'LINK_READY']);
+        $this->assertDatabaseHas('TravelQuoteRevision', ['bookingId' => $bookingId, 'version' => 1, 'status' => 'SUPERSEDED']);
+        $foreignBooking = (array) DB::table('TravelBooking')->where('id', $bookingId)->first();
+        DB::table('TravelBooking')->insert([...$foreignBooking, 'id' => 'another-booking', 'reference' => 'OTHER', 'salesUserId' => 'another-user']);
+        $this->put('/travel/bookings/another-booking', $payload)->assertNotFound();
+        $this->post('/travel/bookings/another-booking/quote-link')->assertNotFound();
+
+        $payment = ['requestId' => '33333333-3333-4333-8333-333333333333', 'date' => '2026-11-06', 'amount' => 200, 'method' => 'BANK'];
+        $this->post('/travel/payments/bookings/another-booking', [...$payment,
+            'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n")])->assertNotFound();
+        $this->post('/travel/payments/bookings/'.$bookingId, [...$payment,
+            'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n")])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('TravelUnallocatedDeposit', ['bookingId' => $bookingId, 'amount' => 200, 'created_by_id' => 'owner']);
+        $this->assertDatabaseCount('CustomerPayment', 1);
+        $this->assertDatabaseCount('CustomerInvoice', 0);
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('fullName');
+            $table->string('accountBookId');
+            $table->string('userId');
+            $table->string('employmentStatus');
+        });
+        $this->get('/travel/payments')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('invoices', 1)->where('invoices.0.id', $bookingId)->where('invoices.0.paymentAvailable', 2500));
+        $this->get('/travel/payments/'.DB::table('CustomerPayment')->value('id').'/proof')->assertOk();
+    }
+
+    public function test_custom_travel_role_can_request_superior_approval_only_for_its_own_accepted_quotation(): void
+    {
+        $this->seedData();
+        $this->actingAs($this->assignCustomTravelRole())->post('/travel/bookings', [
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
+        $foreignBooking = (array) DB::table('TravelBooking')->where('id', $bookingId)->first();
+        DB::table('TravelBooking')->insert([...$foreignBooking, 'id' => 'another-booking', 'reference' => 'OTHER', 'salesUserId' => 'another-user']);
+        $this->post('/travel/bookings/another-booking/edit-requests', ['reason' => 'Customer wants to change travel dates.'])->assertNotFound();
+        $this->post('/travel/bookings/'.$bookingId.'/edit-requests', ['reason' => 'Customer wants to change travel dates.'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('AtlasBookingEditRequest', ['bookingId' => $bookingId, 'requestedById' => 'owner', 'status' => 'PENDING']);
+        $this->assertDatabaseCount('AtlasBookingEditRequest', 1);
+        $this->post('/travel/booking-edit-requests/'.DB::table('AtlasBookingEditRequest')->value('id').'/decision', ['decision' => 'APPROVED'])
+            ->assertForbidden();
+    }
 
     public function test_accepted_quote_edit_requires_a_different_superiors_approval_and_new_customer_acceptance(): void
     {
@@ -61,11 +125,44 @@ class BookingWorkflowTest extends TestCase
         $this->assertDatabaseCount('CustomerInvoice', 1);
     }
 
-    public function test_booking_refund_requires_approval_before_creating_a_debit_note(): void
+    public function test_booking_refund_requires_approval_before_creating_a_credit_note(): void
     {
         $this->seedData();
         (require database_path('migrations/2026_11_01_171925_create_atlas_booking_refund_debit_notes_table.php'))->up();
         (require database_path('migrations/2026_11_01_173529_create_atlas_booking_refunds_table.php'))->up();
+        Schema::create('CreditNote', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('customerId');
+            $table->string('invoiceId')->nullable();
+            $table->string('number');
+            $table->date('date');
+            $table->string('reason')->nullable();
+            $table->string('currency');
+            $table->decimal('subtotal', 18, 2);
+            $table->decimal('taxTotal', 18, 2);
+            $table->decimal('total', 18, 2);
+            $table->string('status');
+            $table->string('einvoiceStatus')->nullable();
+            $table->string('notes')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
+        });
+        Schema::create('CreditNoteLine', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('creditNoteId');
+            $table->string('itemId')->nullable();
+            $table->string('description');
+            $table->decimal('quantity', 18, 4);
+            $table->decimal('unitPrice', 18, 4);
+            $table->decimal('discount', 18, 2);
+            $table->string('taxCodeId')->nullable();
+            $table->decimal('taxAmount', 18, 2);
+            $table->decimal('subtotal', 18, 2);
+            $table->decimal('total', 18, 2);
+            $table->integer('lineNo');
+        });
+        (require database_path('migrations/2026_11_03_000001_link_booking_refunds_to_credit_notes.php'))->up();
         $owner = User::query()->findOrFail('owner');
         $this->actingAs($owner)->post('/travel/bookings', [
             'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
@@ -87,6 +184,7 @@ class BookingWorkflowTest extends TestCase
         $this->assertSame($invoice->id, $refund->invoiceId);
         $this->assertSame($invoice->customerId, $refund->customerId);
         $this->assertSame(0, DB::table('AtlasBookingRefundDebitNote')->count());
+        $this->assertDatabaseCount('CreditNote', 0);
 
         $this->post("/travel/bookings/{$bookingId}/refunds", [
             'requestId' => $firstRequestId, 'amount' => '60.00',
@@ -96,13 +194,17 @@ class BookingWorkflowTest extends TestCase
         $this->post("/travel/bookings/{$bookingId}/refunds", [
             'requestId' => '33333333-3333-4333-8333-333333333333', 'amount' => '40.01',
         ])->assertSessionHasErrors('amount');
-        $this->post("/finance/refunds/{$refund->id}/approve")->assertRedirect('/finance/refunds');
-        $note = DB::table('AtlasBookingRefundDebitNote')->first();
-        $this->assertSame('RDN-00001', $note->number);
+        $this->post("/finance/refunds/{$refund->id}/approve")->assertRedirect('/finance/adjustments?type=credit');
+        $note = DB::table('CreditNote')->first();
+        $this->assertSame('CN-00001', $note->number);
+        $this->assertDatabaseHas('AtlasBookingRefund', ['id' => $refund->id, 'creditNoteId' => $note->id]);
+        $this->assertDatabaseHas('CreditNote', ['id' => $note->id, 'invoiceId' => $invoice->id, 'total' => 60, 'status' => 'ISSUED']);
+        $this->assertDatabaseCount('CreditNoteLine', 1);
+        $this->assertDatabaseCount('AtlasBookingRefundDebitNote', 0);
         $this->assertSame($refund->id, DB::table('AtlasBookingRefund')->value('id'));
         $this->assertSame('APPROVED', DB::table('AtlasBookingRefund')->value('status'));
         $this->post("/finance/refunds/{$refund->id}/approve")->assertSessionHasErrors('refund');
-        $this->assertSame(1, DB::table('AtlasBookingRefundDebitNote')->count());
+        $this->assertDatabaseCount('CreditNote', 1);
         $this->post("/travel/bookings/{$bookingId}/refunds", [
             'requestId' => '44444444-4444-4444-8444-444444444444', 'amount' => '40.00',
         ])->assertRedirect('/finance/refunds');
@@ -110,7 +212,7 @@ class BookingWorkflowTest extends TestCase
         $this->post("/finance/refunds/{$secondRefundId}/reject", ['rejectionReason' => 'Customer changed mind'])
             ->assertRedirect('/finance/refunds');
         $this->assertSame('REJECTED', DB::table('AtlasBookingRefund')->where('id', $secondRefundId)->value('status'));
-        $this->assertSame(1, DB::table('AtlasBookingRefundDebitNote')->count());
+        $this->assertDatabaseCount('CreditNote', 1);
     }
 
     public function test_quote_is_saved_with_itemised_extras_and_correct_total(): void
@@ -452,12 +554,24 @@ class BookingWorkflowTest extends TestCase
 
     private function acceptQuoteForTest(string $bookingId): void
     {
-        DB::table('TravelQuoteRevision')->insert([
-            'id' => 'accepted-'.$bookingId, 'bookingId' => $bookingId, 'version' => 1,
-            'tokenHash' => hash('sha256', $bookingId), 'snapshot' => '{}', 'status' => 'ACCEPTED',
-            'expiresAt' => now()->addDay(), 'respondedAt' => now(), 'respondent' => 'Amina',
-            'createdById' => 'owner', 'createdAt' => now(),
+        $revisionId = DB::table('TravelQuoteRevision')->where('bookingId', $bookingId)->orderByDesc('version')->value('id');
+        $this->assertNotNull($revisionId);
+        DB::table('TravelQuoteRevision')->where('id', $revisionId)->update([
+            'status' => 'ACCEPTED', 'respondedAt' => now(), 'respondent' => 'Amina',
         ]);
+    }
+
+    private function assignCustomTravelRole(): User
+    {
+        (require database_path('migrations/2026_10_22_181137_create_roles_and_permissions_tables.php'))->up();
+        (require database_path('migrations/2026_10_22_181139_add_role_id_to_user_table.php'))->up();
+        $role = Role::factory()->create(['name' => 'TRAVEL_SALES']);
+        foreach (['travel.bookings.manage', 'travel.payments.manage', 'travel.payments.view'] as $permission) {
+            $role->permissions()->attach(Permission::factory()->create(['name' => $permission]));
+        }
+        DB::table('User')->where('id', 'owner')->update(['role' => 'CLERK', 'role_id' => $role->id]);
+
+        return User::query()->findOrFail('owner');
     }
 
     private function signaturePng(): string
@@ -521,6 +635,7 @@ class BookingWorkflowTest extends TestCase
         });
         Schema::create('TravelPackage', function (Blueprint $table): void {
             $table->string('id')->primary();
+            $table->text('created_by_id')->nullable();
             $table->string('accountBookId');
             $table->string('code');
             $table->string('name');
@@ -759,6 +874,7 @@ class BookingWorkflowTest extends TestCase
             $table->string('id');
             $table->string('accountBookId');
             $table->string('customerId');
+            $table->string('bookingId')->nullable();
             $table->string('financePaymentId');
             $table->string('paymentNumber');
             $table->decimal('amount');
@@ -826,7 +942,7 @@ class BookingWorkflowTest extends TestCase
         });
         DB::table('AccountBook')->insert(['id' => 'company', 'name' => 'Atlas', 'code' => 'AT', 'baseCurrency' => 'MYR', 'active' => true]);
         DB::table('User')->insert(['id' => 'owner', 'name' => 'Owner', 'email' => 'owner@example.test', 'passwordHash' => 'hash', 'role' => 'OWNER', 'accountBookId' => 'company', 'active' => true]);
-        DB::table('TravelPackage')->insert(['id' => self::PACKAGE_ID, 'accountBookId' => 'company', 'code' => 'PKG', 'name' => 'Korea', 'destination' => 'Seoul',
+        DB::table('TravelPackage')->insert(['id' => self::PACKAGE_ID, 'created_by_id' => 'owner', 'accountBookId' => 'company', 'code' => 'PKG', 'name' => 'Korea', 'destination' => 'Seoul',
             'listPrice' => 1000, 'childWithBedListPrice' => 700, 'childWithoutBedListPrice' => 500,
             'infantListPrice' => 100, 'singleListPrice' => 1500, 'promoPrice' => 900, 'commissionType' => 'PERCENT', 'commissionValue' => 5,
             'commissionUnit' => 'PER_TRAVELER', 'active' => true]);

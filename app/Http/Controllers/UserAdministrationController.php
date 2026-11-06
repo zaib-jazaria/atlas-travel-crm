@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Auth\UserInvitationService;
 use App\Support\AccessPermissions;
 use App\Support\AdministrationAccess;
+use App\Support\RecordAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -61,13 +62,25 @@ class UserAdministrationController extends Controller
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.view');
         $search = mb_substr(trim((string) $request->query('search', '')), 0, 100);
-        $query = User::query()->where('accountBookId', $companyId)->with('assignedRole:id,name,display_name');
+        $restricted = RecordAccess::restricted($request);
+        $query = User::query()->where('accountBookId', $companyId)->with('assignedRole:id,name,display_name')
+            ->when($restricted, fn (Builder $users) => $users->whereKey($request->user()->getKey()));
         if ($search !== '') {
             $query->where(fn (Builder $filter) => $filter->whereLike('name', '%'.$search.'%')->orWhereLike('email', '%'.$search.'%'));
         }
 
-        return Inertia::render('Settings/AccessIndex', ['section' => 'users', 'search' => $search,
+        return Inertia::render('Settings/AccessIndex', ['section' => 'users', 'search' => $search, 'canManage' => ! $restricted && AdministrationAccess::allows($request, 'users.users.manage'),
             'records' => $query->orderBy('name')->paginate(25, ['id', 'name', 'email', 'role_id', 'active'])->withQueryString()]);
+    }
+
+    public function show(Request $request, string $user): Response
+    {
+        $companyId = AdministrationAccess::authorize($request, 'users.users.view');
+        $record = User::query()->where('accountBookId', $companyId)->with('assignedRole:id,name,display_name')
+            ->when(RecordAccess::restricted($request), fn (Builder $users) => $users->whereKey($request->user()->getKey()))
+            ->findOrFail($user, ['id', 'name', 'email', 'role_id', 'active']);
+
+        return Inertia::render('Settings/UserDetails', ['record' => $record]);
     }
 
     public function create(Request $request): Response

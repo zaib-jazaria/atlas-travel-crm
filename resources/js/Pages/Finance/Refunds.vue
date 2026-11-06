@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { usePermissionCheck } from '../../permissionCheck';
+
+const hasPermission = usePermissionCheck();
 import { ref } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import ActionIcon from '../../Components/ActionIcon.vue';
@@ -62,7 +65,7 @@ function submitAction(): void {
                                 <td class="max-w-xs px-5 py-4" :title="refund.reason || ''">{{ refund.reason || '—' }}</td>
                                 <td class="px-5 py-4"><span :class="refund.status === 'PENDING' ? 'bg-amber-50 text-amber-800' : refund.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'" class="rounded-full px-2.5 py-1 text-xs font-semibold">{{ refund.status }}</span><div v-if="refund.rejectionReason" class="mt-1 text-xs text-slate-500">{{ refund.rejectionReason }}</div></td>
                                 <td class="px-5 py-4"><Link v-if="refund.creditNoteNumber" href="/finance/adjustments?type=credit" class="font-medium text-atlas-700 hover:underline">{{ refund.creditNoteNumber }}</Link><span v-else>—</span></td>
-                                <td class="whitespace-nowrap px-5 py-4"><div v-if="refund.status === 'PENDING'" class="flex gap-1"><button type="button" class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-emerald-700 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2" aria-label="Approve refund" title="Approve refund" @click="openAction(refund, 'approve')"><ActionIcon name="approve" /></button><button type="button" class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-rose-700 transition hover:bg-rose-50 hover:text-rose-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2" aria-label="Reject refund" title="Reject refund" @click="openAction(refund, 'reject')"><ActionIcon name="reject" /></button></div><span v-else>—</span></td>
+                                <td class="whitespace-nowrap px-5 py-4"><div v-if="refund.status === 'PENDING'" class="flex gap-1"><button v-if="hasPermission('finance.refunds.approve')" type="button" class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-emerald-700 transition hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2" aria-label="Approve refund" title="Approve refund" @click="openAction(refund, 'approve')"><ActionIcon name="approve" /></button><button v-if="hasPermission('finance.refunds.reject')" type="button" class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-rose-700 transition hover:bg-rose-50 hover:text-rose-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2" aria-label="Reject refund" title="Reject refund" @click="openAction(refund, 'reject')"><ActionIcon name="reject" /></button></div><span v-else>—</span></td>
                             </tr>
                             <tr v-if="!refunds.data.length"><td colspan="9" class="px-5 py-12 text-center text-slate-500">No refund requests yet.</td></tr>
                         </tbody>

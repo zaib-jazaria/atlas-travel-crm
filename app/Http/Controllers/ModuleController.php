@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Support\AtlasResources;
+use App\Support\RecordAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -55,7 +55,7 @@ class ModuleController extends Controller
         $data = self::MODULES[$module];
         $role = $request->attributes->get('atlas.role');
         $data['resources'] = Cache::remember(
-            "atlas:module-counts:{$company->id}:{$request->user()->id}:{$role}:{$module}",
+            "atlas:scoped-module-counts:{$company->id}:{$request->user()->id}:{$role}:{$module}",
             now()->addMinute(),
             function () use ($request, $company, $role, $module): array {
                 $resources = [];
@@ -64,16 +64,7 @@ class ModuleController extends Controller
                         continue;
                     }
 
-                    $query = DB::table($definition['table'])->where('accountBookId', $company->id);
-                    if ($role === 'CLERK' && $key === 'enquiries') {
-                        $query->where('assignedToUserId', $request->user()->id);
-                    } elseif ($role === 'CLERK' && $key === 'bookings') {
-                        $query->where('salesUserId', $request->user()->id);
-                    } elseif ($role === 'CLERK' && $key === 'travellers') {
-                        $query->whereIn('id', DB::table('TravelBooking')->where('accountBookId', $company->id)->where('salesUserId', $request->user()->id)->select('customerId'));
-                    } elseif ($module === 'hr' && in_array($role, ['CLERK', 'VIEWER'], true)) {
-                        $query->whereIn('employeeId', DB::table('AtlasEmployee')->where('accountBookId', $company->id)->where('userId', $request->user()->id)->select('id'));
-                    }
+                    $query = RecordAccess::table($request, $definition['table'])->where('accountBookId', $company->id);
 
                     $resources[] = ['key' => $key, 'label' => $definition['label'], 'count' => $query->count()];
                 }

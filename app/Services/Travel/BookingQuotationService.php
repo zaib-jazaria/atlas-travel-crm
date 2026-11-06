@@ -140,7 +140,7 @@ final class BookingQuotationService
     private function save(string $companyId, string $userId, string $role, array $data, ?object $booking = null): string
     {
         $package = DB::table('TravelPackage')->where('accountBookId', $companyId)->where('id', $data['packageId'])
-            ->where('active', true)->lockForUpdate()->first();
+            ->where('active', true)->when($role === 'CLERK', fn ($query) => $query->where('created_by_id', $userId))->lockForUpdate()->first();
         abort_unless($package, 404);
         if ($data['enquiryId']) {
             $enquiry = DB::table('TravelEnquiry')->where('accountBookId', $companyId)->where('id', $data['enquiryId'])
@@ -152,7 +152,7 @@ final class BookingQuotationService
         }
         if ($data['departureId']) {
             $departure = DB::table('TravelDeparture')->where('accountBookId', $companyId)->where('packageId', $package->id)
-                ->where('id', $data['departureId'])->first();
+                ->where('id', $data['departureId'])->when($role === 'CLERK', fn ($query) => $query->where('created_by_id', $userId))->first();
             if (! $departure || in_array($departure->status, ['CANCELLED', 'COMPLETED', 'FULL'], true)) {
                 throw ValidationException::withMessages(['departureId' => 'That departure is not open for bookings.']);
             }

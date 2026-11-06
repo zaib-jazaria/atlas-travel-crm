@@ -2,8 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\RedirectResponse;
+use App\Support\RecordAccess;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -33,7 +34,7 @@ class PassengerController extends Controller
             })
             ->where('booking.accountBookId', $companyId)
             ->where('booking.status', 'CONFIRMED')
-            ->when($role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->select([
                 'booking.id', 'booking.reference', 'booking.travelers', 'customer.name as customerName',
                 'package.name as packageName', 'package.destination',
@@ -67,6 +68,7 @@ class PassengerController extends Controller
     {
         Gate::authorize('manage-visa-pipeline');
         $booking = $this->booking($request, $bookingId);
+
         return response()->json([
             'passengers' => DB::table('TravelPassenger')->where('bookingId', $bookingId)->orderBy('createdAt')->get(),
             'rooms' => $booking->departureId
@@ -150,7 +152,7 @@ class PassengerController extends Controller
     private function booking(Request $request, string $bookingId, bool $lock = false): object
     {
         $query = DB::table('TravelBooking')->where('accountBookId', $request->attributes->get('atlas.company')->id)->where('id', $bookingId);
-        if ($request->attributes->get('atlas.role') === 'CLERK') {
+        if (RecordAccess::restricted($request)) {
             $query->where('salesUserId', $request->user()->id);
         }
         if ($lock) {

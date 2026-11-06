@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Finance\GeneralLedgerService;
 use App\Support\DocumentNumber;
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,8 +19,8 @@ class FinanceBankController extends Controller
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $accounts = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name', 'bankName', 'glAccountCode', 'currency']);
-        $transfers = DB::table('AtlasFundTransfer as t')
+        $accounts = RecordAccess::table($request, 'BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name', 'bankName', 'glAccountCode', 'currency']);
+        $transfers = RecordAccess::scope($request, DB::table('AtlasFundTransfer as t'), 'AtlasFundTransfer', 't')
             ->join('BankAccount as source', 'source.id', '=', 't.sourceBankAccountId')
             ->join('BankAccount as destination', 'destination.id', '=', 't.destinationBankAccountId')
             ->where('t.accountBookId', $companyId)->orderByDesc('t.date')->orderByDesc('t.createdAt')->limit(100)

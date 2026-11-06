@@ -2,6 +2,7 @@
 
 namespace App\Services\Assistant;
 
+use App\Support\AccessPermissions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -44,7 +45,8 @@ final class AssistantTravelWorkflowActions
             'update_commission' => in_array($role, ['OWNER', 'ADMIN'], true)
                 && $actor->allowsPermission('travel.commissions.manage')
                 && $actor->allowsPermission('override-commission'),
-            'decide_commission' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true) && $actor->allowsPermission('travel.commissions.manage'),
+            'decide_commission' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)
+                && $actor->allowsPermission('travel.commissions.'.AccessPermissions::decisionAction($args['status'] ?? null)),
             'close_reminder' => $role !== 'VIEWER' && $actor->allowsPermission('travel.reminders.manage'),
             default => false,
         };

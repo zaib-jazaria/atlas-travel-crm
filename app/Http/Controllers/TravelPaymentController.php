@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use App\Support\TravelReceiptPosting;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,12 +28,12 @@ class TravelPaymentController extends Controller
         $receipts = DB::table('TravelBookingPayment as receipt')->join('TravelBooking as booking', 'booking.id', '=', 'receipt.bookingId')
             ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
             ->where('booking.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->leftJoin('User as creator', 'creator.id', '=', 'receipt.created_by_id')
             ->orderByDesc('receipt.createdAt')->limit(100)
             ->get(['receipt.created_at', 'creator.name as createdBy', 'receipt.id', 'receipt.financePaymentId', 'receipt.paymentNumber', 'receipt.amount', 'receipt.date',
                 'receipt.method', 'receipt.proofFileName', 'booking.reference as bookingReference', 'customer.name as customerName']);
-        $deposits = DB::table('TravelUnallocatedDeposit as deposit')->join('TravelCustomer as customer', 'customer.id', '=', 'deposit.customerId')
+        $deposits = RecordAccess::scope($request, DB::table('TravelUnallocatedDeposit as deposit'), 'TravelUnallocatedDeposit', 'deposit')->join('TravelCustomer as customer', 'customer.id', '=', 'deposit.customerId')
             ->leftJoin('TravelBooking as booking', 'booking.id', '=', 'deposit.bookingId')
             ->where('deposit.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->leftJoin('User as creator', 'creator.id', '=', 'deposit.created_by_id')
@@ -60,7 +61,7 @@ class TravelPaymentController extends Controller
                 });
             })
             ->where('customer.accountBookId', $companyId)
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->orderByDesc('booking.createdAt')->limit(200)
             ->select(['booking.id', 'booking.status', 'booking.customerId', 'booking.reference', 'booking.total',
                 'invoice.number as invoiceNumber', 'invoice.balance', 'customer.name as customerName'])
@@ -156,7 +157,7 @@ class TravelPaymentController extends Controller
         $data = $this->validated($request, false);
         $companyId = $request->attributes->get('atlas.company')->id;
         $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $bookingId)
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))->firstOrFail();
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('salesUserId', $request->user()->id))->firstOrFail();
         if (! in_array($booking->status, ['QUOTED', 'CONFIRMED'], true)) {
             throw ValidationException::withMessages(['payment' => 'Only quoted or confirmed bookings can accept a payment.']);
         }
@@ -204,9 +205,9 @@ class TravelPaymentController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $receipt = DB::table('TravelBookingPayment as receipt')->join('TravelBooking as booking', 'booking.id', '=', 'receipt.bookingId')
             ->where('booking.accountBookId', $companyId)->where('receipt.financePaymentId', $paymentId)
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->first(['receipt.proofStorageKey', 'receipt.proofFileName', 'receipt.proofMimeType']);
-        $proof = $receipt ?: DB::table('TravelUnallocatedDeposit')->where('accountBookId', $companyId)
+        $proof = $receipt ?: RecordAccess::table($request, 'TravelUnallocatedDeposit')->where('accountBookId', $companyId)
             ->where('financePaymentId', $paymentId)->first(['proofStorageKey', 'proofFileName', 'proofMimeType']);
         abort_unless($proof?->proofStorageKey && $proof->proofFileName, 404);
         $name = basename($proof->proofFileName);

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { usePermissionCheck } from '../../permissionCheck';
+
+const hasPermission = usePermissionCheck();
 import { computed } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
@@ -20,6 +23,7 @@ interface Leave {
 
 const props = defineProps<{
     leave: Leave | null;
+    employeeLocked: boolean;
     employees: Array<{ id: string; fullName: string; employeeNo: string }>;
     policies: string[];
     canDecide: boolean;
@@ -78,10 +82,10 @@ function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
             <form class="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm" @submit.prevent="save">
                 <div class="grid gap-5 sm:grid-cols-2">
                     <label class="text-sm font-medium text-slate-700">Employee *
-                        <select v-model="form.employeeId" :disabled="!editable" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
+                        <select v-model="form.employeeId" :disabled="employeeLocked || !editable" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
                             <option v-for="employee in employees" :key="employee.id" :value="employee.id">{{ employee.fullName }} · {{ employee.employeeNo }}</option>
                         </select>
-                        <span v-if="form.errors.employeeId" class="mt-1 block text-red-600">{{ form.errors.employeeId }}</span>
+                        <span v-if="employeeLocked && !form.employeeId" class="mt-1 block text-red-600">Your account needs an active employee record before you can submit this form.</span><span v-else-if="form.errors.employeeId" class="mt-1 block text-red-600">{{ form.errors.employeeId }}</span>
                     </label>
                     <label class="text-sm font-medium text-slate-700">Leave type *
                         <select v-if="policies.length" v-model="form.leaveType" :disabled="!editable" required class="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5">
@@ -100,10 +104,10 @@ function decide(decision: 'APPROVED' | 'REJECTED' | 'RETURNED') {
                 <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
                     <button v-if="leave && canDelete && editable" type="button" class="text-sm font-medium text-red-600 hover:underline" @click="remove" aria-label="Remove request" title="Remove request"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h12M8 6V4h4v2m-7 0 .6 10h6.8L13 6m-4 3v4m2-4v4"/></svg></button><span v-else />
                     <div class="flex gap-3">
-                        <button v-if="canDecide" type="button" class="rounded-xl border border-violet-300 px-4 py-2.5 text-sm font-semibold text-violet-700" @click="decide('RETURNED')">Return</button>
-                        <button v-if="canDecide" type="button" class="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700" @click="decide('REJECTED')">Reject</button>
-                        <button v-if="canDecide" type="button" class="rounded-xl border border-atlas-500 px-4 py-2.5 text-sm font-semibold text-atlas-600" @click="decide('APPROVED')">Approve</button>
-                        <button v-if="editable" :disabled="form.processing" type="submit" class="rounded-xl bg-atlas-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save request' }}</button>
+                        <button v-if="canDecide && hasPermission('hr.leave.return')" type="button" class="rounded-xl border border-violet-300 px-4 py-2.5 text-sm font-semibold text-violet-700" @click="decide('RETURNED')">Return</button>
+                        <button v-if="canDecide && hasPermission('hr.leave.reject')" type="button" class="rounded-xl border border-red-300 px-4 py-2.5 text-sm font-semibold text-red-700" @click="decide('REJECTED')">Reject</button>
+                        <button v-if="canDecide && hasPermission('hr.leave.approve')" type="button" class="rounded-xl border border-atlas-500 px-4 py-2.5 text-sm font-semibold text-atlas-600" @click="decide('APPROVED')">Approve</button>
+                        <button v-if="editable" :disabled="form.processing || !form.employeeId" type="submit" class="rounded-xl bg-atlas-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-600 disabled:opacity-50">{{ form.processing ? 'Saving…' : 'Save request' }}</button>
                     </div>
                 </div>
             </form>

@@ -98,6 +98,8 @@ class WhatsAppWebhookTest extends TestCase
         $statusMigration = require base_path('database/migrations/2026_10_31_000001_create_whatsapp_test_message_statuses_table.php');
         $statusMigration->up();
         Schema::create('TravelEnquiry', function (Blueprint $table): void {
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('id')->primary();
             $table->string('accountBookId');
             $table->string('reference');

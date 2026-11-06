@@ -54,6 +54,18 @@ class FinanceOperationsTest extends TestCase
     {
         $owner = $this->seedFinance();
 
+        Schema::create('TravelPackage', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('name');
+        });
+        Schema::create('TravelDeparture', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('packageId');
+            $table->string('status');
+            $table->date('departureDate');
+        });
         $this->actingAs($owner)->get('/finance/invoices/create')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page->component('Finance/InvoiceForm')->where('kind', 'invoices'));
@@ -70,6 +82,7 @@ class FinanceOperationsTest extends TestCase
             'code' => 'C-100', 'name' => 'Nadia Travel', 'email' => 'NADIA@EXAMPLE.TEST', 'phone' => '60123456789',
             'taxId' => '', 'brn' => '', 'addressLine1' => '', 'addressLine2' => '', 'city' => '', 'state' => '', 'postalCode' => '',
             'country' => 'MY', 'currency' => 'MYR', 'creditLimit' => '5000.00', 'externalReference' => 'CRM-1', 'active' => true,
+            'customerType' => 'BUSINESS', 'governmentExempt' => false, 'requiresEinvoice' => false,
         ])->assertRedirect('/finance/parties/customers');
 
         $customer = DB::table('Customer')->where('code', 'C-100')->first();
@@ -78,6 +91,7 @@ class FinanceOperationsTest extends TestCase
             'code' => 'C-100', 'name' => 'Nadia Holidays', 'email' => '', 'phone' => '', 'taxId' => '', 'brn' => '',
             'addressLine1' => '', 'addressLine2' => '', 'city' => '', 'state' => '', 'postalCode' => '',
             'country' => 'MY', 'currency' => 'MYR', 'creditLimit' => '5000.00', 'externalReference' => 'CRM-1', 'active' => true,
+            'customerType' => 'BUSINESS', 'governmentExempt' => false, 'requiresEinvoice' => false,
         ])->assertRedirect('/finance/parties/customers');
         $this->actingAs($owner)->delete('/finance/parties/customers/'.$customer->id)->assertRedirect();
         $this->assertSame('Nadia Holidays', DB::table('Customer')->where('id', $customer->id)->value('name'));
@@ -122,9 +136,9 @@ class FinanceOperationsTest extends TestCase
             ['id' => 'line-own-2', 'journalId' => 'journal-own', 'accountId' => self::ACCOUNT_EQUITY, 'debit' => 0, 'credit' => 100],
         ]);
         $this->actingAs($owner)->get('/finance/reports?report=trial-balance&asOf=2026-10-31')->assertInertia(fn (Assert $page) => $page
-            ->component('Finance/Reports')->where('title', 'Trial balance')->where('rows.0.name', 'Cash')->where('rows.0.amount', 100));
+            ->component('Finance/Reports')->where('title', 'Trial balance')->where('rows.0.accountName', 'Cash')->where('rows.0.debit', '100.00'));
         $this->actingAs($owner)->get('/finance/accounting')->assertInertia(fn (Assert $page) => $page
-            ->component('Finance/Ledger')->where('journals.0.number', 'JV-1')->where('trialBalance.0.name', 'Cash'));
+            ->component('Finance/Journals')->where('journals.data.0.number', 'JV-1')->where('trialBalance.0.name', 'Cash'));
         $export = $this->actingAs($owner)->get('/finance/reports/export?report=general-ledger&from=2026-01-01&to=2026-12-31');
         $this->assertStringContainsString("'=1+1", $export->streamedContent());
     }
@@ -155,8 +169,8 @@ class FinanceOperationsTest extends TestCase
             foreach ($reports as $report => $title) {
                 $this->actingAs($owner)->get('/finance/reports?scope='.$scope.'&report='.$report.'&from=2026-01-01&to=2026-12-31&asOf=2026-10-31')
                     ->assertOk()->assertInertia(fn (Assert $page) => $page
-                        ->component('Finance/Reports')->where('scope', $scope)->where('report', $report)->where('title', $title)
-                        ->has('reportOptions.'.$report));
+                    ->component('Finance/Reports')->where('scope', $scope)->where('report', $report)->where('title', $title)
+                    ->has('reportOptions.'.$report));
             }
         }
     }
@@ -220,7 +234,7 @@ class FinanceOperationsTest extends TestCase
         $this->assertSame('company', $bank->accountBookId);
 
         $this->actingAs($owner)->get('/finance/banks/'.$bank->id.'/reconcile')->assertInertia(fn (Assert $page) => $page
-            ->component('Finance/BankReconciliation')->where('bank.name', 'Operating')->where('openingBalance', 250)->where('glBalance', 250));
+            ->component('Finance/BankReconciliation')->where('bank.name', 'Operating')->where('openingBalance', fn ($balance) => (float) $balance === 250.0)->where('glBalance', '250.00'));
 
         $this->actingAs($owner)->put('/finance/banks/'.$bank->id, [
             'name' => 'Operating MYR', 'bankName' => 'Maybank', 'accountNumber' => '1234', 'glAccountCode' => '1000',
@@ -370,33 +384,68 @@ class FinanceOperationsTest extends TestCase
             $table->string('salesperson')->nullable();
         });
         Schema::create('SupplierInvoice', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('supplierId'); $table->string('number');
-            $table->date('date'); $table->date('dueDate'); $table->decimal('subtotal', 18, 2); $table->decimal('taxTotal', 18, 2);
-            $table->decimal('total', 18, 2); $table->decimal('paid', 18, 2); $table->decimal('balance', 18, 2);
-            $table->string('currency'); $table->string('status');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('supplierId');
+            $table->string('number');
+            $table->date('date');
+            $table->date('dueDate');
+            $table->decimal('subtotal', 18, 2);
+            $table->decimal('taxTotal', 18, 2);
+            $table->decimal('total', 18, 2);
+            $table->decimal('paid', 18, 2);
+            $table->decimal('balance', 18, 2);
+            $table->string('currency');
+            $table->string('status');
         });
         Schema::create('SupplierInvoiceLine', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('invoiceId'); $table->string('itemId')->nullable(); $table->string('description');
-            $table->decimal('quantity', 18, 4); $table->decimal('unitPrice', 18, 4); $table->decimal('subtotal', 18, 2);
-            $table->decimal('taxAmount', 18, 2); $table->decimal('total', 18, 2); $table->integer('lineNo');
+            $table->string('id')->primary();
+            $table->string('invoiceId');
+            $table->string('itemId')->nullable();
+            $table->string('description');
+            $table->decimal('quantity', 18, 4);
+            $table->decimal('unitPrice', 18, 4);
+            $table->decimal('subtotal', 18, 2);
+            $table->decimal('taxAmount', 18, 2);
+            $table->decimal('total', 18, 2);
+            $table->integer('lineNo');
         });
         foreach (['CustomerPayment' => 'customerId', 'SupplierPayment' => 'supplierId'] as $tableName => $partyKey) {
             Schema::create($tableName, function (Blueprint $table) use ($partyKey): void {
-                $table->string('id')->primary(); $table->string('accountBookId'); $table->string($partyKey); $table->string('number');
-                $table->date('date'); $table->decimal('amount', 18, 2); $table->string('status');
+                $table->string('id')->primary();
+                $table->string('accountBookId');
+                $table->string($partyKey);
+                $table->string('number');
+                $table->date('date');
+                $table->decimal('amount', 18, 2);
+                $table->string('status');
             });
             $applicationTable = $tableName.'Application';
             Schema::create($applicationTable, function (Blueprint $table): void {
-                $table->string('id')->primary(); $table->string('paymentId'); $table->string('invoiceId')->nullable(); $table->decimal('amount', 18, 2);
+                $table->string('id')->primary();
+                $table->string('paymentId');
+                $table->string('invoiceId')->nullable();
+                $table->decimal('amount', 18, 2);
             });
         }
         Schema::create('DebitNote', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('supplierId'); $table->string('invoiceId')->nullable();
-            $table->string('number'); $table->date('date'); $table->decimal('total', 18, 2); $table->string('status');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('supplierId');
+            $table->string('invoiceId')->nullable();
+            $table->string('number');
+            $table->date('date');
+            $table->decimal('total', 18, 2);
+            $table->string('status');
         });
         Schema::create('TravelBooking', function (Blueprint $table): void {
-            $table->string('id')->primary(); $table->string('accountBookId'); $table->string('salesUserId'); $table->string('status');
-            $table->string('commissionStatus'); $table->decimal('commissionAmount', 18, 2); $table->dateTime('createdAt');
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('salesUserId');
+            $table->string('status');
+            $table->string('commissionStatus');
+            $table->decimal('commissionAmount', 18, 2);
+            $table->dateTime('createdAt');
         });
 
         DB::table('Customer')->insert(['id' => 'customer-report', 'accountBookId' => 'company', 'code' => 'C-REPORT', 'name' => 'Report Customer', 'salesperson' => 'Alya Sales', 'country' => 'MY', 'currency' => 'MYR', 'active' => true]);
@@ -471,6 +520,9 @@ class FinanceOperationsTest extends TestCase
             $table->string('code');
             $table->string('externalReference')->nullable();
             $table->string('name');
+            $table->string('customerType')->default('BUSINESS');
+            $table->boolean('governmentExempt')->default(false);
+            $table->boolean('requiresEinvoice')->default(false);
             $table->string('email')->nullable();
             $table->string('phone')->nullable();
             $table->string('taxId')->nullable();
@@ -488,6 +540,17 @@ class FinanceOperationsTest extends TestCase
             $table->dateTime('createdAt')->nullable();
             $table->dateTime('updatedAt')->nullable();
             $table->unique(['accountBookId', 'code']);
+        });
+        Schema::create('CustomerContactPerson', function (Blueprint $table): void {
+            $table->string('id')->primary();
+            $table->string('accountBookId');
+            $table->string('customerId');
+            $table->string('name');
+            $table->string('phone')->nullable();
+            $table->string('email')->nullable();
+            $table->string('jobTitle')->nullable();
+            $table->dateTime('createdAt')->nullable();
+            $table->dateTime('updatedAt')->nullable();
         });
         Schema::create('Supplier', function (Blueprint $table): void {
             $table->string('id')->primary();

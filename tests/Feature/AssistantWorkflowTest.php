@@ -155,7 +155,7 @@ final class AssistantWorkflowTest extends TestCase
         $this->assertSame(1, DB::table('TravelBooking')->count());
     }
 
-    public function test_open_quotation_amendment_uses_existing_update_rules_and_approval(): void
+    public function test_accepted_quotation_amendment_uses_superior_approval_and_agent_review(): void
     {
         $service = app(BookingQuotationService::class);
         $bookingId = $service->create('company-a', 'owner-a', 'OWNER', $service->validate([
@@ -163,6 +163,14 @@ final class AssistantWorkflowTest extends TestCase
         ]));
         $booking = DB::table('TravelBooking')->where('id', $bookingId)->first();
         DB::table('TravelQuoteRevision')->insert(['id' => 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'bookingId' => $bookingId, 'version' => 1, 'status' => 'ACCEPTED']);
+        (require database_path('migrations/2026_11_05_000001_create_atlas_booking_edit_requests_table.php'))->up();
+        DB::table('User')->insert(['id' => 'manager-a', 'email' => 'manager@example.test', 'name' => 'Manager',
+            'passwordHash' => 'unused', 'role' => 'ADMIN', 'accountBookId' => 'company-a', 'active' => true]);
+        DB::table('AtlasBookingEditRequest')->insert([
+            'id' => 'approved-edit', 'accountBookId' => 'company-a', 'bookingId' => $bookingId,
+            'requestedById' => 'owner-a', 'reason' => 'Customer requested another traveller.', 'status' => 'APPROVED',
+            'decidedById' => 'manager-a', 'decidedAt' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
         $conversation = $this->createConversation('owner-a');
         [$messageId, $taskId] = $this->createAgentTask($conversation, 'Increase the open quotation to three travellers.');
         $actor = app(AssistantActorResolver::class)->resolve('owner-a', 'company-a');
@@ -181,6 +189,7 @@ final class AssistantWorkflowTest extends TestCase
         $this->assertSame(3, (int) DB::table('TravelBooking')->where('id', $bookingId)->value('travelers'));
         $this->assertEquals(8400, (float) DB::table('TravelBooking')->where('id', $bookingId)->value('total'));
         $this->assertSame('SUPERSEDED', DB::table('TravelQuoteRevision')->where('id', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee')->value('status'));
+        $this->assertDatabaseHas('AtlasBookingEditRequest', ['id' => 'approved-edit', 'status' => 'CONSUMED']);
     }
 
     public function test_email_quote_delivery_uses_configured_mail_transport_and_records_actual_send(): void
@@ -2142,7 +2151,15 @@ final class AssistantWorkflowTest extends TestCase
             $table->integer('travelers')->nullable();
             $table->integer('adults')->default(1);
             $table->integer('children')->default(0);
+            $table->integer('childrenWithBed')->default(0);
+            $table->integer('childrenWithoutBed')->default(0);
             $table->integer('infants')->default(0);
+            $table->integer('single')->default(0);
+            $table->decimal('adultUnitPrice', 18, 2)->nullable();
+            $table->decimal('childWithBedUnitPrice', 18, 2)->nullable();
+            $table->decimal('childWithoutBedUnitPrice', 18, 2)->nullable();
+            $table->decimal('infantUnitPrice', 18, 2)->nullable();
+            $table->decimal('singleUnitPrice', 18, 2)->nullable();
             $table->decimal('listUnitPrice', 18, 2)->nullable();
             $table->decimal('discountPerTraveler', 18, 2)->nullable();
             $table->text('extraItems')->nullable();
@@ -2188,6 +2205,8 @@ final class AssistantWorkflowTest extends TestCase
         Schema::create('TravelEnquiry', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');
+            $table->text('created_by_id')->nullable();
+            $table->date('created_at')->nullable();
             $table->string('reference')->nullable();
             $table->string('customerName')->nullable();
             $table->string('email')->nullable();

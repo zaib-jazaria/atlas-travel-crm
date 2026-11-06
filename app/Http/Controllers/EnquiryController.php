@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -81,7 +82,7 @@ class EnquiryController extends Controller
                 Validator::make($row, ['assignedToEmail' => ['nullable', 'email', 'max:255']])->validate();
                 unset($row['assignedToUserId']);
                 $assignedEmail = trim((string) ($row['assignedToEmail'] ?? ''));
-                if ($assignedEmail !== '' && $request->attributes->get('atlas.role') !== 'CLERK') {
+                if ($assignedEmail !== '' && ! RecordAccess::restricted($request)) {
                     $assigneeId = DB::table('User')->whereRaw('LOWER(email) = ?', [mb_strtolower($assignedEmail)])
                         ->where('active', true)->where(function ($query) use ($companyId): void {
                             $query->where('accountBookId', $companyId)
@@ -160,7 +161,7 @@ class EnquiryController extends Controller
     {
         $this->authorizeWrite($request);
         $enquiry = $this->findEnquiry($request, $id);
-        abort_if($request->attributes->get('atlas.role') === 'CLERK' && $enquiry->status !== 'NEW', 403);
+        abort_if(RecordAccess::restricted($request) && $enquiry->status !== 'NEW', 403);
 
         if (DB::table('TravelBooking')->where('accountBookId', $enquiry->accountBookId)->where('enquiryId', $id)->exists()) {
             throw ValidationException::withMessages(['enquiry' => 'This enquiry has bookings and cannot be deleted. Mark it lost instead.']);
@@ -192,7 +193,7 @@ class EnquiryController extends Controller
     private function findEnquiry(Request $request, string $id): object
     {
         $query = DB::table('TravelEnquiry')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id);
-        if ($request->attributes->get('atlas.role') === 'CLERK') {
+        if (RecordAccess::restricted($request)) {
             $query->where('assignedToUserId', $request->user()->id);
         }
 
@@ -219,7 +220,7 @@ class EnquiryController extends Controller
         ])->validate();
 
         $companyId = $request->attributes->get('atlas.company')->id;
-        $assigneeId = $request->attributes->get('atlas.role') === 'CLERK' ? $request->user()->id : ($data['assignedToUserId'] ?? $request->user()->id);
+        $assigneeId = RecordAccess::restricted($request) ? $request->user()->id : ($data['assignedToUserId'] ?? $request->user()->id);
         $assignee = DB::table('User')->where('id', $assigneeId)->where('active', true)
             ->where(function ($query) use ($companyId): void {
                 $query->where('accountBookId', $companyId)
@@ -263,6 +264,7 @@ class EnquiryController extends Controller
         $userIds = DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId');
 
         return DB::table('User')->where('active', true)
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('id', $request->user()->id))
             ->where(function ($query) use ($companyId, $userIds): void {
                 $query->where('accountBookId', $companyId)->orWhereIn('id', $userIds);
             })

@@ -125,6 +125,30 @@ class RolePermissionTest extends TestCase
         $this->assertDatabaseMissing('permissions', ['name' => 'obsolete.permission']);
     }
 
+    public function test_catalogue_refresh_preserves_custom_grants_and_carries_over_existing_delete_access_once(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        $delete = Permission::query()->where('name', 'travel.enquiries.delete')->sole();
+        $delete->delete();
+        $custom = Role::factory()->create();
+        $manage = Permission::query()->where('name', 'travel.enquiries.manage')->sole();
+        $customPermission = Permission::factory()->create(['name' => 'custom.access']);
+        $custom->permissions()->attach([$manage->id, $customPermission->id]);
+        Permission::factory()->create(['name' => 'users.view']);
+        Permission::factory()->create(['name' => 'users.manage']);
+
+        $this->seed(RolePermissionSeeder::class);
+
+        $this->assertDatabaseMissing('permissions', ['name' => 'users.view']);
+        $this->assertDatabaseMissing('permissions', ['name' => 'users.manage']);
+        $this->assertEqualsCanonicalizing(['travel.enquiries.manage', 'travel.enquiries.delete', 'custom.access'], $custom->permissions()->pluck('name')->all());
+        $this->assertSame(Permission::query()->count(), Role::query()->where('name', 'ADMIN')->sole()->permissions()->count());
+
+        $custom->permissions()->detach(Permission::query()->where('name', 'travel.enquiries.delete')->sole());
+        $this->seed(RolePermissionSeeder::class);
+        $this->assertEqualsCanonicalizing(['travel.enquiries.manage', 'custom.access'], $custom->permissions()->pluck('name')->all());
+    }
+
     public function test_department_roles_have_only_their_own_module_permissions(): void
     {
         $this->seed(RolePermissionSeeder::class);

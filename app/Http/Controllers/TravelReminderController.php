@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -18,7 +19,7 @@ class TravelReminderController extends Controller
         $this->refresh($companyId);
         $reminders = DB::table('TravelReminder')->where('accountBookId', $companyId)->where('status', 'OPEN')
             ->when($request->query('attention') === 'due', fn ($query) => $query->where('dueAt', '<=', now()))
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assigneeId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('assigneeId', $request->user()->id))
             ->orderBy('dueAt')->limit(100)->get();
 
         return Inertia::render('Travel/Reminders', ['reminders' => $reminders,
@@ -31,7 +32,7 @@ class TravelReminderController extends Controller
         abort_if($request->attributes->get('atlas.role') === 'VIEWER', 403);
         $updated = DB::table('TravelReminder')->where('accountBookId', $request->attributes->get('atlas.company')->id)
             ->where('id', $id)->where('status', 'OPEN')
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assigneeId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('assigneeId', $request->user()->id))
             ->update(['status' => 'DONE', 'closedAt' => now(), 'updatedAt' => now()]);
         abort_unless($updated, 404);
 

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -151,7 +152,7 @@ class TourOperationsController extends Controller
 
     private function departure(Request $request, string $id): object
     {
-        return DB::table('TravelDeparture')->where('accountBookId', $request->attributes->get('atlas.company')->id)
+        return RecordAccess::table($request, 'TravelDeparture')->where('accountBookId', $request->attributes->get('atlas.company')->id)
             ->where('id', $id)->select('TravelDeparture.*')->selectSub(
                 DB::table('User')->select('name')->whereColumn('User.id', 'TravelDeparture.created_by_id'), 'createdBy',
             )->firstOrFail();

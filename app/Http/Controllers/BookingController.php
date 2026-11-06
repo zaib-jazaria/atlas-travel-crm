@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Travel\BookingQuotationService;
 use App\Services\Travel\QuoteLinkIssuer;
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +43,7 @@ class BookingController extends Controller
         $data = $this->validated($request, requireCustomerPhone: true);
         $companyId = $request->attributes->get('atlas.company')->id;
         $userId = $request->user()->id;
-        $role = $request->attributes->get('atlas.role');
+        $role = RecordAccess::workflowRole($request);
         $bookingId = $this->quotations->create($companyId, $userId, $role, $data);
         $quoteLink = $this->quoteLinks->issue($companyId, $role, $userId, $bookingId);
 
@@ -56,7 +57,7 @@ class BookingController extends Controller
         $data = $this->validated($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $userId = $request->user()->id;
-        $role = $request->attributes->get('atlas.role');
+        $role = RecordAccess::workflowRole($request);
         $this->quotations->update($companyId, $userId, $role, $id, $data);
         $quoteLink = $this->quoteLinks->issue($companyId, $role, $userId, $id);
 
@@ -68,7 +69,7 @@ class BookingController extends Controller
     {
         $this->authorizeWrite($request);
         $this->quotations->delete($request->attributes->get('atlas.company')->id, $request->user()->id,
-            $request->attributes->get('atlas.role'), $id);
+            RecordAccess::workflowRole($request), $id);
 
         return $this->backToList()->with('success', 'Quotation removed.');
     }
@@ -80,23 +81,23 @@ class BookingController extends Controller
             ->first(['name', 'email', 'phone']) : null;
         $enquiry = ! $booking && $request->query('enquiryId') ? DB::table('TravelEnquiry')
             ->where('accountBookId', $companyId)->where('id', $request->query('enquiryId'))
-            ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assignedToUserId', $request->user()->id))
+            ->when(RecordAccess::restricted($request), fn ($query) => $query->where('assignedToUserId', $request->user()->id))
             ->first(['id', 'customerName', 'email', 'phone', 'requestedDestination']) : null;
 
         return Inertia::render('Travel/BookingForm', [
-            'canRetryInvoice' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
+            'canRetryInvoice' => in_array(RecordAccess::workflowRole($request), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
             'booking' => $booking ? [...(array) $booking, 'extraItems' => is_string($booking->extraItems) ? json_decode($booking->extraItems, true) : $booking->extraItems] : null,
             'customer' => $customer ?? ($enquiry ? (object) ['name' => $enquiry->customerName, 'email' => $enquiry->email, 'phone' => $enquiry->phone] : null),
             'initialEnquiryId' => $enquiry?->id,
             'initialPackageSearch' => $enquiry?->requestedDestination ?? '',
-            'packages' => DB::table('TravelPackage')->where('accountBookId', $companyId)->where('active', true)
+            'packages' => RecordAccess::table($request, 'TravelPackage')->where('accountBookId', $companyId)->where('active', true)
                 ->orderBy('name')->get(['id', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice',
                     'childWithBedListPrice', 'childWithoutBedListPrice', 'infantListPrice', 'singleListPrice', 'promoPrice', 'defaultMinPax', 'specialRequirements']),
-            'departures' => DB::table('TravelDeparture')->where('accountBookId', $companyId)
+            'departures' => RecordAccess::table($request, 'TravelDeparture')->where('accountBookId', $companyId)
                 ->whereNotIn('status', ['CANCELLED', 'COMPLETED', 'FULL'])->orderBy('departureDate')
                 ->get(['id', 'packageId', 'departureDate', 'maximumPax']),
             'enquiries' => DB::table('TravelEnquiry')->where('accountBookId', $companyId)
-                ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('assignedToUserId', $request->user()->id))
+                ->when(RecordAccess::restricted($request), fn ($query) => $query->where('assignedToUserId', $request->user()->id))
                 ->whereNotIn('status', ['LOST', 'WON'])->orderByDesc('createdAt')->limit(100)
                 ->get(['id', 'reference', 'customerName']),
         ]);
@@ -105,7 +106,7 @@ class BookingController extends Controller
     private function booking(Request $request, string $id, bool $lock = false): object
     {
         $query = DB::table('TravelBooking')->where('accountBookId', $request->attributes->get('atlas.company')->id)->where('id', $id);
-        if ($request->attributes->get('atlas.role') === 'CLERK') {
+        if (RecordAccess::restricted($request)) {
             $query->where('salesUserId', $request->user()->id);
         }
         if ($lock) {

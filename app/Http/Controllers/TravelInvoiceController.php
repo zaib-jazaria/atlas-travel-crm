@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -154,7 +155,7 @@ class TravelInvoiceController extends Controller
 
         return DB::table('TravelBooking as booking')
             ->where('booking.accountBookId', $request->attributes->get('atlas.company')->id)
-            ->when($role === 'CLERK', fn (Builder $query) => $query->where('booking.salesUserId', $request->user()->id));
+            ->when(RecordAccess::restricted($request), fn (Builder $query) => $query->where('booking.salesUserId', $request->user()->id));
     }
 
     /** @return array<string, mixed> */
@@ -163,6 +164,7 @@ class TravelInvoiceController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $booking = $this->bookings($request)->where('booking.financeInvoiceId', $id)
             ->firstOrFail(['booking.id', 'booking.reference', 'booking.packageId', 'booking.departureId', 'booking.travelers']);
+
         return $this->invoiceDataForCompany($companyId, $id, $booking);
     }
 
@@ -195,7 +197,7 @@ class TravelInvoiceController extends Controller
     }
 
     /** @param array<string, mixed> $data
-     *  @return array<string, mixed>
+     * @return array<string, mixed>
      */
     private function customerFacingInvoiceData(array $data): array
     {
