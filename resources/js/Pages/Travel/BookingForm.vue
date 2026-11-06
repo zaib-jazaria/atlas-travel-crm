@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { displayDayMonthYear, submitDayMonthYear } from '../../dateFormat';
+import { PHONE_COUNTRIES, splitInternationalPhone } from '../../phoneCountries';
 import { computed, inject, ref, watch } from 'vue';
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/TravelFormLayout.vue';
@@ -34,10 +35,15 @@ const customDepartureDateInput = ref<HTMLInputElement | null>(null);
 const confirmationDialog = ref<HTMLDialogElement | null>(null);
 const confirmationForm = useForm({});
 const isReadOnly = computed(() => Boolean(props.booking && props.booking.status !== 'QUOTED'));
+const malaysiaPhoneCountry = PHONE_COUNTRIES.find((country) => country.iso2 === 'MY')!;
+const initialPhone = splitInternationalPhone(props.customer?.phone ?? null);
+const selectedPhoneCountryIso2 = ref(initialPhone.countryIso2);
+const phoneNationalNumber = ref(initialPhone.nationalNumber);
+const selectedPhoneCountry = computed(() => PHONE_COUNTRIES.find((country) => country.iso2 === selectedPhoneCountryIso2.value) ?? malaysiaPhoneCountry);
 const form = useForm({
     customerName: props.customer?.name ?? '',
     customerEmail: props.customer?.email ?? '',
-    customerPhone: props.customer?.phone ?? '',
+    customerPhone: `${selectedPhoneCountry.value.callingCode}${initialPhone.nationalNumber}`,
     packageId: props.booking?.packageId ?? '',
     departureId: props.booking?.departureId ?? '',
     departureDate: props.booking?.requestedDepartureDate?.slice(0, 10) ?? '',
@@ -58,6 +64,14 @@ const form = useForm({
 
         return { ...item, type, details: item.details ?? (type === 'CUSTOMS' ? item.name ?? '' : '') };
     }) as Extra[],
+});
+
+watch([selectedPhoneCountryIso2, phoneNationalNumber], () => {
+    const nationalDigits = phoneNationalNumber.value.replace(/\D/g, '');
+    const normalizedNationalNumber = selectedPhoneCountryIso2.value === 'MY' ? nationalDigits.replace(/^0/, '') : nationalDigits;
+
+    form.customerPhone = `${selectedPhoneCountry.value.callingCode}${normalizedNationalNumber}`;
+    form.clearErrors('customerPhone');
 });
 
 const customDepartureDisplay = computed({
@@ -92,7 +106,7 @@ const departureDateOptions = computed(() => availableDepartures.value.map((depar
 })));
 const passengerRows: PassengerRow[] = [
     { label: 'Adult', count: 'adults', price: 'adultUnitPrice' },
-    { label: 'Child with Bed', count: 'childrenWithBed', price: 'childWithBedUnitPrice' },
+    { label: 'Child with bed', count: 'childrenWithBed', price: 'childWithBedUnitPrice' },
     { label: 'Child without bed', count: 'childrenWithoutBed', price: 'childWithoutBedUnitPrice' },
     { label: 'Infant', count: 'infants', price: 'infantUnitPrice' },
     { label: 'Single', count: 'single', price: 'singleUnitPrice' },
@@ -191,7 +205,7 @@ function validateStep(): boolean {
             form.setError('customerName', 'Enter the lead traveller’s name.');
             return false;
         }
-        if (!props.booking && !form.customerPhone.trim()) {
+        if (!props.booking && form.customerPhone.replace(/\D/g, '').length < 10) {
             form.setError('customerPhone', 'Enter the customer’s phone number.');
             return false;
         }
@@ -369,19 +383,18 @@ function submitConfirmation(): void {
                                     <input id="customer-name" v-model="form.customerName" required minlength="2" maxlength="160" autocomplete="name" placeholder="Full name" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
                                 </label>
                                 <label for="customer-phone" class="text-xs font-medium text-slate-600">WhatsApp / phone <span v-if="!booking" class="text-rose-600">*</span>
-                                    <input id="customer-phone" v-model="form.customerPhone" type="tel" maxlength="40" autocomplete="tel" placeholder="+60..." :required="!booking" :disabled="isReadOnly" :aria-invalid="Boolean(form.errors.customerPhone)" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    <span class="mt-1.5 grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-2">
+                                        <select v-model="selectedPhoneCountryIso2" aria-label="Country calling code" autocomplete="tel-country-code" :disabled="isReadOnly" class="h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                            <option v-for="country in PHONE_COUNTRIES" :key="country.iso2" :value="country.iso2">{{ country.name }} ({{ country.callingCode }})</option>
+                                        </select>
+                                        <input id="customer-phone" v-model="phoneNationalNumber" type="tel" maxlength="32" autocomplete="tel-national" placeholder="Phone number" :required="!booking" :disabled="isReadOnly" :aria-invalid="Boolean(form.errors.customerPhone)" class="h-11 min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
+                                    </span>
                                     <span v-if="form.errors.customerPhone" class="mt-1 block text-[11px] font-normal text-rose-600">{{ form.errors.customerPhone }}</span>
-                                    <span v-else class="mt-1 block text-[11px] font-normal text-slate-400">{{ booking ? 'Optional' : 'Required for a new booking' }}</span>
+                                    <span v-else class="mt-1 block text-[11px] font-normal text-slate-400">{{ booking ? 'Optional' : `Required · ${selectedPhoneCountry.callingCode} added automatically` }}</span>
                                 </label>
                                 <label for="customer-email" class="text-xs font-medium text-slate-600">Email address
                                     <input id="customer-email" v-model="form.customerEmail" type="email" maxlength="255" autocomplete="email" placeholder="traveler@example.com" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
                                     <span class="mt-1 block text-[11px] font-normal text-slate-400">Optional</span>
-                                </label>
-                                <label for="related-enquiry" class="text-xs font-medium text-slate-600">Related enquiry
-                                    <select id="related-enquiry" v-model="form.enquiryId" :disabled="isReadOnly" class="mt-1.5 h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-50">
-                                        <option value="">None</option>
-                                        <option v-for="enquiry in enquiries" :key="enquiry.id" :value="enquiry.id">{{ enquiry.reference }} · {{ enquiry.customerName }}</option>
-                                    </select>
                                 </label>
                             </div>
                         </section>
@@ -518,19 +531,20 @@ function submitConfirmation(): void {
                                 <p class="mt-0.5 text-[11px] leading-4 text-slate-500">Choose a scheduled date, set a custom date, or leave it undecided.</p>
                             </div>
                             <label for="scheduled-departure" class="sr-only">Choose a scheduled departure</label>
-                            <select id="scheduled-departure" v-model="form.departureId" :disabled="isReadOnly || !selectedPackage || !departureDateOptions.length" class="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-100 disabled:text-slate-400">
+                            <select id="scheduled-departure" v-model="form.departureId" :disabled="isReadOnly || !selectedPackage || !departureDateOptions.length || !!form.departureDate" class="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-atlas-500 focus:ring-2 focus:ring-atlas-100 disabled:bg-slate-100 disabled:text-slate-400">
                                 <option value="">{{ selectedPackage ? (departureDateOptions.length ? 'Choose a scheduled departure' : 'No scheduled departure') : 'Select a package first' }}</option>
                                 <option v-for="departure in departureDateOptions" :key="departure.id" :value="departure.id">{{ departure.label }}</option>
                             </select>
                             <div class="flex h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-600 transition focus-within:border-atlas-500 focus-within:ring-2 focus-within:ring-atlas-100" :class="!selectedPackage || isReadOnly ? 'bg-slate-100 text-slate-400' : ''">
                                 <label for="custom-departure-date" class="sr-only">Custom departure date</label>
-                                <input id="custom-departure-date" v-model="customDepartureDisplay" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" :disabled="isReadOnly || !selectedPackage" class="min-w-0 flex-1 bg-transparent text-sm text-slate-700 outline-none disabled:text-slate-400">
-                                <input aria-label="Choose custom departure date" tabindex="-1" ref="customDepartureDateInput" v-model="form.departureDate" type="date" :min="todayIso" :disabled="isReadOnly || !selectedPackage" class="sr-only">
-                                <button type="button" aria-label="Open custom departure date calendar" :disabled="isReadOnly || !selectedPackage" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-atlas-700 transition hover:bg-atlas-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:cursor-not-allowed disabled:text-slate-400" @click="openCustomDepartureCalendar">
+                                <input id="custom-departure-date" v-model="customDepartureDisplay" type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" :disabled="isReadOnly || !selectedPackage || !!form.departureId" class="min-w-0 flex-1 bg-transparent text-sm text-slate-700 outline-none disabled:text-slate-400">
+                                <input aria-label="Choose custom departure date" tabindex="-1" ref="customDepartureDateInput" v-model="form.departureDate" type="date" :min="todayIso" :disabled="isReadOnly || !selectedPackage || !!form.departureId" class="sr-only">
+                                <button type="button" aria-label="Open custom departure date calendar" :disabled="isReadOnly || !selectedPackage || !!form.departureId" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-atlas-700 transition hover:bg-atlas-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300 disabled:cursor-not-allowed disabled:text-slate-400" @click="openCustomDepartureCalendar">
                                     <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" class="h-4 w-4" xmlns="http://www.w3.org/2000/svg"><rect x="2.75" y="4.25" width="14.5" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M6.25 2.75v3M13.75 2.75v3M3 8h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6.5 11h.01M10 11h.01M13.5 11h.01M6.5 14h.01M10 14h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                                 </button>
                             </div>
                         </div>
+                        <button v-if="!isReadOnly && (form.departureId || form.departureDate)" type="button" class="mt-2 text-xs font-semibold text-atlas-700 hover:underline" @click="form.departureId = ''; form.departureDate = ''">Clear date selection</button>
                     </section>
 
                     <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 bg-white px-5 py-4 sm:px-7">

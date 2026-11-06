@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Travel\BookingQuotationService;
+use App\Services\Travel\QuoteLinkIssuer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +12,7 @@ use Inertia\Response as InertiaResponse;
 
 class BookingController extends Controller
 {
-    public function __construct(private BookingQuotationService $quotations) {}
+    public function __construct(private BookingQuotationService $quotations, private QuoteLinkIssuer $quoteLinks) {}
 
     public function create(Request $request): InertiaResponse
     {
@@ -23,28 +24,44 @@ class BookingController extends Controller
     public function edit(Request $request, string $id): InertiaResponse
     {
         $this->authorizeWrite($request);
+        $booking = $this->booking($request, $id);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $latestQuoteStatus = DB::table('TravelQuoteRevision')->where('bookingId', $id)->orderByDesc('version')->value('status');
+        if ($latestQuoteStatus === 'ACCEPTED') {
+            abort_unless(DB::table('AtlasBookingEditRequest')->where('accountBookId', $companyId)
+                ->where('bookingId', $id)->where('requestedById', $request->user()->id)
+                ->where('status', 'APPROVED')->exists(), 403);
+        }
 
-        return $this->form($request, $this->booking($request, $id));
+        return $this->form($request, $booking);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $this->authorizeWrite($request);
         $data = $this->validated($request, requireCustomerPhone: true);
-        $this->quotations->create($request->attributes->get('atlas.company')->id, $request->user()->id,
-            $request->attributes->get('atlas.role'), $data);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $userId = $request->user()->id;
+        $role = $request->attributes->get('atlas.role');
+        $bookingId = $this->quotations->create($companyId, $userId, $role, $data);
+        $quoteLink = $this->quoteLinks->issue($companyId, $role, $userId, $bookingId);
 
-        return $this->backToList()->with('success', 'Quotation saved.');
+        return $this->backToList()->with('success', 'Quotation saved. Acceptance link is ready to share.')
+            ->with('openBookingId', $bookingId)->with('quoteUrl', $quoteLink['url']);
     }
 
     public function update(Request $request, string $id): RedirectResponse
     {
         $this->authorizeWrite($request);
         $data = $this->validated($request);
-        $this->quotations->update($request->attributes->get('atlas.company')->id, $request->user()->id,
-            $request->attributes->get('atlas.role'), $id, $data);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $userId = $request->user()->id;
+        $role = $request->attributes->get('atlas.role');
+        $this->quotations->update($companyId, $userId, $role, $id, $data);
+        $quoteLink = $this->quoteLinks->issue($companyId, $role, $userId, $id);
 
-        return $this->backToList()->with('success', 'Quotation updated. Previous acceptance links were superseded.');
+        return $this->backToList()->with('success', 'Quotation updated. A new acceptance link is ready to share.')
+            ->with('openBookingId', $id)->with('quoteUrl', $quoteLink['url']);
     }
 
     public function destroy(Request $request, string $id): RedirectResponse

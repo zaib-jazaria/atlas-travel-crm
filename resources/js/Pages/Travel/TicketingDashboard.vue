@@ -80,46 +80,40 @@ onBeforeUnmount(() => activeRequest?.abort());
 <template>
     <AtlasLayout>
         <Head title="Ticketing & tours · Dashboard" />
-        <div class="mx-auto max-w-7xl space-y-6 pb-8">
-            <header class="flex flex-wrap items-end justify-between gap-5">
+        <div class="mx-auto max-w-[1600px] space-y-4 pb-8">
+            <header class="flex flex-wrap items-end justify-between gap-4 px-1 pb-2">
                 <div>
-                    <p class="text-xs font-semibold uppercase tracking-[0.18em] text-atlas-600">Ticketing &amp; tours</p>
-                    <h1 class="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Your next great journey starts here, {{ firstName }}.</h1>
-                    <p class="mt-2 text-sm text-slate-500">Follow up on new leads, keep bookings moving, and see how your bookings are doing.</p>
+                    <p class="text-sm font-medium text-atlas-600">{{ page.props.atlas.company?.name || 'Ticketing & tours' }}</p>
+                    <h1 class="mt-1 text-[28px] font-semibold tracking-tight text-slate-950">Your next great journey starts here, {{ firstName }}.</h1>
+                    <p class="mt-1 text-sm text-slate-500">Follow up on new leads, keep bookings moving, and see how your bookings are doing.</p>
                     <p class="mt-3 inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600"><span class="size-1.5 rounded-full bg-teal-500" />Your assigned records <span class="text-slate-300">|</span> Updated {{ asOf }}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                    <Link v-if="access.createEnquiry" href="/travel/enquiries/create" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">New enquiry</Link>
-                    <Link v-if="access.createBooking" href="/travel/bookings/create" class="rounded-xl bg-atlas-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-atlas-700">Create booking <span aria-hidden="true">↗</span></Link>
+                    <Link v-if="access.createEnquiry" href="/travel/enquiries/create" class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">New enquiry</Link>
+                    <Link v-if="access.createBooking" href="/travel/bookings/create" class="rounded-lg bg-atlas-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-atlas-950">＋&nbsp; Create booking</Link>
                 </div>
             </header>
 
             <section v-if="actions.length" aria-labelledby="follow-up-title">
                 <div class="mb-3 flex items-center gap-2"><span class="size-2 rounded-full bg-amber-500" /><h2 id="follow-up-title" class="text-sm font-semibold text-slate-800">Your follow-up priorities</h2></div>
-                <div class="grid gap-4" :class="actions.length > 1 ? 'lg:grid-cols-2' : ''">
-                    <button v-for="action in actions" :key="action.type" type="button" class="group relative cursor-pointer overflow-hidden rounded-2xl border p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-atlas-200 sm:p-6" :class="action.tone === 'amber' ? 'border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50/60' : 'border-sky-200 bg-gradient-to-br from-sky-50 to-indigo-50/60'" @click="openRecords(action)">
-                        <span class="absolute inset-y-0 left-0 w-1" :class="action.tone === 'amber' ? 'bg-amber-500' : 'bg-sky-500'" />
-                        <div class="flex items-center justify-between gap-3">
-                            <span class="text-sm font-semibold" :class="action.tone === 'amber' ? 'text-amber-950' : 'text-sky-950'">{{ action.label }}</span>
-                            <span class="rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide" :class="action.tone === 'amber' ? 'border-amber-200 bg-white/80 text-amber-800' : 'border-sky-200 bg-white/80 text-sky-800'">{{ action.count ? 'Follow up' : 'All caught up' }}</span>
-                        </div>
-                        <div class="mt-4 flex items-end justify-between gap-4">
-                            <div><p class="text-5xl font-semibold tracking-tight" :class="action.tone === 'amber' ? 'text-amber-950' : 'text-sky-950'">{{ action.count.toLocaleString() }}</p><p class="mt-3 text-xs leading-5" :class="action.tone === 'amber' ? 'text-amber-800' : 'text-sky-800'">{{ action.detail }}</p></div>
-                            <span class="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/80 text-lg transition group-hover:translate-x-1" aria-hidden="true">↗</span>
-                        </div>
+                <div class="grid gap-3" :class="actions.length > 1 ? 'lg:grid-cols-2' : ''">
+                    <button v-for="action in actions" :key="action.type" type="button" class="group flex min-h-[102px] w-full items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-4 text-left transition hover:border-atlas-200 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-300" @click="openRecords(action)">
+                        <span class="grid size-11 shrink-0 place-items-center rounded-lg text-xl" :class="action.tone === 'amber' ? 'bg-amber-50 text-amber-600' : 'bg-atlas-50 text-atlas-600'">{{ action.tone === 'amber' ? '◷' : '↗' }}</span>
+                        <span class="min-w-0 flex-1"><span class="block text-xs font-medium text-slate-600">{{ action.label }}</span><strong class="mt-1 block truncate text-[21px] leading-6 text-slate-950">{{ action.count.toLocaleString() }}</strong><span class="mt-1 block truncate text-[11px] text-slate-500">{{ action.detail }}</span></span>
+                        <span class="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold" :class="action.tone === 'amber' ? 'bg-amber-50 text-amber-700' : 'bg-atlas-50 text-atlas-700'">{{ action.count ? 'Follow up' : 'All caught up' }}</span>
                     </button>
                 </div>
             </section>
 
             <section v-if="access.bookings" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Booking summary">
-                <div class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-xs font-medium text-slate-500">Confirmed bookings · this month</p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.confirmedThisMonth }}</p><p class="mt-2 text-xs text-slate-500">Bookings created in {{ period }}</p></div>
-                <div class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-xs font-medium text-slate-500">Confirmed booking value</p><p class="mt-3 text-3xl font-semibold text-teal-700">{{ money(metrics.confirmedValue) }}</p><p class="mt-2 text-xs text-slate-500">For bookings created this month</p></div>
-                <div class="rounded-2xl border border-slate-200 bg-white p-5"><p class="text-xs font-medium text-slate-500">Travellers booked · this month</p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.travelersThisMonth }}</p><p class="mt-2 text-xs text-slate-500">On this month's confirmed bookings</p></div>
-                <Link href="/modules/travel/bookings" class="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-atlas-300 hover:shadow-sm"><p class="text-xs font-medium text-slate-500">Open bookings <span aria-hidden="true">↗</span></p><p class="mt-3 text-3xl font-semibold text-slate-900">{{ metrics.openQuotes }}</p><p class="mt-2 text-xs text-slate-500">Your open bookings across all dates</p></Link>
+                <div class="flex min-h-[102px] items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-4"><span class="grid size-11 shrink-0 place-items-center rounded-lg bg-atlas-50 text-xl text-atlas-600">✓</span><span class="min-w-0"><span class="block text-xs font-medium text-slate-600">Confirmed bookings · this month</span><strong class="mt-1 block truncate text-[21px] leading-6 text-slate-950">{{ metrics.confirmedThisMonth }}</strong><span class="mt-1 block truncate text-[11px] text-slate-500">Bookings created in {{ period }}</span></span></div>
+                <div class="flex min-h-[102px] items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-4"><span class="grid size-11 shrink-0 place-items-center rounded-lg bg-emerald-50 text-xl text-emerald-600">RM</span><span class="min-w-0"><span class="block text-xs font-medium text-slate-600">Confirmed booking value</span><strong class="mt-1 block truncate text-[21px] leading-6 text-slate-950">{{ money(metrics.confirmedValue) }}</strong><span class="mt-1 block truncate text-[11px] text-slate-500">For bookings created this month</span></span></div>
+                <div class="flex min-h-[102px] items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-4"><span class="grid size-11 shrink-0 place-items-center rounded-lg bg-emerald-50 text-xl text-emerald-600">✈</span><span class="min-w-0"><span class="block text-xs font-medium text-slate-600">Travellers booked · this month</span><strong class="mt-1 block truncate text-[21px] leading-6 text-slate-950">{{ metrics.travelersThisMonth }}</strong><span class="mt-1 block truncate text-[11px] text-slate-500">On this month's confirmed bookings</span></span></div>
+                <Link href="/modules/travel/bookings" class="flex min-h-[102px] items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-4 transition hover:border-atlas-200 hover:shadow-sm"><span class="grid size-11 shrink-0 place-items-center rounded-lg bg-amber-50 text-xl text-amber-600">◷</span><span class="min-w-0"><span class="block text-xs font-medium text-slate-600">Open bookings</span><strong class="mt-1 block truncate text-[21px] leading-6 text-slate-950">{{ metrics.openQuotes }}</strong><span class="mt-1 block truncate text-[11px] text-slate-500">Your open bookings across all dates</span></span><span class="ml-auto text-xs text-atlas-600" aria-hidden="true">↗</span></Link>
             </section>
 
-            <section class="grid gap-5" :class="access.enquiries && access.bookings ? 'xl:grid-cols-[0.85fr_1.35fr]' : ''" aria-label="Sales analytics">
-                <article v-if="access.enquiries" class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            <section class="grid gap-3" :class="access.enquiries && access.bookings ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]' : ''" aria-label="Sales analytics">
+                <article v-if="access.enquiries" class="rounded-lg border border-slate-200 bg-white p-4">
                     <div class="flex items-start justify-between gap-3"><div><h2 class="font-semibold text-slate-900">Enquiry outcomes</h2><p class="mt-1 text-xs text-slate-500">Enquiries created in {{ period }} · current status</p></div><span class="rounded-lg bg-slate-100 px-2 py-1 text-xs font-medium text-slate-500">{{ totalOutcomes }} total</span></div>
                     <div class="mt-7 flex flex-wrap items-center justify-center gap-7 sm:justify-start">
                         <div class="relative flex size-40 shrink-0 items-center justify-center rounded-full" :style="{ background: outcomeBackground }" role="img" :aria-label="`${outcomes.won} won, ${outcomes.lost} lost, ${outcomes.inProgress} in progress`">
@@ -134,7 +128,7 @@ onBeforeUnmount(() => activeRequest?.abort());
                     <p class="mt-6 rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-5 text-slate-500">{{ !totalOutcomes ? 'No enquiries created this month yet. New leads will appear here.' : closedOutcomes ? 'Win rate is won enquiries divided by all won and lost enquiries.' : 'No won or lost enquiries yet. Your open enquiries are shown as in progress.' }}</p>
                 </article>
 
-                <article v-if="access.bookings" class="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                <article v-if="access.bookings" class="rounded-lg border border-slate-200 bg-white p-4">
                     <div class="flex flex-wrap items-start justify-between gap-3"><div><h2 class="font-semibold text-slate-900">Confirmed vs cancelled bookings</h2><p class="mt-1 text-xs text-slate-500">Bookings created each month, grouped by their current status</p></div><span class="rounded-lg bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-700">{{ totalConfirmed }} confirmed</span></div>
                     <div class="mt-5 flex flex-wrap gap-4 text-[11px] text-slate-500"><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-teal-500" />Confirmed</span><span class="flex items-center gap-1.5"><span class="size-2 rounded-sm bg-rose-300" />Cancelled</span></div>
                     <div class="mt-5 grid h-56 grid-cols-6 items-end gap-3 border-b border-slate-200 px-2 pt-6 sm:gap-6" role="img" aria-label="Grouped column chart of confirmed and cancelled bookings for each of the last six months. Detailed values follow in an accessible table.">

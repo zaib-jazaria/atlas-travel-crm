@@ -384,6 +384,10 @@ class ResourceController extends Controller
         if ($attention === 'sync-error') {
             $bookings->whereNotNull('booking.financeSyncError');
         }
+        if ($attention === 'edit-requests') {
+            $bookings->whereIn('booking.id', DB::table('AtlasBookingEditRequest')->where('accountBookId', $companyId)
+                ->where('status', 'PENDING')->select('bookingId'));
+        }
 
         $search = mb_substr(trim((string) $request->query('search', '')), 0, 100);
         if ($search !== '') {
@@ -448,19 +452,44 @@ class ResourceController extends Controller
             ->orderBy('payment.date')->orderBy('payment.createdAt')
             ->get(['payment.bookingId', 'payment.paymentNumber', 'payment.amount', 'payment.date', 'payment.method', 'payment.reference'])
             ->groupBy('bookingId');
+        $advancesByBooking = DB::table('TravelUnallocatedDeposit as deposit')
+            ->whereIn('deposit.bookingId', $rows->getCollection()->pluck('id'))
+            ->orderBy('deposit.date')->orderBy('deposit.createdAt')
+            ->get(['deposit.bookingId', 'deposit.paymentNumber', 'deposit.amount', 'deposit.date', 'deposit.method', 'deposit.reference'])
+            ->groupBy('bookingId');
         $invoiceShareBaseUrl = rtrim((string) config('atlas.public_url') ?: $request->getSchemeAndHttpHost(), '/');
-        $rows->through(function (object $booking) use ($invoiceShareBaseUrl, $paymentsByBooking): object {
+        $rows->through(function (object $booking) use ($invoiceShareBaseUrl, $paymentsByBooking, $advancesByBooking): object {
             $relativeUrl = $booking->financeInvoiceId
                 ? URL::temporarySignedRoute('travel.invoices.shared', now()->addDays(30), ['id' => $booking->financeInvoiceId], absolute: false)
                 : null;
             $booking->invoiceShareUrl = $relativeUrl ? $invoiceShareBaseUrl.$relativeUrl : null;
-            $booking->payments = ($paymentsByBooking[$booking->id] ?? collect())->values();
+            $payments = ($paymentsByBooking[$booking->id] ?? collect())->map(fn ($payment) => [...(array) $payment, 'isAdvance' => false]);
+            $advances = ($advancesByBooking[$booking->id] ?? collect())->map(fn ($payment) => [...(array) $payment, 'isAdvance' => true]);
+            $booking->payments = $payments->concat($advances)->values();
+            $advanceTotal = $advances->sum(fn ($payment) => (float) $payment['amount']);
+            $receiptTotal = $payments->sum(fn ($payment) => (float) $payment['amount']);
+            $booking->paymentAvailable = $booking->financeInvoiceId
+                ? max(0, (float) ($booking->invoiceBalance ?? 0))
+                : max(0, (float) $booking->total - $advanceTotal - $receiptTotal);
 
             return $booking;
         });
 
         return Inertia::render('Travel/Bookings', [
             'bookings' => $rows,
+            'editRequests' => DB::table('AtlasBookingEditRequest as editRequest')
+                ->join('TravelBooking as booking', 'booking.id', '=', 'editRequest.bookingId')
+                ->leftJoin('User as requester', 'requester.id', '=', 'editRequest.requestedById')
+                ->where('editRequest.accountBookId', $companyId)
+                ->where('booking.accountBookId', $companyId)
+                ->whereIn('editRequest.status', ['PENDING', 'APPROVED', 'REJECTED'])
+                ->when($role === 'CLERK', fn ($query) => $query->where('editRequest.requestedById', $request->user()->id))
+                ->orderByDesc('editRequest.created_at')->limit(100)
+                ->get(['editRequest.id', 'editRequest.bookingId', 'editRequest.requestedById', 'editRequest.reason',
+                    'editRequest.status', 'editRequest.decisionNote', 'editRequest.created_at',
+                    'booking.reference', 'requester.name as requesterName']),
+            'canApproveBookingEdits' => in_array($role, ['OWNER', 'ADMIN'], true),
+            'currentUserId' => $request->user()->id,
             'search' => $search,
             'attention' => $attention,
             'summary' => [

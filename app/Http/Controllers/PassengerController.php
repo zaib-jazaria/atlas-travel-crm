@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -58,6 +59,19 @@ class PassengerController extends Controller
             'booking' => $booking,
             'passengers' => DB::table('TravelPassenger')->where('bookingId', $bookingId)->orderBy('createdAt')->get(),
             'rooms' => $rooms,
+            'canManage' => $request->attributes->get('atlas.role') !== 'VIEWER' && $booking->status === 'CONFIRMED',
+        ]);
+    }
+
+    public function data(Request $request, string $bookingId): JsonResponse
+    {
+        Gate::authorize('manage-visa-pipeline');
+        $booking = $this->booking($request, $bookingId);
+        return response()->json([
+            'passengers' => DB::table('TravelPassenger')->where('bookingId', $bookingId)->orderBy('createdAt')->get(),
+            'rooms' => $booking->departureId
+                ? DB::table('TravelRoom')->where('departureId', $booking->departureId)->orderBy('label')->get(['id', 'label', 'type', 'capacity'])
+                : [],
             'canManage' => $request->attributes->get('atlas.role') !== 'VIEWER' && $booking->status === 'CONFIRMED',
         ]);
     }

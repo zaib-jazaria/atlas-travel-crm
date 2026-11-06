@@ -37,7 +37,12 @@ final class BookingQuotationService
         $input['adultUnitPrice'] ??= $input['sellUnitPrice'] ?? null;
         $data = validator($input, [
             'customerName' => ['required', 'string', 'min:2', 'max:160'], 'customerEmail' => ['nullable', 'email', 'max:255'],
-            'customerPhone' => [$requireCustomerPhone ? 'required' : 'nullable', 'string', 'max:40'], 'packageId' => ['required', 'uuid'],
+            'customerPhone' => [$requireCustomerPhone ? 'required' : 'nullable', 'string', 'max:40',
+                function (string $attribute, mixed $value, \Closure $fail) use ($requireCustomerPhone): void {
+                    if ($requireCustomerPhone && strlen(preg_replace('/\D/', '', (string) $value)) < 10) {
+                        $fail('Enter a complete customer phone number after the country code.');
+                    }
+                }], 'packageId' => ['required', 'uuid'],
             'departureId' => ['nullable', 'uuid'], 'departureDate' => ['nullable', 'date_format:Y-m-d'], 'enquiryId' => ['nullable', 'uuid'],
             'adults' => ['required', 'integer', 'between:0,50'], 'childrenWithBed' => ['required', 'integer', 'between:0,50'],
             'childrenWithoutBed' => ['required', 'integer', 'between:0,50'], 'single' => ['required', 'integer', 'between:0,50'],
@@ -84,11 +89,24 @@ final class BookingQuotationService
                 || DB::table('TravelBookingPayment')->where('bookingId', $id)->exists()) {
                 throw ValidationException::withMessages(['booking' => 'Only quotations without an invoice or receipt can be edited.']);
             }
+            $latestQuoteStatus = DB::table('TravelQuoteRevision')->where('bookingId', $id)->orderByDesc('version')->value('status');
+            $editRequest = null;
+            if ($latestQuoteStatus === 'ACCEPTED') {
+                $editRequest = DB::table('AtlasBookingEditRequest')->where('accountBookId', $companyId)
+                    ->where('bookingId', $id)->where('status', 'APPROVED')->where('requestedById', $userId)
+                    ->lockForUpdate()->first();
+                if (! $editRequest) {
+                    throw ValidationException::withMessages(['booking' => 'A superior must approve your edit request before changing an accepted quotation.']);
+                }
+            }
             if ($data['travelers'] < DB::table('TravelPassenger')->where('bookingId', $id)->count()) {
                 throw ValidationException::withMessages(['travelers' => 'Traveller count cannot be lower than passenger records already entered.']);
             }
             $this->save($companyId, $userId, $role, $data, $booking);
             DB::table('TravelQuoteRevision')->where('bookingId', $id)->whereIn('status', ['SENT', 'LINK_READY', 'ACCEPTED'])->update(['status' => 'SUPERSEDED']);
+            if ($editRequest) {
+                DB::table('AtlasBookingEditRequest')->where('id', $editRequest->id)->update(['status' => 'CONSUMED', 'consumedAt' => now(), 'updated_at' => now()]);
+            }
         }, 3);
     }
 

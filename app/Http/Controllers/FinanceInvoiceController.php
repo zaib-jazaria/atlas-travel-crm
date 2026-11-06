@@ -29,6 +29,7 @@ class FinanceInvoiceController extends Controller
                 ->orderBy('code')->get(['id', 'code', 'name', 'rate']),
             'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']),
             'numberSettings' => DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->where('documentType', $kind === 'invoices' ? 'INV' : 'SINV')->get(['branchId', 'editableOnEntry']),
+            'departures' => $kind === 'supplier-bills' ? DB::table('TravelDeparture as departure')->join('TravelPackage as package', 'package.id', '=', 'departure.packageId')->where('departure.accountBookId', $companyId)->where('package.accountBookId', $companyId)->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])->orderBy('departure.departureDate')->get(['departure.id', 'departure.departureDate', 'package.name as packageName']) : [],
             'today' => now('Asia/Kuala_Lumpur')->toDateString(),
         ]);
     }
@@ -174,6 +175,7 @@ class FinanceInvoiceController extends Controller
             'partyId' => ['required', 'uuid'], 'date' => ['required', 'date_format:Y-m-d'],
             'dueDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:date'],
             'currency' => ['required', 'string', 'size:3'], 'notes' => ['nullable', 'string', 'max:2000'],
+            'departureId' => [$kind === 'supplier-bills' ? 'nullable' : 'prohibited', 'uuid', Rule::exists('TravelDeparture', 'id')->where('accountBookId', $companyId)],
             'externalReference' => [$kind === 'invoices' ? 'nullable' : 'prohibited', 'string', 'max:120'],
             'lines' => ['required', 'array', 'min:1', 'max:100'],
             'lines.*.description' => ['required', 'string', 'max:500'],
@@ -239,6 +241,7 @@ class FinanceInvoiceController extends Controller
                 'currency' => strtoupper($validated['currency']), 'subtotal' => GeneralLedgerService::fromCents($subtotalCents),
                 'taxTotal' => GeneralLedgerService::fromCents($taxCents), 'total' => GeneralLedgerService::fromCents($totalCents), 'paid' => '0.00',
                 'balance' => GeneralLedgerService::fromCents($totalCents), 'status' => 'ISSUED', 'notes' => $validated['notes'] ?? null,
+                ...($kind === 'supplier-bills' ? ['departureId' => $validated['departureId'] ?? null] : []),
                 ...($kind === 'invoices' ? ['exchangeRate' => 1, 'externalReference' => $validated['externalReference'] ?? null,
                     'einvoiceStatus' => 'NOT_SUBMITTED'] : []),
                 'createdAt' => $now, 'updatedAt' => $now,

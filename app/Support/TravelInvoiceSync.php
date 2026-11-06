@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Services\Finance\GeneralLedgerService;
+use App\Services\Travel\TravelDepositAllocationService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -11,7 +12,11 @@ use Throwable;
 
 final class TravelInvoiceSync
 {
-    public function __construct(private DocumentNumber $numbers, private GeneralLedgerService $ledger) {}
+    public function __construct(
+        private DocumentNumber $numbers,
+        private GeneralLedgerService $ledger,
+        private TravelDepositAllocationService $depositAllocations,
+    ) {}
 
     /** Create one Finance invoice and its ledger entry for a confirmed booking. */
     public function sync(string $companyId, string $bookingId): void
@@ -44,6 +49,7 @@ final class TravelInvoiceSync
         if ($existing) {
             DB::table('TravelBooking')->where('id', $bookingId)->update(['financeInvoiceId' => $existing->id,
                 'financeInvoiceNumber' => $existing->number, 'financeSyncError' => null, 'updatedAt' => now()]);
+            $this->depositAllocations->allocateBookingAdvances($companyId, $booking->salesUserId, $bookingId);
 
             return;
         }
@@ -157,5 +163,6 @@ final class TravelInvoiceSync
         ]);
         DB::table('TravelBooking')->where('id', $bookingId)->update(['financeInvoiceId' => $invoiceId,
             'financeInvoiceNumber' => $number, 'financeSyncError' => null, 'updatedAt' => $now]);
+        $this->depositAllocations->allocateBookingAdvances($companyId, $booking->salesUserId, $bookingId);
     }
 }

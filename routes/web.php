@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordRecoveryController;
 use App\Http\Controllers\Auth\UserInvitationController;
 use App\Http\Controllers\BookingConfirmationController;
+use App\Http\Controllers\BookingEditRequestController;
 use App\Http\Controllers\BookingController;
 use App\Http\Controllers\BookingRefundController;
 use App\Http\Controllers\BookingRefundDebitNoteController;
@@ -176,6 +177,8 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/travel/bookings', [BookingController::class, 'store'])->name('bookings.store');
         Route::get('/travel/bookings/{id}/edit', [BookingController::class, 'edit'])->name('bookings.edit');
         Route::put('/travel/bookings/{id}', [BookingController::class, 'update'])->name('bookings.update');
+        Route::post('/travel/bookings/{id}/edit-requests', [BookingEditRequestController::class, 'store'])->name('bookings.edit-requests.store');
+        Route::post('/travel/booking-edit-requests/{id}/decision', [BookingEditRequestController::class, 'decide'])->name('bookings.edit-requests.decide');
         Route::delete('/travel/bookings/{id}', [BookingController::class, 'destroy'])->name('bookings.destroy');
         Route::get('/travel/bookings/{id}/accepted-quote/pdf', [QuoteAcceptanceController::class, 'acceptedPdf'])->name('bookings.accepted-quote.pdf');
         Route::get('/travel/passengers', [PassengerController::class, 'bookings'])->name('travel.passengers');
@@ -185,6 +188,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/travel/bookings/{bookingId}/refunds', [BookingRefundController::class, 'store'])->name('bookings.refunds.store');
         Route::post('/travel/bookings/{id}/retry-invoice', [BookingConfirmationController::class, 'retryInvoice'])->name('bookings.retry-invoice');
         Route::get('/travel/bookings/{bookingId}/passengers', [PassengerController::class, 'index'])->name('bookings.passengers');
+        Route::get('/travel/bookings/{bookingId}/passengers/data', [PassengerController::class, 'data'])->name('bookings.passengers.data');
         Route::post('/travel/bookings/{bookingId}/passengers', [PassengerController::class, 'store'])->name('bookings.passengers.store');
         Route::put('/travel/bookings/{bookingId}/passengers/{passengerId}', [PassengerController::class, 'update'])->name('bookings.passengers.update');
         Route::delete('/travel/bookings/{bookingId}/passengers/{passengerId}', [PassengerController::class, 'destroy'])->name('bookings.passengers.destroy');
@@ -253,6 +257,7 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/travel/departures/{id}', [DepartureController::class, 'update'])->name('departures.update');
         Route::delete('/travel/departures/{id}', [DepartureController::class, 'destroy'])->name('departures.destroy');
         Route::get('/travel/departures/{id}/operations', [TourOperationsController::class, 'show'])->name('tour.operations');
+        Route::get('/travel/departures/{id}/insights', [TourLoadController::class, 'insights'])->name('departures.insights');
         Route::get('/travel/departures/{departureId}/rooms', [RoomingController::class, 'index'])->name('departures.rooms');
         Route::post('/travel/departures/{departureId}/rooms', [RoomingController::class, 'store'])->name('departures.rooms.store');
         Route::put('/travel/departures/{departureId}/rooms/{roomId}', [RoomingController::class, 'update'])->name('departures.rooms.update');

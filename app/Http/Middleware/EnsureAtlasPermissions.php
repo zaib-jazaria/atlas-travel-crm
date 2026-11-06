@@ -44,6 +44,9 @@ class EnsureAtlasPermissions
         if (str_starts_with($request->path(), 'settings/whatsapp-business')) {
             return null;
         }
+        if ($request->routeIs('departures.insights')) {
+            return 'travel.tour-load.view';
+        }
         $segments = $request->segments();
         $module = $segments[0] ?? '';
         if ($request->path() === 'modules/settings/team') {

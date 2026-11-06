@@ -80,6 +80,7 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
         $definitions = [
             '1000' => ['Cash on hand', 'ASSET'], '1010' => ['Operating bank account', 'ASSET'], '1020' => ['Demo savings bank account', 'ASSET'],
             '1200' => ['Accounts receivable', 'ASSET'], '2000' => ['Accounts payable', 'LIABILITY'],
+            '2200' => ['Customer deposits', 'LIABILITY'],
             '4000' => ['Travel sales revenue', 'REVENUE'], '5000' => ['Cost of sales', 'EXPENSE'], '5100' => ['Office and operating expenses', 'EXPENSE'],
         ];
         $accounts = [];

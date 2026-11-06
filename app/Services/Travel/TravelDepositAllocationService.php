@@ -12,6 +12,33 @@ class TravelDepositAllocationService
 {
     public function __construct(private GeneralLedgerService $ledger) {}
 
+    /** Apply booking advances to its invoice as soon as Finance creates that invoice. */
+    public function allocateBookingAdvances(string $companyId, string $userId, string $bookingId): void
+    {
+        $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $bookingId)->first();
+        if (! $booking || $booking->status !== 'CONFIRMED' || ! $booking->financeInvoiceId) {
+            return;
+        }
+
+        $deposits = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $companyId)
+            ->where('bookingId', $bookingId)->orderBy('date')->orderBy('createdAt')->get();
+        foreach ($deposits as $deposit) {
+            if (DB::table('TravelDepositAllocation')->where('depositId', $deposit->id)->where('bookingId', $bookingId)->exists()) {
+                continue;
+            }
+
+            $alreadyAllocated = DB::table('TravelDepositAllocation')->where('depositId', $deposit->id)->sum('amount');
+            $availableCents = GeneralLedgerService::toCents((string) $deposit->amount)
+                - GeneralLedgerService::toCents((string) $alreadyAllocated);
+            $balance = DB::table('CustomerInvoice')->where('accountBookId', $companyId)
+                ->where('id', $booking->financeInvoiceId)->value('balance');
+            $applyCents = min($availableCents, GeneralLedgerService::toCents((string) ($balance ?? '0')));
+            if ($applyCents > 0) {
+                $this->allocate($companyId, $userId, $deposit->id, $bookingId, GeneralLedgerService::fromCents($applyCents));
+            }
+        }
+    }
+
     /** @return array{deposit_id: string, booking_id: string, payment_id: string, invoice_id: string, amount: string} */
     public function allocate(string $companyId, string $userId, string $depositId, string $bookingId, string $amount): array
     {
@@ -21,6 +48,9 @@ class TravelDepositAllocationService
             abort_unless($deposit && $booking && $booking->status === 'CONFIRMED' && $booking->financeInvoiceId, 404);
             if ($deposit->customerId !== $booking->customerId) {
                 throw ValidationException::withMessages(['bookingId' => 'Deposit and booking must belong to the same traveller.']);
+            }
+            if ($deposit->bookingId && $deposit->bookingId !== $booking->id) {
+                throw ValidationException::withMessages(['bookingId' => 'A booking advance can only be applied to its original booking.']);
             }
             if (DB::table('TravelDepositAllocation')->where('depositId', $depositId)->where('bookingId', $booking->id)->exists()) {
                 throw ValidationException::withMessages(['bookingId' => 'This deposit is already applied to this booking.']);

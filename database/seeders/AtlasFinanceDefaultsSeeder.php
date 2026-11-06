@@ -22,6 +22,7 @@ final class AtlasFinanceDefaultsSeeder extends Seeder
                 ['1010', 'Operating bank account', 'ASSET'],
                 ['1200', 'Accounts receivable', 'ASSET'],
                 ['2000', 'Accounts payable', 'LIABILITY'],
+                ['2200', 'Customer deposits', 'LIABILITY'],
                 ['2100', 'SST payable', 'LIABILITY'],
                 ['2110', 'Input tax receivable', 'ASSET'],
                 ['3000', 'Retained earnings', 'EQUITY'],

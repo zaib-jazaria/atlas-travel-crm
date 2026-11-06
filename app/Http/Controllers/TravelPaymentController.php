@@ -33,23 +33,49 @@ class TravelPaymentController extends Controller
             ->get(['receipt.created_at', 'creator.name as createdBy', 'receipt.id', 'receipt.financePaymentId', 'receipt.paymentNumber', 'receipt.amount', 'receipt.date',
                 'receipt.method', 'receipt.proofFileName', 'booking.reference as bookingReference', 'customer.name as customerName']);
         $deposits = DB::table('TravelUnallocatedDeposit as deposit')->join('TravelCustomer as customer', 'customer.id', '=', 'deposit.customerId')
+            ->leftJoin('TravelBooking as booking', 'booking.id', '=', 'deposit.bookingId')
             ->where('deposit.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->leftJoin('User as creator', 'creator.id', '=', 'deposit.created_by_id')
             ->orderByDesc('deposit.createdAt')->limit(100)
-            ->get(['deposit.created_at', 'creator.name as createdBy', 'deposit.id', 'deposit.customerId', 'deposit.financePaymentId', 'deposit.paymentNumber', 'deposit.amount', 'deposit.date',
+            ->get(['deposit.created_at', 'creator.name as createdBy', 'deposit.id', 'deposit.customerId', 'deposit.bookingId',
+                'booking.reference as bookingReference', 'deposit.financePaymentId', 'deposit.paymentNumber', 'deposit.amount', 'deposit.date',
                 'deposit.method', 'deposit.proofFileName', 'customer.name as customerName']);
         $allocated = DB::table('TravelDepositAllocation')->whereIn('depositId', $deposits->pluck('id'))
             ->groupBy('depositId')->selectRaw('"depositId", SUM(amount) AS allocated')->pluck('allocated', 'depositId');
         $deposits = $deposits->map(fn ($deposit) => [...(array) $deposit,
             'remaining' => round((float) $deposit->amount - (float) ($allocated[$deposit->id] ?? 0), 2)]);
-        $invoices = DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')
+        $invoices = DB::table('TravelBooking as booking')->leftJoin('CustomerInvoice as invoice', function ($join) use ($companyId): void {
+            $join->on('invoice.id', '=', 'booking.financeInvoiceId')->where('invoice.accountBookId', '=', $companyId);
+        })
             ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->where('booking.accountBookId', $companyId)->where('invoice.accountBookId', $companyId)
-            ->where('customer.accountBookId', $companyId)->where('booking.status', 'CONFIRMED')
-            ->where('invoice.balance', '>', 0)
+            ->where('booking.accountBookId', $companyId)
+            ->where(function ($query): void {
+                $query->where(function ($quoted): void {
+                    $quoted->where('booking.status', 'QUOTED')->whereNull('booking.financeInvoiceId');
+                })->orWhere(function ($confirmed): void {
+                    $confirmed->where('booking.status', 'CONFIRMED')
+                        ->where(function ($outstanding): void {
+                            $outstanding->whereNull('booking.financeInvoiceId')->orWhere('invoice.balance', '>', 0);
+                        });
+                });
+            })
+            ->where('customer.accountBookId', $companyId)
             ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->orderByDesc('booking.createdAt')->limit(200)
-            ->get(['booking.id', 'booking.customerId', 'booking.reference', 'invoice.number as invoiceNumber', 'invoice.balance', 'customer.name as customerName']);
+            ->select(['booking.id', 'booking.status', 'booking.customerId', 'booking.reference', 'booking.total',
+                'invoice.number as invoiceNumber', 'invoice.balance', 'customer.name as customerName'])
+            ->selectSub(DB::table('TravelBookingPayment')->selectRaw('COALESCE(SUM(amount), 0)')
+                ->whereColumn('bookingId', 'booking.id'), 'receiptTotal')
+            ->selectSub(DB::table('TravelUnallocatedDeposit')->selectRaw('COALESCE(SUM(amount), 0)')
+                ->whereColumn('bookingId', 'booking.id'), 'advanceTotal')
+            ->get()
+            ->map(function (object $booking): object {
+                $booking->paymentAvailable = $booking->invoiceNumber
+                    ? max(0, (float) ($booking->balance ?? 0))
+                    : max(0, (float) $booking->total - (float) $booking->receiptTotal - (float) $booking->advanceTotal);
+
+                return $booking;
+            });
 
         $initialBookingId = (string) $request->query('bookingId', '');
         if (! $invoices->contains(fn (object $invoice): bool => $invoice->id === $initialBookingId)) {
@@ -131,30 +157,46 @@ class TravelPaymentController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $bookingId)
             ->when($request->attributes->get('atlas.role') === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))->firstOrFail();
-        if ($booking->status !== 'CONFIRMED' || ! $booking->financeInvoiceId) {
-            throw ValidationException::withMessages(['payment' => 'Confirm the booking and create its Finance invoice first.']);
+        if (! in_array($booking->status, ['QUOTED', 'CONFIRMED'], true)) {
+            throw ValidationException::withMessages(['payment' => 'Only quoted or confirmed bookings can accept a payment.']);
         }
         $reference = "ATLAS-PAYMENT:{$booking->reference}:{$data['requestId']}";
         $existing = DB::table('CustomerPayment')->where('accountBookId', $companyId)->where('externalReference', $reference)->first();
         if ($existing) {
             if ((int) round((float) $existing->amount * 100) !== (int) round((float) $data['amount'] * 100)
-                || ! DB::table('TravelBookingPayment')->where('bookingId', $bookingId)->where('financePaymentId', $existing->id)->exists()) {
+                || (! DB::table('TravelBookingPayment')->where('bookingId', $bookingId)->where('financePaymentId', $existing->id)->exists()
+                    && ! DB::table('TravelUnallocatedDeposit')->where('accountBookId', $companyId)->where('bookingId', $bookingId)
+                        ->where('financePaymentId', $existing->id)->exists())) {
                 throw ValidationException::withMessages(['requestId' => 'This request ID belongs to a different or incomplete Finance receipt. Contact an administrator.']);
             }
 
             return back()->with('success', 'This receipt was already recorded.');
         }
-        $invoice = DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $booking->financeInvoiceId)->firstOrFail();
+        $traveler = DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $booking->customerId)->firstOrFail();
+        $invoice = $booking->status === 'CONFIRMED' && $booking->financeInvoiceId
+            ? DB::table('CustomerInvoice')->where('accountBookId', $companyId)->where('id', $booking->financeInvoiceId)->firstOrFail()
+            : null;
         [$proofKey, $proofName, $proofMime, $proofSize] = $this->storeProof($request->file('proof'));
         try {
-            $this->posting->post($companyId, $invoice->customerId, $data, $proofKey, $proofName, $proofMime, $proofSize, $booking, createdById: $request->user()->id);
+            $financeCustomer = $invoice ? null : DB::table('Customer')->where('accountBookId', $companyId)
+                ->where('externalReference', "ATLAS-TRAVELER:{$traveler->id}")->first();
+            if (! $invoice && ! $financeCustomer && $traveler->email) {
+                $financeCustomer = DB::table('Customer')->where('accountBookId', $companyId)->where('email', $traveler->email)->first();
+            }
+            $paymentId = $this->posting->post($companyId, $invoice?->customerId ?? $financeCustomer?->id, $data,
+                $proofKey, $proofName, $proofMime, $proofSize, $booking, $traveler->id, $request->user()->id);
         } catch (Throwable $exception) {
             Storage::disk('local')->delete('atlas-payment-proofs/'.basename($proofKey));
             throw $exception;
         }
         $this->removeDuplicateProof($companyId, $reference, $proofKey);
 
-        return back()->with('success', 'Invoice receipt recorded in Travel and Finance.');
+        $isAdvance = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $companyId)
+            ->where('bookingId', $bookingId)->where('financePaymentId', $paymentId)->exists();
+
+        return back()->with('success', $isAdvance
+            ? 'Advance payment recorded in Travel and Finance. It will be applied to the booking invoice when that invoice is created.'
+            : 'Invoice receipt recorded in Travel and Finance.');
     }
 
     public function proof(Request $request, string $paymentId): StreamedResponse|BinaryFileResponse

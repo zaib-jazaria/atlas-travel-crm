@@ -591,6 +591,7 @@ CREATE TABLE "CustomerInvoiceLine" (
 CREATE TABLE "SupplierInvoice" (
     "id" TEXT NOT NULL,
     "accountBookId" TEXT NOT NULL,
+    "departureId" TEXT,
     "supplierId" TEXT NOT NULL,
     "number" TEXT NOT NULL,
     "date" DATE NOT NULL,
@@ -1276,6 +1277,7 @@ CREATE TABLE "TravelUnallocatedDeposit" (
     "id" TEXT NOT NULL,
     "accountBookId" TEXT NOT NULL,
     "customerId" TEXT NOT NULL,
+    "bookingId" TEXT,
     "financePaymentId" TEXT NOT NULL,
     "paymentNumber" TEXT NOT NULL,
     "amount" DECIMAL(18,2) NOT NULL,
@@ -1583,6 +1585,7 @@ CREATE UNIQUE INDEX "CustomerInvoice_accountBookId_externalReference_key" ON "Cu
 
 -- CreateIndex
 CREATE INDEX "SupplierInvoice_accountBookId_supplierId_idx" ON "SupplierInvoice"("accountBookId", "supplierId");
+CREATE INDEX "SupplierInvoice_departureId_index" ON "SupplierInvoice"("departureId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "SupplierInvoice_accountBookId_number_key" ON "SupplierInvoice"("accountBookId", "number");
@@ -1784,6 +1787,9 @@ CREATE INDEX "TravelUnallocatedDeposit_accountBookId_date_idx" ON "TravelUnalloc
 
 -- CreateIndex
 CREATE INDEX "TravelUnallocatedDeposit_customerId_date_idx" ON "TravelUnallocatedDeposit"("customerId", "date");
+
+-- CreateIndex
+CREATE INDEX "TravelUnallocatedDeposit_bookingId_idx" ON "TravelUnallocatedDeposit"("bookingId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "TravelQuoteRevision_tokenHash_key" ON "TravelQuoteRevision"("tokenHash");
@@ -2216,6 +2222,9 @@ ALTER TABLE "TravelUnallocatedDeposit" ADD CONSTRAINT "TravelUnallocatedDeposit_
 
 -- AddForeignKey
 ALTER TABLE "TravelUnallocatedDeposit" ADD CONSTRAINT "TravelUnallocatedDeposit_customerId_fkey" FOREIGN KEY ("customerId") REFERENCES "TravelCustomer"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "TravelUnallocatedDeposit" ADD CONSTRAINT "TravelUnallocatedDeposit_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "TravelBooking"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "TravelQuoteRevision" ADD CONSTRAINT "TravelQuoteRevision_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "TravelBooking"("id") ON DELETE CASCADE ON UPDATE CASCADE;

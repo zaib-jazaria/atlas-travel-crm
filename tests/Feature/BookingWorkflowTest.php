@@ -15,6 +15,52 @@ class BookingWorkflowTest extends TestCase
 {
     private const PACKAGE_ID = '11111111-1111-4111-8111-111111111111';
 
+    public function test_accepted_quote_edit_requires_a_different_superiors_approval_and_new_customer_acceptance(): void
+    {
+        $this->seedData();
+        DB::table('User')->insert(['id' => 'admin', 'name' => 'Admin', 'email' => 'admin@example.test',
+            'passwordHash' => 'hash', 'role' => 'ADMIN', 'accountBookId' => 'company', 'active' => true]);
+        $owner = User::query()->findOrFail('owner');
+        $this->actingAs($owner)->post('/travel/bookings', ['customerName' => 'Amina', 'customerPhone' => '+60123456789',
+            'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15', 'travelers' => 2])
+            ->assertRedirect('/modules/travel/bookings')->assertSessionHas('quoteUrl');
+        $bookingId = DB::table('TravelBooking')->value('id');
+        DB::table('TravelQuoteRevision')->where('bookingId', $bookingId)->update([
+            'status' => 'ACCEPTED', 'respondedAt' => now(), 'respondent' => 'Amina',
+        ]);
+        $this->get("/travel/bookings/{$bookingId}/edit")->assertForbidden();
+        $change = ['customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
+            'departureDate' => '2026-12-15', 'travelers' => 2];
+        $this->put("/travel/bookings/{$bookingId}", $change)->assertSessionHasErrors('booking');
+        $this->post("/travel/bookings/{$bookingId}/edit-requests", ['reason' => 'Customer asked to revise the quotation price.'])
+            ->assertSessionHasNoErrors();
+        $requestId = DB::table('AtlasBookingEditRequest')->value('id');
+        $this->post("/travel/booking-edit-requests/{$requestId}/decision", ['decision' => 'APPROVED'])
+            ->assertSessionHasErrors('decision');
+        $this->actingAs(User::query()->findOrFail('admin'))
+            ->post("/travel/booking-edit-requests/{$requestId}/decision", ['decision' => 'APPROVED'])->assertSessionHasNoErrors();
+        Schema::create('AtlasEmployee', function (Blueprint $table): void {
+            $table->string('id');
+            $table->string('fullName');
+            $table->string('accountBookId');
+            $table->string('userId');
+            $table->string('employmentStatus');
+        });
+        $this->actingAs($owner)->get("/travel/bookings/{$bookingId}/edit")->assertOk();
+        $this->actingAs($owner)->put("/travel/bookings/{$bookingId}", $change)->assertSessionHasNoErrors()->assertSessionHas('quoteUrl');
+        $this->assertSame('CONSUMED', DB::table('AtlasBookingEditRequest')->value('status'));
+        $this->assertSame('SUPERSEDED', DB::table('TravelQuoteRevision')->value('status'));
+        $this->assertSame('LINK_READY', DB::table('TravelQuoteRevision')->where('bookingId', $bookingId)->orderByDesc('version')->value('status'));
+        $this->post("/travel/bookings/{$bookingId}/confirm")->assertSessionHasErrors('booking');
+        $this->assertDatabaseCount('CustomerInvoice', 0);
+        DB::table('TravelQuoteRevision')->insert(['id' => 'revision-2', 'bookingId' => $bookingId, 'version' => 3,
+            'tokenHash' => 'hash-2', 'snapshot' => '{}', 'status' => 'ACCEPTED', 'expiresAt' => now()->addDay(),
+            'respondedAt' => now(), 'respondent' => 'Amina', 'createdById' => 'owner', 'createdAt' => now()]);
+        $this->post("/travel/bookings/{$bookingId}/confirm")
+            ->assertRedirect('/modules/travel/bookings')->assertSessionHas('openInvoiceBookingId', $bookingId);
+        $this->assertDatabaseCount('CustomerInvoice', 1);
+    }
+
     public function test_booking_refund_requires_approval_before_creating_a_debit_note(): void
     {
         $this->seedData();
@@ -22,10 +68,11 @@ class BookingWorkflowTest extends TestCase
         (require database_path('migrations/2026_11_01_173529_create_atlas_booking_refunds_table.php'))->up();
         $owner = User::query()->findOrFail('owner');
         $this->actingAs($owner)->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
         $this->post('/travel/bookings/'.$bookingId.'/confirm')->assertRedirect();
         $invoice = DB::table('CustomerInvoice')->first();
         DB::table('CustomerInvoice')->where('id', $invoice->id)->update(['paid' => '100.00', 'balance' => '1700.00']);
@@ -73,9 +120,13 @@ class BookingWorkflowTest extends TestCase
             'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'customerEmail' => 'AMINA@EXAMPLE.TEST', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2, 'sellUnitPrice' => 900,
             'extraItems' => [['name' => 'Tipping', 'quantity' => 1, 'unitPrice' => 40, 'perTraveler' => true]],
-        ])->assertRedirect('/modules/travel/bookings');
+        ])->assertRedirect('/modules/travel/bookings')->assertSessionHas('quoteUrl');
 
         $booking = DB::table('TravelBooking')->first();
+        $initialQuote = DB::table('TravelQuoteRevision')->where('bookingId', $booking->id)->orderByDesc('version')->first();
+        $initialToken = basename(parse_url((string) session('quoteUrl'), PHP_URL_PATH));
+        $this->assertSame('LINK_READY', $initialQuote->status);
+        $this->assertSame(hash('sha256', $initialToken), $initialQuote->tokenHash);
         $this->assertSame('QUOTED', $booking->status);
         $this->assertEquals(1880, $booking->total);
         $this->assertEquals(100, $booking->discountPerTraveler);
@@ -97,7 +148,7 @@ class BookingWorkflowTest extends TestCase
         $this->actingAs(User::query()->findOrFail('owner'))->get('/travel/bookings/'.$booking->id.'/edit')->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->where('booking.createdBy', 'Owner')->where('booking.created_at', $booking->created_at));
         $this->actingAs(User::query()->findOrFail('owner'))->put('/travel/bookings/'.$booking->id, [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15', 'travelers' => 2,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15', 'travelers' => 2,
             'created_by_id' => 'someone-else', 'created_at' => '2000-01-01',
         ])->assertSessionHasNoErrors();
         $this->assertDatabaseHas('TravelBooking', ['id' => $booking->id, 'created_by_id' => 'owner', 'created_at' => $booking->created_at]);
@@ -107,7 +158,7 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15',
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15',
             'adults' => 1, 'childrenWithBed' => 1, 'childrenWithoutBed' => 1, 'infants' => 1, 'single' => 1,
         ])->assertRedirect('/modules/travel/bookings');
 
@@ -125,7 +176,7 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'adults' => 2, 'children' => 1, 'infants' => 1,
             'sellUnitPrice' => 900,
         ])->assertRedirect('/modules/travel/bookings');
@@ -142,7 +193,7 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15',
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID, 'departureDate' => '2026-12-15',
             'adults' => 1, 'childrenWithBed' => 1, 'childrenWithoutBed' => 1, 'infants' => 1, 'single' => 1,
             'adultUnitPrice' => 1000, 'childWithBedUnitPrice' => 700, 'childWithoutBedUnitPrice' => 500,
             'infantUnitPrice' => 100, 'singleUnitPrice' => 1200,
@@ -181,7 +232,7 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $booking = DB::table('TravelBooking')->first();
@@ -190,8 +241,8 @@ class BookingWorkflowTest extends TestCase
         $url = session('quoteUrl');
         $this->assertIsString($url);
         $token = basename(parse_url($url, PHP_URL_PATH));
-        $this->assertSame(hash('sha256', $token), DB::table('TravelQuoteRevision')->value('tokenHash'));
-        $quote = DB::table('TravelQuoteRevision')->first();
+        $quote = DB::table('TravelQuoteRevision')->where('bookingId', $booking->id)->orderByDesc('version')->first();
+        $this->assertSame(hash('sha256', $token), $quote->tokenHash);
         $snapshot = json_decode($quote->snapshot, true);
         $snapshot['company']['logo'] = 'data:image/png;base64,'.base64_encode($this->signaturePng());
         DB::table('TravelQuoteRevision')->where('id', $quote->id)->update(['snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR)]);
@@ -201,7 +252,7 @@ class BookingWorkflowTest extends TestCase
         $signature = 'data:image/png;base64,'.base64_encode($this->signaturePng());
         $this->post("/quote/{$token}/respond", ['decision' => 'ACCEPTED', 'respondent' => 'Amina', 'signature' => $signature])
             ->assertRedirect("/quote/{$token}");
-        $this->assertSame('ACCEPTED', DB::table('TravelQuoteRevision')->value('status'));
+        $this->assertSame('ACCEPTED', DB::table('TravelQuoteRevision')->where('bookingId', $booking->id)->orderByDesc('version')->value('status'));
         $this->assertSame('QUOTED', DB::table('TravelBooking')->value('status'));
         $reminder = DB::table('TravelReminder')->where('kind', 'QUOTE_RESPONSE')->first();
         $this->assertNotNull($reminder);
@@ -222,10 +273,11 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
         $this->actingAs(User::query()->findOrFail('owner'))
             ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect();
         $booking = DB::table('TravelBooking')->where('id', $bookingId)->first();
@@ -237,7 +289,7 @@ class BookingWorkflowTest extends TestCase
         $this->assertSame(1, DB::table('CustomerInvoice')->count());
         $this->assertSame(1, DB::table('JournalEntry')->count());
         $this->actingAs(User::query()->findOrFail('owner'))
-            ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect('/travel/invoices/'.$booking->financeInvoiceId);
+            ->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect('/modules/travel/bookings');
         $this->assertSame(1, DB::table('CustomerInvoice')->count());
     }
 
@@ -251,6 +303,7 @@ class BookingWorkflowTest extends TestCase
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
         $this->actingAs($owner)->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect();
         $payload = ['requestId' => '22222222-2222-4222-8222-222222222222', 'date' => '2026-10-16',
             'amount' => 500, 'method' => 'BANK', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n")];
@@ -314,10 +367,11 @@ class BookingWorkflowTest extends TestCase
             'method' => 'BANK', 'proof' => UploadedFile::fake()->createWithContent('slip.pdf', "%PDF-1.4\n1 0 obj\n"),
         ])->assertRedirect();
         $this->actingAs($owner)->post('/travel/bookings', [
-            'customerName' => 'Amina', 'customerEmail' => 'amina@example.test', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'customerEmail' => 'amina@example.test', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
         $this->actingAs($owner)->post("/travel/bookings/{$bookingId}/confirm")->assertRedirect();
         $depositId = DB::table('TravelUnallocatedDeposit')->value('id');
         $this->actingAs($owner)->post("/travel/payments/deposits/{$depositId}/allocate", [
@@ -336,13 +390,14 @@ class BookingWorkflowTest extends TestCase
     {
         $this->seedData();
         $this->actingAs(User::query()->findOrFail('owner'))->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
         $response = $this->post('/travel/bookings/'.$bookingId.'/confirm');
         $invoiceId = DB::table('TravelBooking')->value('financeInvoiceId');
-        $response->assertRedirect('/travel/invoices/'.$invoiceId);
+        $response->assertRedirect('/modules/travel/bookings');
         DB::table('CustomerInvoiceLine')->insert([
             'id' => 'zero-pax-invoice-line', 'invoiceId' => $invoiceId, 'description' => 'Child without bed',
             'quantity' => 0, 'unitPrice' => 1000, 'discount' => 0, 'taxAmount' => 0, 'subtotal' => 0,
@@ -371,10 +426,11 @@ class BookingWorkflowTest extends TestCase
         $this->seedData();
         $owner = User::query()->findOrFail('owner');
         $this->actingAs($owner)->post('/travel/bookings', [
-            'customerName' => 'Amina', 'packageId' => self::PACKAGE_ID,
+            'customerName' => 'Amina', 'customerPhone' => '+60123456789', 'packageId' => self::PACKAGE_ID,
             'departureDate' => '2026-12-15', 'travelers' => 2,
         ])->assertRedirect();
         $bookingId = DB::table('TravelBooking')->value('id');
+        $this->acceptQuoteForTest($bookingId);
         $this->post('/travel/bookings/'.$bookingId.'/confirm')->assertRedirect();
         $invoiceId = DB::table('TravelBooking')->value('financeInvoiceId');
 
@@ -392,6 +448,16 @@ class BookingWorkflowTest extends TestCase
         $this->get('/travel/invoices/'.$invoiceId)->assertOk();
         DB::table('User')->where('id', 'owner')->update(['role' => 'VIEWER']);
         $this->actingAs($owner->refresh())->get('/travel/invoices')->assertForbidden();
+    }
+
+    private function acceptQuoteForTest(string $bookingId): void
+    {
+        DB::table('TravelQuoteRevision')->insert([
+            'id' => 'accepted-'.$bookingId, 'bookingId' => $bookingId, 'version' => 1,
+            'tokenHash' => hash('sha256', $bookingId), 'snapshot' => '{}', 'status' => 'ACCEPTED',
+            'expiresAt' => now()->addDay(), 'respondedAt' => now(), 'respondent' => 'Amina',
+            'createdById' => 'owner', 'createdAt' => now(),
+        ]);
     }
 
     private function signaturePng(): string
@@ -585,6 +651,7 @@ class BookingWorkflowTest extends TestCase
             $table->string('createdById');
             $table->dateTime('createdAt');
         });
+        (require database_path('migrations/2026_11_05_000001_create_atlas_booking_edit_requests_table.php'))->up();
         Schema::create('TravelReminder', function (Blueprint $table): void {
             $table->string('id')->primary();
             $table->string('accountBookId');

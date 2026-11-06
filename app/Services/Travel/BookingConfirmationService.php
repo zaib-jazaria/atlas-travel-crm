@@ -35,7 +35,7 @@ final class BookingConfirmationService
                 throw ValidationException::withMessages(['booking' => 'Only an open quotation can be confirmed.']);
             }
             $latest = DB::table('TravelQuoteRevision')->where('bookingId', $id)->orderByDesc('version')->first(['status']);
-            if ($latest && $latest->status !== 'ACCEPTED') {
+            if (! $latest || $latest->status !== 'ACCEPTED') {
                 throw ValidationException::withMessages(['booking' => 'The latest customer quotation must be accepted first.']);
             }
             $package = DB::table('TravelPackage')->where('accountBookId', $companyId)->where('id', $booking->packageId)->first();

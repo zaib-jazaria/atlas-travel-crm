@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ActionIcon from '../../Components/ActionIcon.vue';
-import { computed, ref } from 'vue';
-import { Link, router, useForm } from '@inertiajs/vue3';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
 import { confirmAction } from '../../confirmAction';
@@ -18,6 +18,7 @@ interface Booking {
     travelers: number;
     total: string;
     financeInvoiceId: string | null;
+    paymentAvailable: number;
     financeSyncError: string | null;
     travelerName: string;
     travelerEmail: string | null;
@@ -40,19 +41,50 @@ interface Booking {
     invoiceRefundedAmount: string | null;
     invoiceLegacyRefundedAmount: string | null;
     invoicePendingRefundAmount: string | null;
-    payments: Array<{ paymentNumber: string; amount: string; date: string; method: string; reference: string | null }>;
+    payments: Array<{ paymentNumber: string; amount: string; date: string; method: string; reference: string | null; isAdvance?: boolean }>;
 }
+interface BookingEditRequest { id: string; bookingId: string; requestedById: string; reason: string; status: string; decisionNote: string | null; created_at: string; reference: string; requesterName: string | null }
 
 const props = defineProps<{
     bookings: { data: Booking[]; total: number; prev_page_url: string | null; next_page_url: string | null };
     search: string;
-    attention: 'sync-error' | null;
+    attention: 'sync-error' | 'edit-requests' | null;
     summary: { quotations: number; confirmed: number; invoicesWithBalance: number };
     canCreateBooking: boolean;
     canRefundBooking: boolean;
     canRetryInvoice: boolean;
     deliveryConfig: { emailAvailable: boolean; whatsappAvailable: boolean };
+    editRequests: BookingEditRequest[];
+    canApproveBookingEdits: boolean;
+    currentUserId: string;
 }>();
+const page = usePage();
+
+let bookingRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let bookingRefreshInProgress = false;
+
+onMounted(() => {
+    bookingRefreshTimer = window.setInterval(() => {
+        if (document.visibilityState !== 'visible' || bookingRefreshInProgress) {
+            return;
+        }
+
+        router.reload({
+            only: ['bookings'],
+            preserveState: true,
+            preserveScroll: true,
+            onStart: () => { bookingRefreshInProgress = true; },
+            onFinish: () => { bookingRefreshInProgress = false; },
+        });
+    }, 15000);
+});
+
+onUnmounted(() => {
+    if (bookingRefreshTimer) {
+        window.clearInterval(bookingRefreshTimer);
+        bookingRefreshTimer = null;
+    }
+});
 
 const query = ref(props.search);
 const acceptanceLink = ref('');
@@ -60,6 +92,58 @@ const copied = ref(false);
 const sendDialogOpen = ref(false);
 const selectedBooking = ref<Booking | null>(null);
 const bookingDetails = ref<Booking | null>(null);
+const requestedEditBooking = ref<Booking | null>(null);
+const editRequestForm = useForm({ reason: '' });
+const editDecisionForm = useForm({ decision: '', note: '' });
+type Passenger = { id: string; fullName: string; category: string; visaStatus: string; roomId: string | null };
+const passengerBooking = ref<Booking | null>(null);
+const passengerRows = ref<Passenger[]>([]);
+const passengerRooms = ref<Array<{ id: string; label: string; capacity: number }>>([]);
+const passengerLoading = ref(false);
+const passengerError = ref('');
+const canManagePassenger = ref(false);
+const passengerForm = useForm({ fullName: '', category: 'ADULT', gender: '', dateOfBirth: '', nationality: '', visaStatus: 'NOT_REQUIRED', passportChecked: false, visaDocsChecked: false, ticketChecked: false, notes: '', roomId: '' });
+async function refreshPassengers(booking: Booking) {
+    passengerLoading.value = true;
+    passengerError.value = '';
+    try {
+        const response = await fetch(`/travel/bookings/${booking.id}/passengers/data`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error('Passenger details could not be loaded.');
+        const data = await response.json() as { passengers: Passenger[]; rooms: Array<{ id: string; label: string; capacity: number }>; canManage: boolean };
+        passengerRows.value = data.passengers;
+        passengerRooms.value = data.rooms;
+        canManagePassenger.value = data.canManage;
+    } catch (error) {
+        passengerError.value = error instanceof Error ? error.message : 'Passenger details could not be loaded.';
+    } finally { passengerLoading.value = false; }
+}
+function openPassengers(booking: Booking) {
+    passengerBooking.value = booking;
+    passengerForm.reset();
+    passengerForm.clearErrors();
+    void refreshPassengers(booking);
+}
+function savePassenger() {
+    if (!passengerBooking.value) return;
+    const booking = passengerBooking.value;
+    passengerForm.transform((data) => ({ ...data, dateOfBirth: data.dateOfBirth || null, nationality: data.nationality || null, roomId: data.roomId || null }));
+    passengerForm.post(`/travel/bookings/${booking.id}/passengers`, {
+        preserveScroll: true,
+        onSuccess: () => { passengerForm.reset(); void refreshPassengers(booking); },
+    });
+}
+const bookingEditRequests = (bookingId: string) => props.editRequests.filter((item) => item.bookingId === bookingId);
+function requestBookingEdit() {
+    if (!requestedEditBooking.value) return;
+    editRequestForm.post(`/travel/bookings/${requestedEditBooking.value.id}/edit-requests`, {
+        preserveScroll: true,
+        onSuccess: () => { requestedEditBooking.value = null; editRequestForm.reset(); },
+    });
+}
+function decideBookingEdit(request: BookingEditRequest, decision: 'APPROVED' | 'REJECTED') {
+    editDecisionForm.decision = decision;
+    editDecisionForm.post(`/travel/booking-edit-requests/${request.id}/decision`, { preserveScroll: true });
+}
 const selectedAcceptedQuote = ref<Booking | null>(null);
 const acceptedQuotePreviewUrl = ref('');
 const deliveryResult = ref<{ sent: string[]; failed: string[] }>({ sent: [], failed: [] });
@@ -70,7 +154,7 @@ const quoteForm = useForm({ customerEmail: '', customerPhone: '', channels: [] a
 const paymentDialogOpen = ref(false);
 const selectedPaymentBooking = ref<Booking | null>(null);
 const paymentUploadKey = ref(0);
-const paymentForm = useForm({ requestId: generateRequestId(), date: '', amount: '', method: 'BANK', reference: '', notes: '', proof: null as File | null });
+const paymentForm = useForm({ requestId: generateRequestId(), date: '', amount: '', method: 'EFT', reference: '', notes: '', proof: null as File | null });
 const refundBooking = ref<Booking | null>(null);
 const refundForm = useForm({ requestId: generateRequestId(), amount: '', reason: '' });
 function remainingRefundAmount(booking: Booking): number {
@@ -95,6 +179,17 @@ const invoiceWhatsAppUrl = computed(() => {
     const message = `Hello ${booking.travelerName}, please find invoice ${booking.invoiceNumber || booking.reference} for ${booking.packageName}:\n\n${booking.invoiceShareUrl}`;
     return `https://wa.me/${internationalPhone}?text=${encodeURIComponent(message)}`;
 });
+watch(() => (page.props.flash as { openBookingId?: string; openInvoiceBookingId?: string; quoteUrl?: string } | undefined), (flash) => {
+    const booking = props.bookings.data.find((item) => item.id === (flash?.openInvoiceBookingId || flash?.openBookingId));
+    if (booking) {
+        bookingDetails.value = booking;
+        if (flash?.openInvoiceBookingId && booking.financeInvoiceId) openInvoiceDialog(booking);
+        if (flash?.quoteUrl) {
+            openSendDialog(booking);
+            acceptanceLink.value = flash.quoteUrl;
+        }
+    }
+}, { immediate: true });
 
 const formatDate = (value: string | null) => displayDayMonthYear(value) || 'Date to be confirmed';
 const formatMoney = (value: string | null, currency = 'RM') => value === null ? '—' : `${currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -130,6 +225,10 @@ function searchBookings() {
 function openBookingDetails(booking: Booking) {
     bookingDetails.value = booking;
 }
+watch(() => props.bookings.data, (rows) => {
+    if (bookingDetails.value) bookingDetails.value = rows.find((row) => row.id === bookingDetails.value?.id) ?? null;
+    if (invoiceDialogBooking.value) invoiceDialogBooking.value = rows.find((row) => row.id === invoiceDialogBooking.value?.id) ?? null;
+});
 
 function closeBookingDetails() {
     bookingDetails.value = null;
@@ -155,6 +254,13 @@ function openSendDialog(booking: Booking, preferredChannel: 'whatsapp' | null = 
     whatsappPrepared.value = false;
     whatsappShareUrl.value = '';
     sendDialogOpen.value = true;
+}
+function copyQuoteLink(booking: Booking) {
+    openSendDialog(booking);
+}
+function emailQuote(booking: Booking) {
+    openSendDialog(booking);
+    quoteForm.channels = props.deliveryConfig.emailAvailable ? ['email'] : [];
 }
 
 function createOrSendQuote(channels: string[], shouldCopy = false) {
@@ -227,7 +333,7 @@ function openPaymentDialog(booking: Booking) {
     paymentForm.clearErrors();
     paymentForm.requestId = generateRequestId();
     paymentForm.date = displayDayMonthYear(todayInMalaysia());
-    paymentForm.method = 'BANK';
+    paymentForm.method = 'EFT';
     paymentDialogOpen.value = true;
 }
 
@@ -355,6 +461,10 @@ function closeAcceptedQuote() {
                 <span>Showing only bookings with a finance synchronisation error.</span>
                 <Link href="/modules/travel/bookings" class="font-semibold text-atlas-700 hover:underline">Show all bookings</Link>
             </div>
+            <div v-if="props.attention === 'edit-requests'" class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900">
+                <span>Bookings with pending edit requests. Open a booking to review the reason and approve or reject it.</span>
+                <Link href="/modules/travel/bookings" class="font-semibold text-atlas-700 hover:underline">Show all bookings</Link>
+            </div>
 
             <form class="flex flex-wrap gap-2 border-b border-slate-100 px-5 py-3" @submit.prevent="searchBookings">
                 <label for="booking-search" class="sr-only">Search bookings and quotations</label>
@@ -377,10 +487,10 @@ function closeAcceptedQuote() {
                             <td class="px-4 py-3"><span class="inline-flex min-w-24 flex-col items-center rounded-full px-2.5 py-1 text-xs font-medium leading-tight text-center" :class="statusTone(booking)"><template v-if="booking.latestQuoteStatus === 'LINK_READY'"><span>Quote link</span><span>ready</span></template><template v-else>{{ statusLabel(booking) }}</template></span><span v-if="booking.financeSyncError" class="mt-1 block text-xs text-rose-600" :title="booking.financeSyncError">Invoice needs attention</span></td>
                             <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-800">{{ formatMoney(booking.total) }}</td>
                             <td class="px-4 py-3"><template v-if="booking.financeInvoiceId"><span class="font-semibold text-slate-700">{{ booking.invoiceNumber || 'Invoice issued' }}</span><span class="mt-1 block text-xs text-slate-500">Due {{ formatDate(booking.invoiceDueDate) }}</span></template><span v-else class="text-slate-400">—</span></td>
-                            <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{{ formatMoney(booking.invoiceBalance) }}</td>
+                            <td class="whitespace-nowrap px-4 py-3 font-medium text-slate-700">{{ formatMoney(booking.financeInvoiceId ? booking.invoiceBalance : booking.paymentAvailable, booking.invoiceCurrency || 'RM') }}</td>
                             <td class="px-4 py-3">{{ booking.createdBy || '—' }}</td>
                             <td class="whitespace-nowrap px-4 py-3">{{ displayDayMonthYear(booking.created_at) || '—' }}</td>
-                            <td class="px-5 py-3"><button type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-atlas-300 hover:bg-atlas-50 hover:text-atlas-800" @click="openBookingDetails(booking)">View details &amp; actions</button></td>
+                            <td class="px-5 py-3"><button type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-atlas-300 hover:bg-atlas-50 hover:text-atlas-800" @click="openBookingDetails(booking)">View details &amp; Actions</button></td>
                         </tr>
                         <tr v-if="bookings.data.length === 0"><td colspan="10" class="px-5 py-14 text-center text-sm text-slate-500">No bookings or quotations match your search.</td></tr>
                     </tbody>
@@ -414,30 +524,44 @@ function closeAcceptedQuote() {
                                 <div><p class="text-xs text-slate-500">Invoice date / due</p><p class="mt-1 font-medium text-slate-900">{{ formatDate(bookingDetails.invoiceDate) }} / {{ formatDate(bookingDetails.invoiceDueDate) }}</p></div>
                                 <div><p class="text-xs text-slate-500">Invoice value</p><p class="mt-1 font-medium text-slate-900">{{ formatMoney(bookingDetails.invoiceTotal, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
                             </div>
-                            <p v-else class="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">No finance invoice has been created for this booking yet.</p>
+                            <p v-else class="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">No finance invoice has been created yet. Remaining booking balance: <span class="font-semibold text-slate-700">{{ formatMoney(bookingDetails.paymentAvailable, 'RM') }}</span></p>
                             <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200">
                                 <table class="w-full min-w-[560px] text-left text-sm">
                                     <thead class="bg-slate-50 text-xs font-semibold text-slate-600"><tr><th class="px-4 py-2.5">Receipt</th><th class="px-4 py-2.5">Date</th><th class="px-4 py-2.5">Method / reference</th><th class="px-4 py-2.5 text-right">Amount</th></tr></thead>
-                                    <tbody class="divide-y divide-slate-100"><tr v-for="payment in bookingDetails.payments" :key="payment.paymentNumber"><td class="px-4 py-2.5 font-medium">{{ payment.paymentNumber }}</td><td class="px-4 py-2.5">{{ formatDate(payment.date) }}</td><td class="px-4 py-2.5">{{ payment.method }}<span v-if="payment.reference" class="block text-xs text-slate-500">{{ payment.reference }}</span></td><td class="px-4 py-2.5 text-right font-medium">{{ formatMoney(payment.amount, bookingDetails.invoiceCurrency || 'RM') }}</td></tr><tr v-if="bookingDetails.payments.length === 0"><td colspan="4" class="px-4 py-5 text-center text-sm text-slate-500">No payments recorded yet.</td></tr></tbody>
+                                    <tbody class="divide-y divide-slate-100"><tr v-for="payment in bookingDetails.payments" :key="payment.paymentNumber"><td class="px-4 py-2.5 font-medium">{{ payment.paymentNumber }}<span v-if="payment.isAdvance" class="block text-xs font-normal text-atlas-700">Booking advance</span></td><td class="px-4 py-2.5">{{ formatDate(payment.date) }}</td><td class="px-4 py-2.5">{{ payment.method }}<span v-if="payment.reference" class="block text-xs text-slate-500">{{ payment.reference }}</span></td><td class="px-4 py-2.5 text-right font-medium">{{ formatMoney(payment.amount, bookingDetails.invoiceCurrency || 'RM') }}</td></tr><tr v-if="bookingDetails.payments.length === 0"><td colspan="4" class="px-4 py-5 text-center text-sm text-slate-500">No payments recorded yet.</td></tr></tbody>
                                 </table>
                             </div>
                         </section>
                         <section>
-                            <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-slate-900">Actions</h3><p v-if="bookingDetails.financeInvoiceId" class="text-sm font-semibold text-slate-700">Balance: {{ formatMoney(bookingDetails.invoiceBalance, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
+                            <div class="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold text-slate-900">Actions</h3><p class="text-sm font-semibold text-slate-700">{{ bookingDetails.financeInvoiceId ? 'Invoice balance:' : 'Booking balance:' }} {{ formatMoney(bookingDetails.financeInvoiceId ? bookingDetails.invoiceBalance : bookingDetails.paymentAvailable, bookingDetails.invoiceCurrency || 'RM') }}</p></div>
                             <div class="flex flex-wrap gap-2">
-                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openSendDialog(bookingDetails)">{{ bookingDetails.latestQuoteStatus === 'SENT' ? 'Resend quote link' : 'Send quote link' }}</button>
-                                <button v-if="bookingDetails.status === 'QUOTED' && canCreateBooking" type="button" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" @click="confirmBooking(bookingDetails)">Confirm booking</button>
-                                <Link v-if="canCreateBooking" :href="`/travel/bookings/${bookingDetails.id}/edit`" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{{ bookingDetails.status === 'QUOTED' ? 'Edit quote' : 'Edit booking' }}</Link>
+                                <Link v-if="canCreateBooking && bookingDetails.status === 'QUOTED' && (bookingDetails.latestQuoteStatus !== 'ACCEPTED' || bookingEditRequests(bookingDetails.id).some((item) => item.status === 'APPROVED' && item.requestedById === currentUserId))" :href="`/travel/bookings/${bookingDetails.id}/edit`" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Edit Booking</Link>
+                                <span v-else-if="canCreateBooking && bookingDetails.status === 'QUOTED' && bookingEditRequests(bookingDetails.id).some((item) => item.status === 'PENDING')" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">Edit approval pending</span>
+                                <button v-else-if="canCreateBooking && bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus === 'ACCEPTED'" type="button" class="rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50" @click="requestedEditBooking = bookingDetails; editRequestForm.clearErrors()">Request edit approval</button>
+                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking && bookingDetails.travelerPhone" type="button" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" @click="openSendDialog(bookingDetails, 'whatsapp')">WhatsApp</button>
+                                <a v-if="bookingDetails.status !== 'QUOTED' && whatsappUrl(bookingDetails)" :href="whatsappUrl(bookingDetails) || undefined" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">WhatsApp</a>
+                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="copyQuoteLink(bookingDetails)">Copy link</button>
+                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="emailQuote(bookingDetails)">Email</button>
+                                <button v-if="canCreateBooking && ['QUOTED', 'CONFIRMED'].includes(bookingDetails.status) && bookingDetails.paymentAvailable > 0" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openPaymentDialog(bookingDetails)">{{ bookingDetails.financeInvoiceId ? 'Record payment' : 'Record advance payment' }}</button>
+                                <button v-if="bookingDetails.status === 'QUOTED' && canCreateBooking" type="button" :disabled="bookingDetails.latestQuoteStatus !== 'ACCEPTED'" :title="bookingDetails.latestQuoteStatus === 'ACCEPTED' ? 'Confirm booking and create invoice' : 'The customer must accept the latest quotation first'" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50" @click="confirmBooking(bookingDetails)">Confirm booking</button>
                                 <button v-if="bookingDetails.latestQuoteStatus === 'ACCEPTED'" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openAcceptedQuote(bookingDetails)">Accepted quotation PDF</button>
                                 <button v-if="bookingDetails.financeInvoiceId" type="button" class="rounded-lg border border-atlas-300 px-3 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50" @click="openInvoiceDialog(bookingDetails)">View / send invoice</button>
                                 <button v-if="bookingDetails.status === 'CONFIRMED' && bookingDetails.financeInvoiceId && canRefundBooking && remainingRefundAmount(bookingDetails) > 0" type="button" class="rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50" @click="openRefundDialog(bookingDetails)">Request refund</button>
-                                <button v-if="bookingDetails.status === 'QUOTED' && bookingDetails.latestQuoteStatus !== 'ACCEPTED' && canCreateBooking && bookingDetails.travelerPhone" type="button" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50" @click="openSendDialog(bookingDetails, 'whatsapp')">WhatsApp quote</button>
-                                <a v-if="bookingDetails.status !== 'QUOTED' && whatsappUrl(bookingDetails)" :href="whatsappUrl(bookingDetails) || undefined" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-emerald-300 px-3 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50">Open WhatsApp</a>
-                                <button v-if="bookingDetails.status === 'CONFIRMED' && Number(bookingDetails.invoiceBalance || 0) > 0 && canCreateBooking" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-50" @click="openPaymentDialog(bookingDetails)">Record payment</button>
-                                <Link v-if="bookingDetails.status === 'CONFIRMED'" :href="`/travel/bookings/${bookingDetails.id}/passengers`" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Passengers</Link>
+                                <button v-if="bookingDetails.status === 'CONFIRMED'" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="openPassengers(bookingDetails)">Passengers</button>
                                 <button v-if="bookingDetails.financeSyncError && canRetryInvoice" type="button" class="rounded-lg border border-rose-300 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50" @click="router.post(`/travel/bookings/${bookingDetails.id}/retry-invoice`, {}, { preserveScroll: true })">Retry invoice creation</button>
                             </div>
                             <p v-if="bookingDetails.financeSyncError" class="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">Invoice sync needs attention: {{ bookingDetails.financeSyncError }}</p>
+                            <div v-if="bookingEditRequests(bookingDetails.id).length" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                                <p class="font-semibold">Booking edit requests</p>
+                                <div v-for="request in bookingEditRequests(bookingDetails.id)" :key="request.id" class="mt-2 border-t border-amber-200 pt-2">
+                                    <p>{{ request.requesterName || 'Staff' }} · {{ request.status }} · {{ request.reason }}</p>
+                                    <p v-if="request.decisionNote" class="text-xs">Decision: {{ request.decisionNote }}</p>
+                                    <div v-if="canApproveBookingEdits && request.status === 'PENDING' && request.requestedById !== currentUserId" class="mt-2 flex gap-2">
+                                        <button type="button" class="rounded-lg bg-emerald-700 px-3 py-1.5 text-white" @click="decideBookingEdit(request, 'APPROVED')">Approve</button>
+                                        <button type="button" class="rounded-lg bg-rose-700 px-3 py-1.5 text-white" @click="decideBookingEdit(request, 'REJECTED')">Reject</button>
+                                    </div>
+                                </div>
+                            </div>
                             <p v-if="bookingDetails.invoiceShareUrl" class="mt-3 text-xs text-slate-500">The invoice popup includes a customer link, WhatsApp handoff and email option. WhatsApp requires staff to press Send; opening WhatsApp alone does not confirm delivery.</p>
                         </section>
                     </div>
@@ -456,6 +580,35 @@ function closeAcceptedQuote() {
                         <p class="text-xs text-slate-500">Customer acknowledgement and acceptance timestamp are included in this document.</p>
                         <div class="flex items-center gap-2"><button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeAcceptedQuote">Close</button><a :href="`${acceptedQuotePreviewUrl}&download=1`" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800">Download PDF</a></div>
                     </footer>
+                </section>
+            </div>
+
+            <div v-if="requestedEditBooking" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" @click.self="requestedEditBooking = null">
+                <section class="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-label="Request booking edit">
+                    <h2 class="text-lg font-semibold text-slate-900">Request to edit {{ requestedEditBooking.reference }}</h2>
+                    <p class="mt-1 text-sm text-slate-600">A superior must approve changes to a customer-accepted quotation. The customer will need to accept the revised quotation before an invoice can be created.</p>
+                    <form class="mt-5" @submit.prevent="requestBookingEdit">
+                        <label class="block text-sm font-medium text-slate-700">Reason for edit *<textarea v-model="editRequestForm.reason" required minlength="10" maxlength="2000" rows="4" class="mt-2 w-full rounded-xl border border-slate-300 p-3 text-sm" placeholder="Explain the change needed for this booking"></textarea></label>
+                        <p v-if="editRequestForm.errors.reason" class="mt-1 text-sm text-rose-700">{{ editRequestForm.errors.reason }}</p>
+                        <div class="mt-5 flex justify-end gap-2"><button type="button" class="rounded-lg border border-slate-300 px-4 py-2" @click="requestedEditBooking = null">Cancel</button><button :disabled="editRequestForm.processing" class="rounded-lg bg-atlas-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Send for approval</button></div>
+                    </form>
+                </section>
+            </div>
+
+            <div v-if="passengerBooking" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" @click.self="passengerBooking = null">
+                <section class="my-auto max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-label="Booking passengers">
+                    <div class="flex items-start justify-between gap-3"><div><h2 class="text-lg font-semibold text-slate-900">Passengers · {{ passengerBooking.reference }}</h2><p class="text-sm text-slate-600">{{ passengerRows.length }} of {{ passengerBooking.travelers }} passenger records</p></div><button type="button" class="rounded-lg border border-slate-300 px-3 py-2" @click="passengerBooking = null">Close</button></div>
+                    <p v-if="passengerLoading" class="mt-5 text-sm text-slate-600">Loading passengers…</p><p v-if="passengerError" class="mt-5 text-sm text-rose-700">{{ passengerError }}</p>
+                    <div v-if="!passengerLoading && !passengerError" class="mt-5">
+                        <div class="overflow-x-auto rounded-xl border border-slate-200"><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Name</th><th class="p-3">Category</th><th class="p-3">Visa</th></tr></thead><tbody><tr v-for="row in passengerRows" :key="row.id" class="border-t border-slate-100"><td class="p-3">{{ row.fullName }}</td><td class="p-3">{{ row.category }}</td><td class="p-3">{{ row.visaStatus }}</td></tr><tr v-if="!passengerRows.length"><td colspan="3" class="p-5 text-center text-slate-500">No passenger details entered yet.</td></tr></tbody></table></div>
+                        <form v-if="canManagePassenger && passengerRows.length < passengerBooking.travelers" class="mt-5 rounded-xl border border-slate-200 p-4" @submit.prevent="savePassenger">
+                            <h3 class="font-semibold text-slate-900">Add passenger</h3>
+                            <div class="mt-3 grid gap-3 sm:grid-cols-2"><label class="text-sm">Full name *<input v-model="passengerForm.fullName" required minlength="2" maxlength="160" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label><label class="text-sm">Category *<select v-model="passengerForm.category" class="mt-1 w-full rounded-lg border border-slate-300 p-2"><option value="ADULT">Adult</option><option value="CHILD">Child</option><option value="INFANT">Infant</option></select></label><label class="text-sm">Date of birth<input v-model="passengerForm.dateOfBirth" type="date" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label><label class="text-sm">Gender<input v-model="passengerForm.gender" maxlength="20" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label><label class="text-sm">Nationality (two-letter code)<input v-model="passengerForm.nationality" maxlength="2" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></label><label class="text-sm">Visa status<select v-model="passengerForm.visaStatus" class="mt-1 w-full rounded-lg border border-slate-300 p-2"><option value="NOT_REQUIRED">Not required</option><option value="PENDING_DOCS">Pending documents</option><option value="SUBMITTED">Submitted</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></label><label class="text-sm">Room<select v-model="passengerForm.roomId" class="mt-1 w-full rounded-lg border border-slate-300 p-2"><option value="">Not assigned</option><option v-for="room in passengerRooms" :key="room.id" :value="room.id">{{ room.label }} · {{ room.capacity }} beds</option></select></label><label class="text-sm">Notes<textarea v-model="passengerForm.notes" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 p-2"></textarea></label></div>
+                            <div class="mt-3 flex flex-wrap gap-4 text-sm"><label><input v-model="passengerForm.passportChecked" type="checkbox"> Passport checked</label><label><input v-model="passengerForm.visaDocsChecked" type="checkbox"> Visa documents checked</label><label><input v-model="passengerForm.ticketChecked" type="checkbox"> Ticket checked</label></div>
+                            <p v-for="(message, field) in passengerForm.errors" :key="field" class="mt-2 text-sm text-rose-700">{{ message }}</p>
+                            <button :disabled="passengerForm.processing" class="mt-4 rounded-lg bg-atlas-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Save passenger</button>
+                        </form>
+                    </div>
                 </section>
             </div>
 
@@ -511,7 +664,7 @@ function closeAcceptedQuote() {
                     </div>
                     <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
                         <button type="button" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="closeSendDialog">Close</button>
-                        <button type="button" :disabled="quoteForm.processing" class="rounded-lg border border-atlas-200 bg-white px-4 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50 disabled:opacity-50" @click="createOrSendQuote([], true)">{{ acceptanceLink ? 'Create & copy new link' : 'Create & copy link' }}</button>
+                        <button type="button" :disabled="quoteForm.processing" class="rounded-lg border border-atlas-200 bg-white px-4 py-2 text-sm font-semibold text-atlas-800 hover:bg-atlas-50 disabled:opacity-50" @click="acceptanceLink ? copyAcceptanceLink() : createOrSendQuote([], true)">{{ acceptanceLink ? (copied ? 'Copied' : 'Copy link') : 'Create & copy link' }}</button>
                         <button type="button" :disabled="quoteForm.processing || quoteForm.channels.length === 0" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" @click="createOrSendQuote(quoteForm.channels)">{{ quoteForm.processing ? 'Preparing…' : quoteForm.channels.includes('whatsapp') ? (quoteForm.channels.includes('email') ? 'Email & open WhatsApp' : 'Open WhatsApp') : 'Send quotation' }}</button>
                     </footer>
                 </section>
@@ -549,21 +702,23 @@ function closeAcceptedQuote() {
             <div v-if="paymentDialogOpen && selectedPaymentBooking" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" role="presentation" @click.self="closePaymentDialog">
                 <section class="my-auto w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="record-payment-title">
                     <header class="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
-                        <div><h2 id="record-payment-title" class="text-lg font-semibold text-slate-900">Record payment</h2><p class="mt-1 text-sm text-slate-500">{{ selectedPaymentBooking.reference }} · {{ selectedPaymentBooking.travelerName }} · Balance {{ formatMoney(selectedPaymentBooking.invoiceBalance) }}</p></div>
+                        <div><h2 id="record-payment-title" class="text-lg font-semibold text-slate-900">{{ selectedPaymentBooking.financeInvoiceId ? 'Record payment' : 'Record advance payment' }}</h2><p class="mt-1 text-sm text-slate-500">{{ selectedPaymentBooking.reference }} · {{ selectedPaymentBooking.travelerName }} · Available {{ formatMoney(selectedPaymentBooking.paymentAvailable) }}</p></div>
                         <button type="button" aria-label="Close" :disabled="paymentForm.processing" class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-xl bg-slate-100 text-slate-700 transition hover:bg-slate-200 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 disabled:cursor-default disabled:opacity-40" @click="closePaymentDialog"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" class="size-6"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
                     </header>
                     <form @submit.prevent="submitBookingPayment">
+                        <p v-if="!selectedPaymentBooking.financeInvoiceId" class="px-6 pt-5 text-sm text-slate-600">This records money already received as an advance against the booking. It will be applied to the Finance invoice after the quotation is accepted and the booking is confirmed.</p>
                         <div class="grid gap-4 px-6 py-5 sm:grid-cols-2">
                             <label class="text-sm font-medium text-slate-700">Date *<input v-model="paymentForm.date" required type="text" inputmode="numeric" placeholder="DD/MM/YYYY" maxlength="10" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.date" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.date }}</span></label>
-                            <label class="text-sm font-medium text-slate-700">Amount (MYR) *<input v-model="paymentForm.amount" required type="number" min="0.01" step="0.01" :max="selectedPaymentBooking.invoiceBalance || undefined" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.amount" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.amount }}</span></label>
-                            <label class="text-sm font-medium text-slate-700">Method *<select v-model="paymentForm.method" required class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><option>BANK</option><option>CASH</option><option>CARD</option><option>EFT</option><option>CHEQUE</option><option>OTHER</option></select><span v-if="paymentForm.errors.method" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.method }}</span></label>
+                            <label class="text-sm font-medium text-slate-700">Amount (MYR) *<input v-model="paymentForm.amount" required type="number" min="0.01" step="0.01" :max="selectedPaymentBooking.paymentAvailable" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.amount" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.amount }}</span></label>
+                            <label class="text-sm font-medium text-slate-700">Method *<select v-model="paymentForm.method" required class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><option>EFT</option><option>CASH</option><option>CARD</option><option>CHEQUE</option><option>OTHER</option></select><span v-if="paymentForm.errors.method" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.method }}</span></label>
                             <label class="text-sm font-medium text-slate-700">Bank / transaction reference<input v-model="paymentForm.reference" maxlength="120" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.reference" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.reference }}</span></label>
                             <label class="text-sm font-medium text-slate-700 sm:col-span-2">Notes<input v-model="paymentForm.notes" maxlength="1000" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"><span v-if="paymentForm.errors.notes" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.notes }}</span></label>
                             <label class="text-sm font-medium text-slate-700 sm:col-span-2">Payment slip (PDF, PNG or JPG; 8 MB maximum) *<input :key="paymentUploadKey" required type="file" accept=".pdf,.png,.jpg,.jpeg" class="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" @change="paymentForm.proof = ($event.target as HTMLInputElement).files?.[0] ?? null"><span v-if="paymentForm.errors.proof" class="mt-1 block text-xs text-rose-600">{{ paymentForm.errors.proof }}</span></label>
+                            <p v-if="paymentForm.errors.payment" class="sm:col-span-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ paymentForm.errors.payment }}</p>
                         </div>
                         <footer class="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-6 py-4">
                             <button type="button" :disabled="paymentForm.processing" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50" @click="closePaymentDialog">Cancel</button>
-                            <button type="submit" :disabled="paymentForm.processing" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:opacity-50">{{ paymentForm.processing ? 'Recording…' : 'Record payment' }}</button>
+                            <button type="submit" :disabled="paymentForm.processing" class="rounded-lg bg-atlas-700 px-4 py-2 text-sm font-semibold text-white hover:bg-atlas-800 disabled:opacity-50">{{ paymentForm.processing ? 'Recording…' : (selectedPaymentBooking.financeInvoiceId ? 'Record payment' : 'Record advance payment') }}</button>
                         </footer>
                     </form>
                 </section>

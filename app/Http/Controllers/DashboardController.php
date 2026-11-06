@@ -184,6 +184,21 @@ class DashboardController extends Controller
         $attentionRecord = static fn (string $title, ?string $description = null, ?string $meta = null): array => [
             'title' => $title, 'description' => $description, 'meta' => $meta,
         ];
+        if ($canViewBookings && in_array($role, ['OWNER', 'ADMIN'], true)) {
+            $pendingEdits = DB::table('AtlasBookingEditRequest as editRequest')
+                ->join('TravelBooking as booking', 'booking.id', '=', 'editRequest.bookingId')
+                ->leftJoin('User as requester', 'requester.id', '=', 'editRequest.requestedById')
+                ->where('editRequest.accountBookId', $accountBookId)->where('booking.accountBookId', $accountBookId)
+                ->where('editRequest.status', 'PENDING');
+            $pendingEditCount = (clone $pendingEdits)->count();
+            if ($pendingEditCount > 0) {
+                $records = (clone $pendingEdits)->orderBy('editRequest.created_at')->limit(25)
+                    ->get(['booking.reference', 'requester.name as requesterName', 'editRequest.reason'])
+                    ->map(fn (object $row): array => $attentionRecord($row->reference, $row->requesterName, $row->reason))->all();
+                $attention[] = ['label' => 'Booking edits to review', 'detail' => 'Accepted quotations awaiting superior approval',
+                    'count' => $pendingEditCount, 'tone' => 'warning', 'href' => '/modules/travel/bookings?attention=edit-requests', 'records' => $records];
+            }
+        }
         if ($canViewInvoices && (int) $receivableSummary->overdue_count > 0) {
             $records = DB::table('CustomerInvoice as invoice')->leftJoin('Customer as customer', function ($join) use ($accountBookId): void {
                 $join->on('customer.id', '=', 'invoice.customerId')->where('customer.accountBookId', '=', $accountBookId);

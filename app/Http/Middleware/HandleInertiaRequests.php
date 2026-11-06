@@ -45,6 +45,8 @@ class HandleInertiaRequests extends Middleware
                 'status' => fn (): ?string => $request->session()->get('status'),
                 'quoteUrl' => fn (): ?string => $request->session()->get('quoteUrl'),
                 'quoteDelivery' => fn (): ?array => $request->session()->get('quoteDelivery'),
+                'openBookingId' => fn (): ?string => $request->session()->get('openBookingId'),
+                'openInvoiceBookingId' => fn (): ?string => $request->session()->get('openInvoiceBookingId'),
             ],
         ];
     }
