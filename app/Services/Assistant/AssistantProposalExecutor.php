@@ -41,6 +41,9 @@ final class AssistantProposalExecutor
                 }
                 $requester = $this->actors->resolve($proposal->requesting_user_id, $proposal->account_book_id);
                 $approver = $this->actors->resolve($approval->approver_user_id, $proposal->account_book_id);
+                if (! $approver->allowsPermission('assistant.proposals.approve')) {
+                    throw new RuntimeException('The approver no longer has permission to approve assistant proposals.');
+                }
                 $action = $this->actions->get($proposal->action_name);
                 if (in_array($proposal->action_name, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1'], true)) {
                     if ($approval->approver_user_id !== $proposal->requesting_user_id) {

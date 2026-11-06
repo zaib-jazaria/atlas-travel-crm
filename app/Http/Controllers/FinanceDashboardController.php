@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Finance\GeneralLedgerService as Money;
+use App\Support\RecordAccess;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -32,7 +33,7 @@ class FinanceDashboardController extends Controller
         }
         $from = $month->copy()->subMonths(6)->toDateString();
         $to = $month->copy()->endOfMonth()->toDateString();
-        $ledger = $this->ledger($company->id)->whereIn('account.type', ['REVENUE', 'EXPENSE'])
+        $ledger = RecordAccess::scope($request, $this->ledger($company->id), 'JournalEntry', 'journal')->whereIn('account.type', ['REVENUE', 'EXPENSE'])
             ->whereBetween('journal.date', [$from, $to])->groupBy('journal.date', 'account.type')
             ->get(['journal.date', 'account.type', DB::raw('SUM(line.debit) as debit'), DB::raw('SUM(line.credit) as credit')]);
         foreach ($ledger as $row) {
@@ -42,7 +43,7 @@ class FinanceDashboardController extends Controller
             $months[$key][$row->type === 'REVENUE' ? 'revenue' : 'expenses'] += $row->type === 'REVENUE' ? $credit - $debit : $debit - $credit;
         }
         foreach (['collections' => ['CustomerPayment', 'Customer', 'customerId'], 'payments' => ['SupplierPayment', 'Supplier', 'supplierId']] as $key => [$table, $party, $foreignKey]) {
-            $rows = DB::table($table.' as payment')->join($party.' as party', 'party.id', '=', 'payment.'.$foreignKey)
+            $rows = RecordAccess::scope($request, DB::table($table.' as payment'), $table, 'payment')->join($party.' as party', 'party.id', '=', 'payment.'.$foreignKey)
                 ->where('payment.accountBookId', $company->id)->where('party.accountBookId', $company->id)
                 ->where('party.currency', $currency)->where('payment.status', 'POSTED')
                 ->whereBetween('payment.date', [$from, $to])->groupBy('payment.date')
@@ -60,21 +61,21 @@ class FinanceDashboardController extends Controller
         }
         $metrics['profit'] = Money::fromCents($current['revenue'] - $current['expenses']);
         $metrics['margin'] = $current['revenue'] > 0 ? round(($current['revenue'] - $current['expenses']) / $current['revenue'] * 100, 1) : null;
-        $receivables = $this->balances('CustomerInvoice', $company->id, $today);
-        $payables = $this->balances('SupplierInvoice', $company->id, $today);
+        $receivables = $this->balances($request, 'CustomerInvoice', $company->id, $today);
+        $payables = $this->balances($request, 'SupplierInvoice', $company->id, $today);
         $emptyBalance = ['amount' => '0.00', 'overdue' => '0.00', 'count' => 0];
-        $overdue = $can('invoices') ? $this->openInvoices('CustomerInvoice', $company->id, $today)
+        $overdue = $can('invoices') ? $this->openInvoices($request, 'CustomerInvoice', $company->id, $today)
             ->join('Customer as customer', 'customer.id', '=', 'CustomerInvoice.customerId')->where('customer.accountBookId', $company->id)
             ->where('dueDate', '<', $today->toDateString())->orderBy('dueDate')->limit(5)
             ->get(['CustomerInvoice.id', 'number', 'dueDate', 'balance', 'CustomerInvoice.currency', 'customer.name as customer'])
             ->map(fn (object $row): array => [...(array) $row, 'daysOverdue' => (int) Carbon::parse($row->dueDate, 'Asia/Kuala_Lumpur')->startOfDay()->diffInDays($today),
                 'href' => route('finance.documents.show', ['kind' => 'invoices', 'id' => $row->id])])->all() : [];
-        $receipts = $can('receipts') ? DB::table('CustomerPayment as payment')->join('Customer as customer', 'customer.id', '=', 'payment.customerId')
+        $receipts = $can('receipts') ? RecordAccess::scope($request, DB::table('CustomerPayment as payment'), 'CustomerPayment', 'payment')->join('Customer as customer', 'customer.id', '=', 'payment.customerId')
             ->where('payment.accountBookId', $company->id)->where('customer.accountBookId', $company->id)->where('payment.status', 'POSTED')
             ->whereBetween('payment.date', [$month->toDateString(), $to])->orderByDesc('payment.date')->orderByDesc('payment.id')->limit(5)
             ->get(['payment.id', 'payment.number', 'payment.date', 'payment.amount', 'payment.method', 'customer.name as customer', 'customer.currency'])
             ->map(fn (object $row): array => [...(array) $row, 'href' => route('finance.documents.show', ['kind' => 'receipts', 'id' => $row->id])])->all() : [];
-        $bankCodes = DB::table('BankAccount')->where('accountBookId', $company->id)->where('active', true)->where('currency', $currency)->pluck('glAccountCode');
+        $bankCodes = RecordAccess::table($request, 'BankAccount')->where('accountBookId', $company->id)->where('active', true)->where('currency', $currency)->pluck('glAccountCode');
         $cash = $bankCodes->isEmpty() ? null : $this->ledger($company->id)->whereIn('account.code', $bankCodes)
             ->where('account.currency', $currency)->where('journal.date', '<=', $today->toDateString())
             ->selectRaw('COALESCE(SUM(line.debit), 0) as debit, COALESCE(SUM(line.credit), 0) as credit')->first();
@@ -90,8 +91,8 @@ class FinanceDashboardController extends Controller
             'links' => ['invoices' => $can('invoices') ? route('resources.index', ['module' => 'finance', 'resource' => 'invoices']) : null,
                 'receipts' => $can('receipts') ? route('resources.index', ['module' => 'finance', 'resource' => 'receipts']) : null,
                 'bills' => $can('supplier-bills') ? route('resources.index', ['module' => 'finance', 'resource' => 'supplier-bills']) : null,
-                'reports' => $can('reports') ? route('finance.reports', ['from' => $month->toDateString(), 'to' => $to]) : null,
-                'banks' => $can('banks') ? route('finance.banks') : null],
+                'reports' => (! RecordAccess::restricted($request) && $can('reports')) ? route('finance.reports', ['from' => $month->toDateString(), 'to' => $to]) : null,
+                'banks' => (! RecordAccess::restricted($request) && $can('banks')) ? route('finance.banks') : null],
         ]);
     }
 
@@ -102,18 +103,18 @@ class FinanceDashboardController extends Controller
             ->where('account.accountBookId', $companyId)->where('journal.status', 'POSTED');
     }
 
-    private function openInvoices(string $table, string $companyId, Carbon $today): Builder
+    private function openInvoices(Request $request, string $table, string $companyId, Carbon $today): Builder
     {
-        return DB::table($table)->where($table.'.accountBookId', $companyId)->whereIn('status', ['ISSUED', 'PARTIAL', 'PAID'])
+        return RecordAccess::table($request, $table)->where($table.'.accountBookId', $companyId)->whereIn('status', ['ISSUED', 'PARTIAL', 'PAID'])
             ->where('balance', '>', 0)->where('date', '<=', $today->toDateString());
     }
 
     /** @return array<string, array{amount: string, overdue: string, count: int}> */
-    private function balances(string $table, string $companyId, Carbon $today): array
+    private function balances(Request $request, string $table, string $companyId, Carbon $today): array
     {
         $dueDate = DB::connection()->getQueryGrammar()->wrap('dueDate');
 
-        return $this->openInvoices($table, $companyId, $today)->groupBy('currency')
+        return $this->openInvoices($request, $table, $companyId, $today)->groupBy('currency')
             ->selectRaw('currency, SUM(balance) as amount, COUNT(*) as count, SUM(CASE WHEN '.$dueDate.' < ? THEN balance ELSE 0 END) as overdue', [$today->toDateString()])
             ->get()->mapWithKeys(fn (object $row): array => [$row->currency => ['amount' => Money::fromCents(Money::toCents((string) $row->amount)),
                 'overdue' => Money::fromCents(Money::toCents((string) $row->overdue)), 'count' => (int) $row->count]])->all();

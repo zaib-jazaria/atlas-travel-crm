@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Hr\ClaimWorkflowService;
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,7 +56,7 @@ class ClaimController extends Controller
     {
         $data = $request->validate(['decision' => ['required', 'in:APPROVED,REJECTED,RETURNED'], 'reason' => ['nullable', 'string', 'max:5000']]);
         $this->workflow->decide($request->attributes->get('atlas.company')->id, $request->user()->id,
-            $request->attributes->get('atlas.role'), $id, $data['decision'], $data['reason'] ?? null);
+            RecordAccess::workflowRole($request), $id, $data['decision'], $data['reason'] ?? null);
 
         return $this->backToList()->with('success', 'Claim decision saved.');
     }
@@ -74,10 +75,11 @@ class ClaimController extends Controller
     {
         $companyId = $request->attributes->get('atlas.company')->id;
         $employeeQuery = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE');
-        if (! $this->manager($request)) {
+        $employeeLocked = ! $this->manager($request);
+        if ($employeeLocked) {
             $employeeQuery->where('userId', $request->user()->id);
         }
-        $employee = $row ? DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $row->employeeId)->first(['userId', 'managerUserId']) : null;
+        $employee = $row ? DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $row->employeeId)->first(['id', 'fullName', 'employeeNo', 'userId', 'managerUserId']) : null;
         $roles = $this->approvalRoles($this->setting($companyId, 'claims-approval'));
         $general = $this->setting($companyId, 'claims-general');
         $customSettings = $this->setting($companyId, 'claims-custom-fields');
@@ -88,13 +90,16 @@ class ClaimController extends Controller
 
         return Inertia::render('Hr/ClaimForm', [
             'claim' => $claim,
-            'employees' => $employeeQuery->orderBy('fullName')->get(['id', 'fullName', 'employeeNo']),
+            'employees' => $employeeLocked && $employee
+                ? [collect($employee)->only(['id', 'fullName', 'employeeNo'])->all()]
+                : $employeeQuery->orderBy('fullName')->orderBy('id')->get(['id', 'fullName', 'employeeNo']),
+            'employeeLocked' => $employeeLocked,
             'categories' => collect($general['categories'] ?? [])->filter(fn ($item) => ($item['enabled'] ?? true) !== false)->pluck('name')->values(),
             'mileageCategory' => ($general['mileageEnabled'] ?? false) ? ($general['mileageCategory'] ?? null) : null,
             'customFields' => collect($customSettings['fields'] ?? [])->filter(fn ($item) => ($item['enabled'] ?? true) !== false)
                 ->map(fn ($item) => ['name' => (string) ($item['name'] ?? ''), 'type' => (string) ($item['type'] ?? 'text'), 'required' => (bool) ($item['required'] ?? false)])->values(),
             'requiresDecisionReason' => (bool) ($this->setting($companyId, 'claims-approval')['requireReason'] ?? false),
-            'canEdit' => ! $row || ($row->status === 'PENDING' && (int) $row->approvalStep === 0
+            'canEdit' => ! $row || (in_array('hr.claims.manage', $request->attributes->get('atlas.permissions', ['hr.claims.manage']), true) && $row->status === 'PENDING' && (int) $row->approvalStep === 0
                 && ($this->manager($request) || $employee?->userId === $request->user()->id)),
             'canDelete' => $row && $employee?->userId === $request->user()->id,
             'canDecide' => (bool) ($row && $row->status === 'PENDING' && $employee && $employee->userId !== $request->user()->id
@@ -108,7 +113,7 @@ class ClaimController extends Controller
         $file = $request->file('attachment');
         $attachment = $file ? ['name' => $file->getClientOriginalName(), 'mime' => $file->getMimeType(), 'data' => file_get_contents($file->getRealPath())] : null;
         $this->workflow->save($request->attributes->get('atlas.company')->id, $request->user()->id,
-            $request->attributes->get('atlas.role'), $request->except('attachment'), $attachment, $existing?->id);
+            RecordAccess::workflowRole($request), $request->except('attachment'), $attachment, $existing?->id);
     }
 
     private function row(Request $request, string $id, bool $review = false): object
@@ -116,14 +121,7 @@ class ClaimController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $query = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', 'employee.id', '=', 'claim.employeeId')
             ->where('claim.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('claim.id', $id);
-        if (! $this->manager($request)) {
-            $query->where(function ($filter) use ($request, $review): void {
-                $filter->where('employee.userId', $request->user()->id);
-                if ($review) {
-                    $filter->orWhere('employee.managerUserId', $request->user()->id);
-                }
-            });
-        }
+        RecordAccess::scope($request, $query, 'AtlasHrClaim', 'claim', $review);
 
         return $query->select(['claim.*', 'employee.userId'])->selectSub(
             DB::table('User')->select('name')->whereColumn('User.id', 'claim.created_by_id'), 'createdBy',
@@ -132,7 +130,7 @@ class ClaimController extends Controller
 
     private function canDecide(Request $request, string $requiredRole, ?string $managerUserId): bool
     {
-        $role = $request->attributes->get('atlas.role');
+        $role = RecordAccess::workflowRole($request);
 
         return in_array($role, ['OWNER', 'ADMIN'], true) || match ($requiredRole) {
             'DIRECT_MANAGER' => $managerUserId === $request->user()->id,
@@ -143,7 +141,7 @@ class ClaimController extends Controller
 
     private function manager(Request $request): bool
     {
-        return in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
+        return ! RecordAccess::restricted($request);
     }
 
     private function setting(string $companyId, string $key): array

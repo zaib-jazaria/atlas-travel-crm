@@ -95,7 +95,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/company/logo', [CompanyProfileSettingsController::class, 'logo'])->name('company.logo');
         Route::get('/profile/photo', [UserAdministrationController::class, 'photo'])->name('profile.photo');
         Route::prefix('users')->name('administration.')->group(function (): void {
-            Route::resource('users', UserAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
+            Route::resource('users', UserAdministrationController::class)->only(['index', 'show', 'create', 'store', 'edit', 'update']);
             Route::resource('roles', RoleAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
             Route::resource('permissions', PermissionAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
         });

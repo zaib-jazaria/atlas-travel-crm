@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -128,7 +129,7 @@ class PackageController extends Controller
 
     private function findPackage(Request $request, string $id): object
     {
-        return DB::table('TravelPackage')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)
+        return RecordAccess::table($request, 'TravelPackage')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)
             ->selectSub(DB::table('User')->select('name')->whereColumn('User.id', 'TravelPackage.created_by_id'), 'createdBy')
             ->addSelect(['id', 'accountBookId', 'code', 'name', 'destination', 'region', 'durationDays', 'durationNights', 'listPrice',
                 'childWithBedListPrice', 'childWithoutBedListPrice', 'infantListPrice', 'singleListPrice', 'promoPrice', 'defaultMinPax',

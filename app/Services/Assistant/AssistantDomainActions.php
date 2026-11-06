@@ -8,6 +8,7 @@ use App\Services\Travel\BookingConfirmationService;
 use App\Services\Travel\BookingQuotationService;
 use App\Services\Travel\QuoteLinkIssuer;
 use App\Services\Travel\TravelDepositAllocationService;
+use App\Support\AccessPermissions;
 use App\Support\AtlasResources;
 use App\Support\TravelReceiptPosting;
 use Illuminate\Support\Carbon;
@@ -64,8 +65,10 @@ final class AssistantDomainActions
             'payment.record_receipt.v1' => 'travel.payments.manage',
             'payment.allocate_deposit.v1' => 'travel.payments.manage',
             'leave.balance.v1', 'leave.pending.v1' => 'hr.leave.view',
-            'leave.apply.v1', 'leave.decide.v1' => 'hr.leave.manage',
-            'claim.apply.v1', 'claim.decide.v1' => 'hr.claims.manage',
+            'leave.apply.v1' => 'hr.leave.manage',
+            'leave.decide.v1' => 'hr.leave.'.AccessPermissions::decisionAction($arguments['decision'] ?? null),
+            'claim.apply.v1' => 'hr.claims.manage',
+            'claim.decide.v1' => 'hr.claims.'.AccessPermissions::decisionAction($arguments['decision'] ?? null),
             'payroll.list.v1' => 'hr.payroll.view',
             'payroll.period.open.v1', 'payroll.line.save.v1' => 'hr.payroll.manage',
             default => 'use-assistant',

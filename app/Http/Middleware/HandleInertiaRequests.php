@@ -2,10 +2,11 @@
 
 namespace App\Http\Middleware;
 
-use Carbon\CarbonImmutable;
 use App\Support\AdministrationAccess;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -53,7 +54,7 @@ class HandleInertiaRequests extends Middleware
     {
         $user = $request->user();
         $companyId = $request->attributes->get('atlas.company')?->id;
-        if (! $user || ! $companyId) {
+        if (! $user || ! $companyId || ! Schema::hasTable('AtlasEmployee')) {
             return ['employeeName' => null, 'clockIn' => null, 'canManageEmployees' => false];
         }
 
@@ -73,5 +74,4 @@ class HandleInertiaRequests extends Middleware
             'canManageEmployees' => false,
         ];
     }
-
 }

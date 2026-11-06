@@ -12,6 +12,13 @@ class RolePermissionSeeder extends Seeder
 {
     public function run(): void
     {
+        if (Role::query()->whereIn('name', array_keys(AccessPermissions::roles()))->count() === count(AccessPermissions::roles())) {
+            $this->call(PermissionCatalogueSeeder::class);
+            $this->call(AtlasAdministratorSeeder::class);
+
+            return;
+        }
+
         DB::transaction(function (): void {
             $catalogue = AccessPermissions::all();
             foreach ($catalogue as $name => $label) {

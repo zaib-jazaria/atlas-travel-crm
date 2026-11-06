@@ -2,8 +2,10 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Permission;
 use App\Models\Role;
 use App\Support\AccessPermissions;
+use App\Support\RecordAccess;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,13 +16,21 @@ class EnsureAtlasPermissions
     {
         $user = $request->user();
         if ($user === null || ! array_key_exists('role_id', $user->getAttributes())) {
+            abort_if($user && RecordAccess::restricted($request) && ! RecordAccess::permitsRoute($request), 403);
+
             return $next($request);
         }
         $companyId = $request->attributes->get('atlas.company')->id;
         $role = $user->accountBookId === $companyId
             ? $user->assignedRole
             : Role::query()->where('name', AccessPermissions::roleName((string) $request->attributes->get('atlas.role')))->first();
-        $permissions = $role?->permissions()->pluck('permissions.name')->all() ?? [];
+        if ($role !== null) {
+            $request->attributes->set('atlas.record_admin', in_array($role->name, ['OWNER', 'ADMIN'], true));
+        }
+        abort_if(RecordAccess::restricted($request) && ! RecordAccess::permitsRoute($request), 403);
+        $permissions = $role?->name === 'ADMIN'
+            ? Permission::query()->pluck('name')->all()
+            : ($role?->permissions()->pluck('permissions.name')->all() ?? []);
         $request->attributes->set('atlas.permissions', $permissions);
         $request->attributes->set('atlas.role_label', $role?->display_name);
         $permission = $this->permission($request);
@@ -44,6 +54,19 @@ class EnsureAtlasPermissions
         if (str_starts_with($request->path(), 'settings/whatsapp-business')) {
             return null;
         }
+        $decisionPermission = match ($request->route()?->getName()) {
+            'leave.decision' => 'hr.leave.'.AccessPermissions::decisionAction($request->input('decision')),
+            'claims.decision' => 'hr.claims.'.AccessPermissions::decisionAction($request->input('decision')),
+            'attendance.decision' => 'hr.attendance.'.AccessPermissions::decisionAction($request->input('decision')),
+            'travel.commissions.decision' => 'travel.commissions.'.AccessPermissions::decisionAction($request->input('status')),
+            'payroll.approve' => 'hr.payroll.approve',
+            'finance.refunds.approve', 'finance.refunds.reject', 'assistant.proposals.approve', 'assistant.proposals.reject' => $request->route()->getName(),
+            default => null,
+        };
+        if ($decisionPermission !== null) {
+            return $decisionPermission;
+        }
+
         $segments = $request->segments();
         $module = $segments[0] ?? '';
         if ($request->path() === 'modules/settings/team') {
@@ -79,8 +102,12 @@ class EnsureAtlasPermissions
             $resource = 'company';
         }
         $isRead = in_array($request->method(), ['GET', 'HEAD'], true)
-            && ! in_array($request->route()?->getActionMethod(), ['create', 'edit'], true);
+            && (! in_array($request->route()?->getActionMethod(), ['create', 'edit'], true)
+                || in_array($request->route()?->getName(), ['leave.edit', 'claims.edit'], true));
         $action = $isRead ? 'view' : 'manage';
+        if ($request->isMethod('DELETE') && isset(AccessPermissions::deletableResources()[$module.'.'.$resource])) {
+            $action = 'delete';
+        }
         $permission = $module.'.'.$resource.'.'.$action;
 
         return array_key_exists($permission, AccessPermissions::all()) ? $permission : $module.'.'.$action;

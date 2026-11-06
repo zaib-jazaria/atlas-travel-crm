@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\AtlasResources;
+use App\Support\RecordAccess;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -21,7 +22,7 @@ class ResourceController extends Controller
         abort_unless(in_array($role, $definition['roles'], true), 403);
 
         $companyId = $request->attributes->get('atlas.company')->id;
-        $query = DB::table($definition['table'])->where('accountBookId', $companyId);
+        $query = RecordAccess::table($request, $definition['table'])->where('accountBookId', $companyId);
         $attention = trim((string) $request->query('attention', ''));
 
         if ($module === 'finance' && $resource === 'invoices') {
@@ -43,7 +44,7 @@ class ResourceController extends Controller
         $canViewPayroll = in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
         if ($module === 'hr' && $resource === 'attendance') {
             $attendanceScope = DB::table('AtlasEmployee')->where('accountBookId', $companyId);
-            if (in_array($role, ['CLERK', 'VIEWER'], true)) {
+            if (RecordAccess::restricted($request)) {
                 $attendanceScope->where('userId', $request->user()->id);
                 $query->whereIn('employeeId', (clone $attendanceScope)->select('id'));
             }
@@ -68,7 +69,7 @@ class ResourceController extends Controller
             }
             $attendanceFilters = ['employeeId' => $employeeId, 'date' => $date, 'view' => $attendanceView];
             $attendanceEmployees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE')
-                ->when(in_array($role, ['CLERK', 'VIEWER'], true), fn ($employees) => $employees->where('userId', $request->user()->id))
+                ->when(RecordAccess::restricted($request), fn ($employees) => $employees->where('userId', $request->user()->id))
                 ->orderBy('fullName')->get(['id', 'fullName'])->map(fn ($employee): array => ['id' => $employee->id, 'name' => $employee->fullName])->all();
 
             if ($attendanceView === 'ot-request') {
@@ -82,7 +83,7 @@ class ResourceController extends Controller
             if ($attendanceView === 'absent') {
                 $absences = DB::table('AtlasEmployee as employee')->where('employee.accountBookId', $companyId)
                     ->where('employee.employmentStatus', 'ACTIVE')
-                    ->when(in_array($role, ['CLERK', 'VIEWER'], true), fn ($employees) => $employees->where('employee.userId', $request->user()->id))
+                    ->when(RecordAccess::restricted($request), fn ($employees) => $employees->where('employee.userId', $request->user()->id))
                     ->when($employeeId !== '', fn ($employees) => $employees->where('employee.id', $employeeId))
                     ->whereNotExists(function ($attendance) use ($companyId, $date): void {
                         $attendance->selectRaw('1')->from('AtlasHrAttendance as attendance')
@@ -97,33 +98,13 @@ class ResourceController extends Controller
         if ($module === 'travel' && $resource === 'departures' && $attention === 'below-minimum') {
             $confirmedPax = DB::table('TravelBooking as booking')->selectRaw('COALESCE(SUM(booking.travelers), 0)')
                 ->whereColumn('booking.departureId', 'departure.id')->where('booking.accountBookId', $companyId)->where('booking.status', 'CONFIRMED')
-                ->when($role === 'CLERK', fn ($bookings) => $bookings->where('booking.salesUserId', $request->user()->id));
-            $eligibleDepartures = DB::table('TravelDeparture as departure')->where('departure.accountBookId', $companyId)
+                ->when(RecordAccess::restricted($request), fn ($bookings) => $bookings->where('booking.salesUserId', $request->user()->id));
+            $eligibleDepartures = RecordAccess::scope($request, DB::table('TravelDeparture as departure'), 'TravelDeparture', 'departure')->where('departure.accountBookId', $companyId)
                 ->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])
                 ->whereBetween('departure.departureDate', [now()->toDateString(), now()->addDays(90)->toDateString()])
                 ->whereRaw('('.$confirmedPax->toSql().') < '.DB::connection()->getQueryGrammar()->wrap('departure.minimumPax'), $confirmedPax->getBindings())
                 ->select('departure.id');
             $query->whereIn('id', $eligibleDepartures);
-        }
-
-        if ($role === 'CLERK') {
-            if ($resource === 'enquiries') {
-                $query->where('assignedToUserId', $request->user()->id);
-            } elseif ($resource === 'bookings') {
-                $query->where('salesUserId', $request->user()->id);
-            } elseif ($resource === 'travellers') {
-                $query->whereIn('id', DB::table('TravelBooking')->where('accountBookId', $companyId)->where('salesUserId', $request->user()->id)->select('customerId'));
-            }
-        }
-
-        if ($module === 'hr' && in_array($role, ['CLERK', 'VIEWER'], true)) {
-            $employeeScope = DB::table('AtlasEmployee')->where('accountBookId', $companyId);
-            if (in_array($resource, ['leave', 'claims'], true)) {
-                $employeeScope->where(fn ($filter) => $filter->where('userId', $request->user()->id)->orWhere('managerUserId', $request->user()->id));
-            } else {
-                $employeeScope->where('userId', $request->user()->id);
-            }
-            $query->whereIn('employeeId', $employeeScope->select('id'));
         }
 
         if ($module === 'travel' && $resource === 'bookings') {
@@ -231,8 +212,9 @@ class ResourceController extends Controller
                 if (! $employee) {
                     continue;
                 }
-                if (($row->status ?? '') === 'PENDING' && (int) ($row->approvalStep ?? 0) === 0
-                    && (in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true) || $employee->userId === $request->user()->id)) {
+                if (in_array('hr.'.$resource.'.manage', $request->attributes->get('atlas.permissions', ['hr.'.$resource.'.manage']), true)
+                    && ($row->status ?? '') === 'PENDING' && (int) ($row->approvalStep ?? 0) === 0
+                    && (! RecordAccess::restricted($request) || $employee->userId === $request->user()->id)) {
                     $canEditIds[] = (string) $row->id;
                 }
                 if ($employee->userId === $request->user()->id && in_array($row->status ?? '', ['PENDING', 'RETURNED'], true) && (int) ($row->approvalStep ?? 0) === 0) {
@@ -242,11 +224,8 @@ class ResourceController extends Controller
                     continue;
                 }
                 $requiredRole = $steps[(int) ($row->approvalStep ?? 0)] ?? 'ADMIN';
-                $canDecide = in_array($role, ['OWNER', 'ADMIN'], true) || match ($requiredRole) {
-                    'DIRECT_MANAGER' => $employee->managerUserId === $request->user()->id,
-                    'OWNER' => $role === 'OWNER',
-                    default => in_array($role, ['OWNER', 'ADMIN'], true),
-                };
+                $canDecide = ! RecordAccess::restricted($request)
+                    || ($requiredRole === 'DIRECT_MANAGER' && $employee->managerUserId === $request->user()->id);
                 if ($canDecide) {
                     $canDecideIds[] = (string) $row->id;
                 }
@@ -273,7 +252,7 @@ class ResourceController extends Controller
             ];
         }
 
-        $canBulkUploadLeave = $module === 'hr' && $resource === 'leave' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
+        $canBulkUploadLeave = $module === 'hr' && $resource === 'leave' && ! RecordAccess::restricted($request);
         $leaveImportOptions = ['employees' => [], 'types' => []];
         if ($canBulkUploadLeave) {
             $rawPolicies = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'leave-policies')->value('data');
@@ -287,7 +266,7 @@ class ResourceController extends Controller
             ];
         }
 
-        $canBulkUploadClaims = $module === 'hr' && $resource === 'claims' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true);
+        $canBulkUploadClaims = $module === 'hr' && $resource === 'claims' && ! RecordAccess::restricted($request);
         $claimImportOptions = ['employees' => [], 'categories' => [], 'mileageCategory' => null, 'customFields' => []];
         if ($canBulkUploadClaims) {
             $rawGeneral = DB::table('AtlasHrSetting')->where('accountBookId', $companyId)->where('key', 'claims-general')->value('data');
@@ -326,18 +305,18 @@ class ResourceController extends Controller
                         $query->where('accountBookId', $companyId)
                             ->orWhereIn('id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
                     })
-                    ->when($role === 'CLERK', fn ($query) => $query->where('id', $request->user()->id))
+                    ->when(RecordAccess::restricted($request), fn ($query) => $query->where('id', $request->user()->id))
                     ->orderBy('name')->pluck('email')->all() : [],
             'canManageBranches' => $resource === 'branches' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canManagePackages' => $resource === 'packages' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canManageDepartures' => $resource === 'departures' && in_array($role, ['OWNER', 'ADMIN'], true),
-            'canCreateTraveler' => $resource === 'travellers' && in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true),
-            'canManageEmployees' => $module === 'hr' && $resource === 'employees' && in_array($role, ['OWNER', 'ADMIN'], true),
+            'canCreateTraveler' => $resource === 'travellers' && ! RecordAccess::restricted($request),
+            'canManageEmployees' => $module === 'hr' && $resource === 'employees' && ! RecordAccess::restricted($request),
             'canBulkUploadLeave' => $canBulkUploadLeave,
             'leaveImportOptions' => $leaveImportOptions,
             'canBulkUploadClaims' => $canBulkUploadClaims,
             'claimImportOptions' => $claimImportOptions,
-            'employeeImportOptions' => $module === 'hr' && $resource === 'employees' && in_array($role, ['OWNER', 'ADMIN'], true) ? [
+            'employeeImportOptions' => $module === 'hr' && $resource === 'employees' && ! RecordAccess::restricted($request) ? [
                 'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderByDesc('isHeadOffice')->orderBy('name')->get(['code', 'name', 'isHeadOffice'])
                     ->map(fn (object $branch): string => $branch->code.' · '.$branch->name.($branch->isHeadOffice ? ' (HQ)' : ''))->all(),
                 'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->pluck('name')->all(),
@@ -378,7 +357,7 @@ class ResourceController extends Controller
             ->leftJoin('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
             ->leftJoin('User as creator', 'creator.id', '=', 'booking.created_by_id')
             ->where('booking.accountBookId', $companyId)
-            ->when($role === 'CLERK', fn ($filter) => $filter->where('booking.salesUserId', $request->user()->id));
+            ->when(RecordAccess::restricted($request), fn ($filter) => $filter->where('booking.salesUserId', $request->user()->id));
 
         $attention = trim((string) $request->query('attention', ''));
         if ($attention === 'sync-error') {

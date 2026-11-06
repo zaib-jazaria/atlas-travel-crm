@@ -58,7 +58,7 @@ class RoleAdministrationController extends Controller
     {
         return Inertia::render('Settings/AccessForm', ['section' => 'roles',
             'record' => $role ? [...$role->only(['id', 'name', 'display_name', 'description']),
-                'permission_ids' => $role->permissions()->pluck('permissions.id')] : null,
+                'permission_ids' => $role->name === 'ADMIN' ? Permission::query()->pluck('id') : $role->permissions()->pluck('permissions.id')] : null,
             'roles' => [], 'permissions' => Permission::query()->orderBy('name')->get(['id', 'name', 'display_name'])]);
     }
 
@@ -70,7 +70,7 @@ class RoleAdministrationController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', 'regex:/^[A-Z][A-Z0-9_]*$/', Rule::unique('roles', 'name')->ignore($id)],
             'display_name' => ['required', 'string', 'max:150'], 'description' => ['nullable', 'string', 'max:2000'],
-            'permission_ids' => ['present', 'array'], 'permission_ids.*' => ['integer', 'distinct', Rule::exists('permissions', 'id')],
+            'permission_ids' => [$role?->name === 'ADMIN' ? 'exclude' : 'present', 'array'], 'permission_ids.*' => [$role?->name === 'ADMIN' ? 'exclude' : 'integer', 'distinct', Rule::exists('permissions', 'id')],
         ]);
         if ($role && in_array($role->name, array_keys(AccessPermissions::roles()), true)
             && $data['name'] !== $role->name) {

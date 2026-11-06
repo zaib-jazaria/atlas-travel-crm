@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Travel\BookingConfirmationService;
+use App\Support\RecordAccess;
 use App\Support\TravelInvoiceSync;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ class BookingConfirmationController extends Controller
     public function confirm(Request $request, string $id): RedirectResponse
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $result = $this->confirmation->confirm($companyId, $request->user()->id, $request->attributes->get('atlas.role'), $id);
+        $result = $this->confirmation->confirm($companyId, $request->user()->id, RecordAccess::workflowRole($request), $id);
         $invoiceError = $result['invoice_error'];
         $invoiceId = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->value('financeInvoiceId');
         if (! $invoiceError && $invoiceId) {
@@ -30,7 +31,7 @@ class BookingConfirmationController extends Controller
 
     public function retryInvoice(Request $request, string $id): RedirectResponse
     {
-        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+        abort_unless(in_array(RecordAccess::workflowRole($request), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         $companyId = $request->attributes->get('atlas.company')->id;
         $booking = DB::table('TravelBooking')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail(['status']);
         abort_unless($booking->status === 'CONFIRMED', 422);

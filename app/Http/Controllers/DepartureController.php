@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -73,14 +74,14 @@ class DepartureController extends Controller
 
     private function findDeparture(Request $request, string $id): object
     {
-        return DB::table('TravelDeparture')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)->select('TravelDeparture.*')->selectSub(
+        return RecordAccess::table($request, 'TravelDeparture')->where('id', $id)->where('accountBookId', $request->attributes->get('atlas.company')->id)->select('TravelDeparture.*')->selectSub(
             DB::table('User')->select('name')->whereColumn('User.id', 'TravelDeparture.created_by_id'), 'createdBy',
         )->firstOrFail();
     }
 
     private function packages(Request $request): array
     {
-        return DB::table('TravelPackage')->where('accountBookId', $request->attributes->get('atlas.company')->id)
+        return RecordAccess::table($request, 'TravelPackage')->where('accountBookId', $request->attributes->get('atlas.company')->id)
             ->where('active', true)->orderBy('name')->get(['id', 'name', 'code'])->all();
     }
 
@@ -96,7 +97,7 @@ class DepartureController extends Controller
             'instructions' => ['nullable', 'string', 'max:4000'],
         ]);
         $companyId = $request->attributes->get('atlas.company')->id;
-        if (! DB::table('TravelPackage')->where('id', $data['packageId'])->where('accountBookId', $companyId)->where('active', true)->exists()) {
+        if (! RecordAccess::table($request, 'TravelPackage')->where('id', $data['packageId'])->where('accountBookId', $companyId)->where('active', true)->exists()) {
             throw ValidationException::withMessages(['packageId' => 'Choose an active package in this company.']);
         }
         if (isset($data['maximumPax']) && $data['maximumPax'] < $data['minimumPax']) {

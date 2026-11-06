@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Finance\GeneralLedgerService;
 use App\Support\DocumentNumber;
+use App\Support\RecordAccess;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class BookingRefundController extends Controller
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $refunds = DB::table('AtlasBookingRefund as refund')
+        $refunds = RecordAccess::scope($request, DB::table('AtlasBookingRefund as refund'), 'AtlasBookingRefund', 'refund')
             ->join('TravelBooking as booking', 'booking.id', '=', 'refund.bookingId')
             ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'refund.invoiceId')
             ->join('Customer as customer', 'customer.id', '=', 'refund.customerId')

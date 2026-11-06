@@ -153,12 +153,19 @@ class FinanceDashboardTest extends TestCase
 
     public function test_only_finance_roles_can_access_the_overview_and_detail_permissions_are_respected(): void
     {
+        $this->seedActivity();
         foreach (['TICKETING', 'HR', 'ACCOUNTANT'] as $name) {
             $role = Role::query()->where('name', $name)->sole();
             DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => AccessPermissions::legacyRole($name)]);
             $this->actingAs(User::query()->findOrFail('admin'));
             $response = $this->get('/modules/finance');
-            $name === 'ACCOUNTANT' ? $response->assertOk() : $response->assertForbidden();
+            if ($name === 'ACCOUNTANT') {
+                $response->assertOk()->assertInertia(fn (Assert $page) => $page
+                    ->where('metrics.revenue.amount', '0.00')->where('receivables.count', 0)
+                    ->where('cashBalance', null)->has('recentReceipts', 0));
+            } else {
+                $response->assertForbidden();
+            }
         }
         $restricted = Role::factory()->create();
         $restricted->permissions()->sync(Permission::query()->whereIn('name', ['finance.view', 'view-financial-ledger'])->pluck('id'));

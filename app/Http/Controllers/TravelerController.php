@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -68,7 +69,7 @@ class TravelerController extends Controller
         abort_if($request->attributes->get('atlas.role') === 'VIEWER', 403);
         $companyId = $request->attributes->get('atlas.company')->id;
         $query = DB::table('TravelCustomer')->where('accountBookId', $companyId)->where('id', $id);
-        if ($request->attributes->get('atlas.role') === 'CLERK') {
+        if (RecordAccess::restricted($request)) {
             $query->whereIn('id', DB::table('TravelBooking')->where('accountBookId', $companyId)
                 ->where('salesUserId', $request->user()->id)->select('customerId'));
         }

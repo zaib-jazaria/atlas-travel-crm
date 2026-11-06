@@ -265,6 +265,40 @@ class UserAdministrationTest extends TestCase
         $this->get('/users/roles/create')->assertOk();
     }
 
+    public function test_ticketing_can_view_only_its_own_user_account_with_delegated_permission(): void
+    {
+        $role = Role::query()->where('name', 'TICKETING')->sole();
+        $role->permissions()->syncWithoutDetaching(Permission::query()->where('name', 'users.users.view')->pluck('id'));
+        DB::table('User')->insert(['id' => 'ticketing', 'name' => 'Ticketing Agent', 'email' => 'ticketing@example.test',
+            'passwordHash' => 'unused', 'accountBookId' => 'company', 'role_id' => $role->id, 'role' => 'CLERK', 'active' => true]);
+        $ticketing = User::query()->findOrFail('ticketing');
+
+        $this->actingAs($ticketing)->get('/users/users')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Settings/AccessIndex')->where('canManage', false)
+            ->has('records.data', 1)->where('records.data.0.id', $ticketing->id));
+        $this->get('/users/users?search=admin')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->has('records.data', 0));
+        $this->get('/users/users/'.$ticketing->id)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('Settings/UserDetails')->where('record.id', $ticketing->id));
+        $this->get('/users/users/admin')->assertNotFound();
+        $this->get('/users/users/create')->assertForbidden();
+    }
+
+    public function test_leave_approval_and_rejection_require_independent_permissions(): void
+    {
+        $role = Role::factory()->create();
+        DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => 'VIEWER']);
+        $this->actingAs(User::query()->findOrFail('admin'));
+
+        foreach (['approve' => 'APPROVED', 'reject' => 'REJECTED'] as $action => $decision) {
+            $role->permissions()->sync(Permission::query()->where('name', 'hr.leave.'.$action)->pluck('id'));
+            $otherDecision = $decision === 'APPROVED' ? 'REJECTED' : 'APPROVED';
+
+            $this->postJson('/hr/leave/example/decision', ['decision' => $otherDecision])->assertForbidden();
+            $this->postJson('/hr/leave/example/decision', ['decision' => $decision, 'reason' => ['invalid']])
+                ->assertUnprocessable()->assertJsonValidationErrors('reason');
+        }
+    }
+
     public function test_custom_role_can_manage_packages_using_only_its_permissions(): void
     {
         $role = Role::factory()->create();
@@ -362,8 +396,12 @@ class UserAdministrationTest extends TestCase
     public function test_admin_cannot_remove_its_full_permission_set_or_rename_system_keys(): void
     {
         $admin = Role::query()->where('name', 'ADMIN')->sole();
+        $admin->permissions()->detach();
+
+        $this->get('/users/roles/'.$admin->id.'/edit')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('record.permission_ids', Permission::query()->count()));
         $this->put('/users/roles/'.$admin->id, ['name' => 'ADMIN', 'display_name' => 'Administrator',
-            'description' => '', 'permission_ids' => []])->assertRedirect('/users/roles');
+            'description' => ''])->assertRedirect('/users/roles');
         $this->assertSame(Permission::query()->count(), $admin->permissions()->count());
         $permission = Permission::query()->where('name', 'travel.view')->sole();
         $this->put('/users/permissions/'.$permission->id, ['name' => 'renamed', 'display_name' => 'Travel',

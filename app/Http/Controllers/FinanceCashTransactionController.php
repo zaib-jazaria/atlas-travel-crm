@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Finance\GeneralLedgerService;
 use App\Support\DocumentNumber;
+use App\Support\RecordAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,13 +39,13 @@ final class FinanceCashTransactionController extends Controller
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $cashAccounts = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')
+        $cashAccounts = RecordAccess::table($request, 'BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')
             ->get(['id', 'name', 'bankName', 'accountNumber', 'glAccountCode', 'currency']);
         $bankAccountCodes = $cashAccounts->pluck('glAccountCode')->unique()->values()->all();
-        $accounts = DB::table('Account')->where('accountBookId', $companyId)->where('active', true)
+        $accounts = RecordAccess::table($request, 'Account')->where('accountBookId', $companyId)->where('active', true)
             ->when($bankAccountCodes !== [], fn ($query) => $query->whereNotIn('code', $bankAccountCodes))
             ->whereNotIn('code', ['1200', '2000'])->orderBy('code')->get(['id', 'code', 'name', 'type', 'currency']);
-        $transactions = DB::table('AtlasCashTransaction as t')
+        $transactions = RecordAccess::scope($request, DB::table('AtlasCashTransaction as t'), 'AtlasCashTransaction', 't')
             ->join('BankAccount as b', 'b.id', '=', 't.cashBankAccountId')
             ->join('Account as a', 'a.id', '=', 't.counterpartAccountId')
             ->where('t.accountBookId', $companyId)->where('t.kind', $kind)

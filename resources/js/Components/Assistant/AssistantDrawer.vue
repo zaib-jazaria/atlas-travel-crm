@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { usePermissionCheck } from '../../permissionCheck';
+
+const hasPermission = usePermissionCheck();
 import ActionIcon from '../ActionIcon.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
@@ -868,8 +871,8 @@ onMounted(() => {
                                 </div>
                                 <div v-if="['READY_FOR_REVIEW', 'NEEDS_INPUT'].includes(message.proposal.status)" class="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
                                     <button type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50" @click="startEditing(message.proposal)">Edit</button>
-                                    <button type="button" class="rounded-lg border border-rose-200 px-3 py-2 text-xs text-rose-700 hover:bg-rose-50" @click="decide(message.proposal, 'reject')">Cancel</button>
-                                    <button type="button" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" :disabled="message.proposal.status !== 'READY_FOR_REVIEW' || editingProposal === message.proposal.id || savingEdits" @click="decide(message.proposal, 'approve')">Approve</button>
+                                    <button v-if="hasPermission('assistant.proposals.reject')" type="button" class="rounded-lg border border-rose-200 px-3 py-2 text-xs text-rose-700 hover:bg-rose-50" @click="decide(message.proposal, 'reject')">Cancel</button>
+                                    <button v-if="hasPermission('assistant.proposals.approve')" type="button" class="rounded-lg bg-atlas-700 px-3 py-2 text-xs font-semibold text-white hover:bg-atlas-800 disabled:cursor-not-allowed disabled:opacity-50" :disabled="message.proposal.status !== 'READY_FOR_REVIEW' || editingProposal === message.proposal.id || savingEdits" @click="decide(message.proposal, 'approve')">Approve</button>
                                 </div>
                             </section>
                         </article>

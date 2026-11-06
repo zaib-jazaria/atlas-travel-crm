@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Hr\LeaveWorkflowService;
+use App\Support\RecordAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ class LeaveImportController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
+        abort_unless(in_array(RecordAccess::workflowRole($request), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
         $request->validate(['rows' => ['required', 'array', 'min:1', 'max:500'], 'rows.*' => ['required', 'array']]);
         if (! array_is_list($request->input('rows'))) {
             throw ValidationException::withMessages(['rows' => 'Provide leave requests as a list of rows.']);
@@ -69,7 +70,7 @@ class LeaveImportController extends Controller
                         ->where('startDate', $startDate)->where('endDate', $endDate)->exists()) {
                         throw ValidationException::withMessages(['startDate' => 'This employee already has this leave type for these dates.']);
                     }
-                    $this->leaveWorkflow->submit($companyId, $request->user()->id, $request->attributes->get('atlas.role'), [
+                    $this->leaveWorkflow->submit($companyId, $request->user()->id, RecordAccess::workflowRole($request), [
                         'employeeId' => $employee->id, 'leaveType' => $leaveType,
                         'startDate' => $startDate, 'endDate' => $endDate, 'reason' => $data['reason'] ?? null,
                     ]);
