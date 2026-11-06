@@ -24,8 +24,9 @@ class WhatsAppBusinessSettingsController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $integration = DB::table('WhatsAppBusinessIntegration')->where('accountBookId', $companyId)->first();
         $phoneNumbers = $integration ? $this->decodePhoneNumbers($integration->phoneNumbers) : [];
-        $mappedIds = DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->pluck('phoneNumberId')->all();
-        $phoneNumbers = array_map(function (array $phoneNumber) use ($mappedIds): array {
+        $mappedIds = DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->whereNull('removedAt')->pluck('phoneNumberId')->all();
+        $removedIds = DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->whereNotNull('removedAt')->pluck('phoneNumberId')->all();
+        $phoneNumbers = array_map(function (array $phoneNumber) use ($mappedIds, $removedIds): array {
             // Older saved records used `status` for Meta's code_verification_status.
             // Keep that legacy value from being shown as the Cloud API connection state.
             if (! filled($phoneNumber['codeVerificationStatus'] ?? null)
@@ -37,6 +38,7 @@ class WhatsAppBusinessSettingsController extends Controller
             return [
                 ...$phoneNumber,
                 'isAdded' => in_array($phoneNumber['id'] ?? '', $mappedIds, true),
+                'isRemoved' => in_array($phoneNumber['id'] ?? '', $removedIds, true),
             ];
         }, $phoneNumbers);
 
@@ -54,6 +56,7 @@ class WhatsAppBusinessSettingsController extends Controller
                 'configured' => filled(config('atlas.whatsapp.verify_token')) && filled(config('atlas.whatsapp.app_secret')),
             ],
             'senderLines' => DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)
+                ->whereNull('removedAt')
                 ->orderBy('displayPhoneNumber')->get(['id', 'phoneNumberId', 'displayPhoneNumber', 'isActive']),
             'testMessages' => Schema::hasTable('WhatsAppTestMessageStatus')
                 ? DB::table('WhatsAppTestMessageStatus')->where('accountBookId', $companyId)
@@ -242,8 +245,17 @@ class WhatsAppBusinessSettingsController extends Controller
         abort_unless($integration, 422, 'Connect WhatsApp Business before adding a sender line.');
         $phoneNumber = collect($this->decodePhoneNumbers($integration->phoneNumbers))->firstWhere('id', $data['phoneNumberId']);
         abort_unless($phoneNumber, 422, 'Select a phone number returned by Meta for this business account.');
-        if (DB::table('WhatsAppNumberMapping')->where('phoneNumberId', $data['phoneNumberId'])->exists()) {
-            throw ValidationException::withMessages(['phoneNumberId' => 'This phone number is already assigned to a MyAtlas company.']);
+        $existingMapping = DB::table('WhatsAppNumberMapping')->where('phoneNumberId', $data['phoneNumberId'])->first();
+        if ($existingMapping) {
+            if ($existingMapping->accountBookId !== $companyId || $existingMapping->removedAt === null) {
+                throw ValidationException::withMessages(['phoneNumberId' => 'This phone number is already assigned to a MyAtlas company.']);
+            }
+
+            DB::table('WhatsAppNumberMapping')->where('id', $existingMapping->id)->update([
+                'isActive' => true, 'removedAt' => null, 'updatedAt' => now(),
+            ]);
+
+            return back()->with('success', 'Sender line restored to MyAtlas WhatsApp routing.');
         }
         if (isset($data['assignedStaffId']) && ! DB::table('User')->where('accountBookId', $companyId)
             ->where('id', $data['assignedStaffId'])->where('active', true)->where('role', '!=', 'VIEWER')->exists()) {
@@ -263,6 +275,20 @@ class WhatsAppBusinessSettingsController extends Controller
         ]);
 
         return back()->with('success', 'Sender line added to MyAtlas WhatsApp routing.');
+    }
+
+    public function removeSenderLine(Request $request, string $id): RedirectResponse
+    {
+        $this->authorizeManage($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        $mapping = DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)
+            ->where('id', $id)->whereNull('removedAt')->first();
+        abort_unless($mapping, 404);
+
+        DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->where('id', $id)
+            ->update(['isActive' => false, 'removedAt' => now(), 'updatedAt' => now()]);
+
+        return back()->with('success', 'WhatsApp number removed from MyAtlas. Existing conversation history was kept.');
     }
 
     /** @return list<array{id: string, displayPhoneNumber: string, verifiedName: string, qualityRating: string, status: string}> */

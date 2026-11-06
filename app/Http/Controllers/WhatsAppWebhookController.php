@@ -50,7 +50,8 @@ class WhatsAppWebhookController extends Controller
                     continue;
                 }
                 $phoneNumberId = (string) ($value['metadata']['phone_number_id'] ?? '');
-                $mapping = DB::table('WhatsAppNumberMapping')->where('phoneNumberId', $phoneNumberId)->where('isActive', true)->first();
+                $mapping = DB::table('WhatsAppNumberMapping')->where('phoneNumberId', $phoneNumberId)
+                    ->where('isActive', true)->whereNull('removedAt')->first();
                 if (! $mapping) {
                     continue;
                 }

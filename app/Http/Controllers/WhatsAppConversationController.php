@@ -36,6 +36,10 @@ class WhatsAppConversationController extends Controller
                 'conversation.lastOutboundAt', 'conversation.firstStaffResponseAt', 'conversation.optedOutAt',
                 'mapping.displayPhoneNumber', 'mapping.targetPackageName', 'staff.name as assignedStaffName']);
         $selected = $id ? $this->conversation($request, $id) : null;
+        if ($selected) {
+            $selected->senderLineActive = DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)
+                ->where('id', $selected->mappingId)->where('isActive', true)->whereNull('removedAt')->exists();
+        }
         $messages = $selected ? DB::table('TravelCommunicationLog')->where('accountBookId', $companyId)
             ->where('conversationId', $id)->orderBy('createdAt')->limit(500)
             ->get(['id', 'senderType', 'body', 'status', 'createdAt']) : [];
@@ -67,7 +71,7 @@ class WhatsAppConversationController extends Controller
             throw ValidationException::withMessages(['body' => 'The 24-hour customer service window is closed. Use an approved WhatsApp template.']);
         }
         $mapping = DB::table('WhatsAppNumberMapping')->where('accountBookId', $conversation->accountBookId)
-            ->where('id', $conversation->mappingId)->where('isActive', true)->first();
+            ->where('id', $conversation->mappingId)->where('isActive', true)->whereNull('removedAt')->first();
         [$token, $version] = $this->apiCredentials($conversation->accountBookId);
         if (! $mapping || $token === '' || preg_match('/^v\d+\.\d+$/D', $version) !== 1) {
             throw ValidationException::withMessages(['body' => 'WhatsApp Cloud API is not configured for this sender line.']);
@@ -146,7 +150,7 @@ class WhatsAppConversationController extends Controller
             throw ValidationException::withMessages(['bookingId' => 'This conversation cannot receive a free-form quote link. A new customer message or approved template is required.']);
         }
         $mapping = DB::table('WhatsAppNumberMapping')->where('accountBookId', $conversation->accountBookId)
-            ->where('id', $conversation->mappingId)->where('isActive', true)->exists();
+            ->where('id', $conversation->mappingId)->where('isActive', true)->whereNull('removedAt')->exists();
         [$token] = $this->apiCredentials($conversation->accountBookId);
         if (! $mapping || $token === '') {
             throw ValidationException::withMessages(['bookingId' => 'WhatsApp Cloud API is not configured for this sender line.']);

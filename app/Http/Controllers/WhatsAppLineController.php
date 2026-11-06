@@ -24,7 +24,7 @@ class WhatsAppLineController extends Controller
     {
         $this->authorizeManage($request);
         $line = DB::table('WhatsAppNumberMapping')->where('accountBookId', $request->attributes->get('atlas.company')->id)
-            ->where('id', $id)->firstOrFail();
+            ->where('id', $id)->whereNull('removedAt')->firstOrFail();
 
         return $this->form($request, $line);
     }
@@ -44,7 +44,8 @@ class WhatsAppLineController extends Controller
     {
         $this->authorizeManage($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        abort_unless(DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->where('id', $id)->exists(), 404);
+        abort_unless(DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)
+            ->where('id', $id)->whereNull('removedAt')->exists(), 404);
         $data = $this->validated($request, $id);
         DB::table('WhatsAppNumberMapping')->where('accountBookId', $companyId)->where('id', $id)
             ->update([...$data, 'updatedAt' => now()]);

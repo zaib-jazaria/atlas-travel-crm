@@ -112,6 +112,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/settings/whatsapp-business/connect', [WhatsAppBusinessSettingsController::class, 'connect'])->middleware('throttle:10,1')->name('settings.whatsapp-business.connect');
         Route::post('/settings/whatsapp-business/test-message', [WhatsAppBusinessSettingsController::class, 'testMessage'])->middleware('throttle:5,1')->name('settings.whatsapp-business.test-message');
         Route::post('/settings/whatsapp-business/sender-lines', [WhatsAppBusinessSettingsController::class, 'addSenderLine'])->name('settings.whatsapp-business.sender-lines');
+        Route::delete('/settings/whatsapp-business/sender-lines/{id}', [WhatsAppBusinessSettingsController::class, 'removeSenderLine'])->whereUuid('id')->name('settings.whatsapp-business.sender-lines.remove');
         Route::get('/dashboard', DashboardController::class)->name('dashboard');
         Route::get('/dashboard/ticketing/records/{type}', [TicketingDashboardController::class, 'records'])->name('dashboard.ticketing.records');
         Route::get('/today', TodayController::class)->middleware('can:use-assistant')->name('today');

@@ -235,7 +235,7 @@ const modules = [
     { key: 'hr', name: 'HR', items: [['employees', 'Employees'], ['leave', 'Leave'], ['claims', 'Claims'], ['attendance', 'Attendance'], ['payroll', 'Payroll']] },
     { key: 'finance', name: 'Finance', items: [['customers', 'Customers'], ['suppliers', 'Suppliers'], ['refunds', 'Refunds'], ['debit-notes', 'Debit Notes'], ['banks', 'Bank'], ['myinvois', 'MyInvois'], ['journals', 'Journal'], ['finance-settings', 'Finance Settings'], ['reports', 'Financial reports'], ['inventory', 'Inventory']] },
     { key: 'users', name: 'Users', items: [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']] },
-    { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['whatsapp-business', 'WhatsApp Business API'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
+    { key: 'settings', name: 'Settings', items: [['company', 'Company profile'], ['whatsapp-business', 'Integration'], ['branches', 'Branches'] /* Account & users is managed under Users. */] },
 ];
 const hrSettingsGroups = [
     { key: 'leave', label: 'Leave Settings', icon: 'calendar', tabs: [['general', 'General'], ['policies', 'Leave Policies'], ['approval', 'Leave Approval']] },

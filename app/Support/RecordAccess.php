@@ -104,6 +104,8 @@ final class RecordAccess
             'administration.users.index', 'administration.users.show', 'company.switch', 'company.logo', 'profile.photo', 'finance.overview', 'finance.documents.show', 'finance.invoices.pdf',
             'travel.invoices.index', 'travel.invoices.show', 'travel.invoices.pdf', 'travel.invoices.email',
             'travel.payments', 'travel.payments.receipts', 'travel.payments.proof',
+            'travel.whatsapp', 'travel.whatsapp.show', 'travel.whatsapp.send', 'travel.whatsapp.quote',
+            'travel.whatsapp.assign', 'travel.whatsapp.status',
             'travel.passengers', 'travel.reminders', 'travel.reminders.close', 'travel.commissions', 'travel.commissions.decision',
             'bookings.accepted-quote.pdf', 'bookings.quote-link', 'bookings.quote-link.mark-sent', 'bookings.confirm', 'bookings.edit-requests.store',
             'packages.details', 'packages.itinerary.store', 'packages.itinerary.destroy', 'packages.components.save',

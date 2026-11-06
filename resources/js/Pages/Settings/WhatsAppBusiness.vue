@@ -2,6 +2,7 @@
 import { Link, router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
+import { confirmAction } from '../../confirmAction';
 
 type PhoneNumber = {
     id: string;
@@ -11,9 +12,11 @@ type PhoneNumber = {
     status: string;
     codeVerificationStatus: string;
     isAdded: boolean;
+    isRemoved: boolean;
 };
 
 type ApprovedTemplate = { name: string; language: string; category: string };
+const integrationTabs = [{ key: 'whatsapp-api', label: 'WhatsApp API', href: '/settings/whatsapp-business' }] as const;
 
 const props = defineProps<{
     integration: null | {
@@ -67,6 +70,10 @@ const webhookHasPublicUrl = computed(() => {
     }
 });
 const webhookCanTrackDelivery = computed(() => props.webhook.configured && webhookHasPublicUrl.value);
+const senderLineByPhoneId = computed(() => new Map(props.senderLines.map((line) => [line.phoneNumberId, line])));
+const showRemovedPhoneNumbers = ref(false);
+const activePhoneNumbers = computed(() => props.integration?.phoneNumbers.filter((phone) => !phone.isRemoved) ?? []);
+const removedPhoneNumbers = computed(() => props.integration?.phoneNumbers.filter((phone) => phone.isRemoved) ?? []);
 
 const lineForm = useForm({ phoneNumberId: '', assignedStaffId: '', targetPackageName: '' });
 
@@ -129,16 +136,29 @@ function addSenderLine(phone: PhoneNumber): void {
     lineForm.phoneNumberId = phone.id;
     lineForm.post('/settings/whatsapp-business/sender-lines', { preserveScroll: true });
 }
+
+async function removeSenderLine(phone: PhoneNumber): Promise<void> {
+    const senderLine = senderLineByPhoneId.value.get(phone.id);
+    if (!senderLine || !await confirmAction(`Remove ${phone.displayPhoneNumber} from MyAtlas? New messages will no longer route through this line. Existing conversations will be kept.`)) {
+        return;
+    }
+
+    router.delete(`/settings/whatsapp-business/sender-lines/${senderLine.id}`, { preserveScroll: true });
+}
 </script>
 
 <template>
     <AtlasLayout>
-        <main class="mx-auto max-w-5xl space-y-6 text-slate-900">
+        <main class="w-full space-y-5 text-slate-900">
             <header>
                 <p class="text-sm font-medium text-atlas-700">Settings</p>
-                <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">WhatsApp Business API</h1>
-                <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Connect your Meta WhatsApp Business account, verify its sender numbers, and send a test template message before using WhatsApp from MyAtlas.</p>
+                <h1 class="mt-1 text-3xl font-semibold tracking-tight text-slate-950">Integration</h1>
+                <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Manage connected services used by MyAtlas.</p>
             </header>
+
+            <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Integration settings">
+                <Link v-for="tab in integrationTabs" :key="tab.key" :href="tab.href" aria-current="page" class="shrink-0 border-b-2 border-atlas-500 px-4 py-3 text-sm font-semibold text-atlas-700">{{ tab.label }}</Link>
+            </nav>
 
             <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                 <div class="flex flex-wrap items-start justify-between gap-3">
@@ -179,17 +199,32 @@ function addSenderLine(phone: PhoneNumber): void {
                     <h2 class="text-lg font-semibold">Phone numbers in your Meta account</h2>
                     <p class="mt-1 text-sm text-slate-600">Add a number to MyAtlas routing to receive inbound chats. You can assign staff and package routing from WhatsApp sender lines.</p>
                 </div>
-                <div v-if="integration.phoneNumbers.length" class="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                    <div v-for="phone in integration.phoneNumbers" :key="phone.id" class="flex flex-wrap items-center justify-between gap-3 p-4">
+                <div v-if="removedPhoneNumbers.length" class="mt-4 flex justify-end">
+                    <button type="button" class="text-sm font-semibold text-atlas-700 hover:underline" @click="showRemovedPhoneNumbers = !showRemovedPhoneNumbers">
+                        {{ showRemovedPhoneNumbers ? 'Hide removed numbers' : `Show removed numbers (${removedPhoneNumbers.length})` }}
+                    </button>
+                </div>
+                <div v-if="activePhoneNumbers.length" class="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    <div v-for="phone in activePhoneNumbers" :key="phone.id" class="flex flex-wrap items-center justify-between gap-3 p-4">
                         <div class="min-w-0">
                             <p class="font-semibold text-slate-900">{{ phone.displayPhoneNumber || 'WhatsApp number' }} <span v-if="phone.verifiedName" class="font-normal text-slate-500">· {{ phone.verifiedName }}</span></p>
                             <p class="mt-1 text-xs text-slate-500">Phone number ID {{ phone.id }}<span v-if="phone.qualityRating"> · Quality {{ phone.qualityRating }}</span><span v-if="phone.status"> · Connection {{ phone.status.replaceAll('_', ' ').toLowerCase() }}</span><span v-if="phone.codeVerificationStatus && phone.status.toUpperCase() !== 'CONNECTED'"> · Phone-code verification {{ phone.codeVerificationStatus.replaceAll('_', ' ').toLowerCase() }}</span></p>
                         </div>
                         <button v-if="!phone.isAdded" type="button" :disabled="lineForm.processing" class="rounded-lg border border-atlas-200 px-3 py-2 text-sm font-semibold text-atlas-700 hover:bg-atlas-50 disabled:opacity-50" @click="addSenderLine(phone)">Add to MyAtlas</button>
-                        <span v-else class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">Added to MyAtlas</span>
+                        <div v-else class="flex items-center gap-3"><span class="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">Added to MyAtlas</span><button type="button" class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-50" @click="removeSenderLine(phone)">Remove</button></div>
                     </div>
                 </div>
+                <p v-else-if="integration.phoneNumbers.length" class="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">All phone numbers returned by Meta have been removed from MyAtlas. Use “Show removed numbers” if you want to restore one.</p>
                 <p v-else class="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Meta verified this business account but did not return any phone numbers. Check that a WhatsApp phone number is registered to the account.</p>
+                <div v-if="showRemovedPhoneNumbers && removedPhoneNumbers.length" class="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50">
+                    <div v-for="phone in removedPhoneNumbers" :key="phone.id" class="flex flex-wrap items-center justify-between gap-3 p-4">
+                        <div class="min-w-0">
+                            <p class="font-semibold text-slate-700">{{ phone.displayPhoneNumber || 'WhatsApp number' }} <span v-if="phone.verifiedName" class="font-normal text-slate-500">· {{ phone.verifiedName }}</span></p>
+                            <p class="mt-1 text-xs text-slate-500">Removed from MyAtlas routing · Phone number ID {{ phone.id }}</p>
+                        </div>
+                        <button type="button" :disabled="lineForm.processing" class="rounded-lg border border-atlas-200 px-3 py-2 text-sm font-semibold text-atlas-700 hover:bg-white disabled:opacity-50" @click="addSenderLine(phone)">Restore to MyAtlas</button>
+                    </div>
+                </div>
                 <p v-if="lineForm.errors.phoneNumberId || lineForm.errors.assignedStaffId" role="alert" class="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{{ lineForm.errors.phoneNumberId || lineForm.errors.assignedStaffId }}</p>
                 <Link href="/modules/settings/whatsapp" class="mt-4 inline-flex text-sm font-semibold text-atlas-700 hover:underline">Manage sender line assignments</Link>
             </section>

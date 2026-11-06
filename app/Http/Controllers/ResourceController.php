@@ -23,6 +23,9 @@ class ResourceController extends Controller
 
         $companyId = $request->attributes->get('atlas.company')->id;
         $query = RecordAccess::table($request, $definition['table'])->where('accountBookId', $companyId);
+        if ($module === 'settings' && $resource === 'whatsapp') {
+            $query->whereNull('removedAt');
+        }
         $attention = trim((string) $request->query('attention', ''));
 
         if ($module === 'finance' && $resource === 'invoices') {
