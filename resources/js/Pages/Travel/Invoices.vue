@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import ActionIcon from '../../Components/ActionIcon.vue';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 
 interface Invoice { id: string; number: string; bookingReference: string; date: string; dueDate: string; currency: string; total: string; paid: string; balance: string; status: string }
 const props = defineProps<{ invoices: { data: Invoice[]; total: number; prev_page_url: string | null; next_page_url: string | null }; search: string }>();
 const search = ref(props.search);
+watch(() => props.search, (search) => { search.value = search; });
 const money = (value: string, currency: string) => `${currency} ${Number(value).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' });
 </script>
@@ -23,6 +24,7 @@ const date = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`).toLoc
                 <label for="invoice-search" class="sr-only">Search invoice or booking number</label>
                 <input id="invoice-search" v-model="search" type="search" maxlength="100" placeholder="Search invoice or booking number…" class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm sm:max-w-sm">
                 <button class="rounded-xl bg-atlas-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-atlas-700">Search</button>
+                <button v-if="search || props.search" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="search = ''; router.get('/travel/invoices', { search: '' }, { preserveState: true, replace: true })">Clear</button>
             </form>
             <div class="overflow-x-auto">
                 <table class="min-w-full text-left text-sm">

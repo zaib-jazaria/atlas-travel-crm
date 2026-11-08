@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
@@ -180,10 +181,12 @@ class AtlasAccessTest extends TestCase
     public function test_employee_form_accepts_day_month_year_dates_and_validates_date_order(): void
     {
         $user = $this->seedEmployeeAdmin();
-        $form = ['employeeNo' => 'EMP-1', 'fullName' => 'Amina Rehman', 'employmentStatus' => 'ACTIVE',
+        $form = ['employeeNo' => 'EMP-1', 'fullName' => 'Amina Rehman', 'email' => 'employee@example.test', 'employmentStatus' => 'ACTIVE',
             'citizenship' => 'MY', 'branchId' => null, 'startDate' => '20/11/2026',
             'endDate' => null, 'dateOfBirth' => '15/06/1994'];
 
+        $this->actingAs($user)->post('/hr/employees', [...$form, 'email' => ''])->assertSessionHasErrors('email');
+        $this->post('/hr/employees', [...$form, 'email' => 'invalid'])->assertSessionHasErrors('email');
         $this->actingAs($user)->post('/hr/employees', $form)->assertSessionHasNoErrors();
         $this->assertDatabaseHas('AtlasEmployee', ['employeeNo' => 'EMP-1', 'startDate' => '2026-11-20',
             'dateOfBirth' => '1994-06-15', 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
@@ -198,10 +201,94 @@ class AtlasAccessTest extends TestCase
             ->assertSessionHasNoErrors();
         $this->assertDatabaseHas('AtlasEmployee', ['id' => $employeeId, 'endDate' => '2026-11-21', 'created_by_id' => $user->id, 'created_at' => now()->toDateString()]);
 
+        $this->put('/hr/employees/'.$employeeId, [...$form, 'email' => ''])->assertSessionHasErrors('email');
         $this->put('/hr/employees/'.$employeeId, [...$form, 'endDate' => '19/11/2026'])
             ->assertSessionHasErrors('endDate');
         $this->put('/hr/employees/'.$employeeId, [...$form, 'startDate' => '2026-11-20'])
             ->assertSessionHasErrors('startDate');
+    }
+
+    public function test_terminating_an_employee_disables_login_existing_access_and_pending_invitations(): void
+    {
+        $admin = $this->seedEmployeeAdmin();
+        (require database_path('migrations/2026_11_04_183238_create_atlas_user_invitations_table.php'))->up();
+        DB::table('User')->insert(['id' => 'employee-login', 'name' => 'Employee Login', 'email' => 'employee-login@example.test',
+            'passwordHash' => password_hash('EmployeePassword123!', PASSWORD_BCRYPT), 'role' => 'CLERK', 'accountBookId' => 'company-own', 'active' => true]);
+        DB::table('AtlasCompanyMembership')->insert(['id' => 'employee-membership', 'userId' => 'employee-login', 'accountBookId' => 'company-own', 'role' => 'CLERK', 'active' => true]);
+        DB::table('AtlasEmployee')->insert(['id' => 'terminate-employee', 'accountBookId' => 'company-own', 'userId' => 'employee-login',
+            'employeeNo' => 'EMP-TERM', 'fullName' => 'Employee Login', 'email' => 'employee-login@example.test', 'employmentStatus' => 'ACTIVE']);
+        DB::table('AtlasUserInvitation')->insert(['userId' => 'employee-login', 'email' => 'employee-login@example.test',
+            'tokenHash' => hash('sha256', str_repeat('a', 64)), 'expiresAt' => now()->addDay(), 'createdAt' => now()]);
+        $employeeUser = User::query()->findOrFail('employee-login');
+        $this->actingAs($admin)->post('/hr/employees/terminate-employee/terminate')->assertSessionHasNoErrors()->assertRedirect('/modules/hr/employees');
+        $this->assertDatabaseHas('AtlasEmployee', ['id' => 'terminate-employee', 'employmentStatus' => 'TERMINATED', 'endDate' => now()->toDateString()]);
+        $this->assertDatabaseHas('User', ['id' => 'employee-login', 'active' => false]);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'employee-membership', 'active' => false]);
+        $this->assertDatabaseCount('AtlasUserInvitation', 0);
+        $this->actingAs($employeeUser)->get('/modules/travel/enquiries')->assertRedirect('/login');
+        $this->assertGuest();
+        $this->post('/login', ['email' => 'employee-login@example.test', 'password' => 'EmployeePassword123!'])->assertSessionHasErrors('email');
+        $this->assertGuest();
+        $this->post('/account/setup/'.str_repeat('a', 64), ['password' => 'NewEmployeePassword123!', 'password_confirmation' => 'NewEmployeePassword123!'])
+            ->assertSessionHasErrors('invitation');
+    }
+
+    public function test_marking_an_employee_inactive_in_the_form_disables_the_linked_login(): void
+    {
+        $admin = $this->seedEmployeeAdmin();
+        (require database_path('migrations/2026_11_04_183238_create_atlas_user_invitations_table.php'))->up();
+        $userId = (string) Str::uuid();
+        DB::table('User')->insert(['id' => $userId, 'name' => 'Linked Employee', 'email' => 'linked-employee@example.test',
+            'passwordHash' => 'unused', 'role' => 'CLERK', 'accountBookId' => 'company-own', 'active' => true]);
+        $form = ['employeeNo' => 'EMP-LINK', 'fullName' => 'Linked Employee', 'email' => 'linked-employee@example.test',
+            'employmentStatus' => 'ACTIVE', 'citizenship' => 'MY', 'branchId' => null, 'userId' => $userId];
+        $this->actingAs($admin)->post('/hr/employees', $form)->assertSessionHasNoErrors();
+        $id = DB::table('AtlasEmployee')->where('employeeNo', 'EMP-LINK')->value('id');
+        $inactive = [...$form, 'employmentStatus' => 'TERMINATED'];
+        $this->put('/hr/employees/'.$id, $inactive)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('User', ['id' => $userId, 'active' => false]);
+        $this->get('/hr/employees/'.$id.'/edit')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('employee.employmentStatus', 'TERMINATED')->where('userAccounts.0.id', $userId));
+        $this->put('/hr/employees/'.$id, $inactive)->assertSessionHasNoErrors();
+        $this->put('/hr/employees/'.$id, $form)->assertSessionHasErrors('employmentStatus');
+    }
+
+    public function test_employee_termination_rejects_unauthorized_cross_company_and_self_requests(): void
+    {
+        $admin = $this->seedEmployeeAdmin();
+        DB::table('AtlasEmployee')->insert(['id' => 'foreign-employee', 'accountBookId' => 'company-other', 'fullName' => 'Foreign', 'employmentStatus' => 'ACTIVE']);
+        $this->actingAs($admin)->post('/hr/employees/foreign-employee/terminate')->assertNotFound();
+        DB::table('AtlasEmployee')->insert(['id' => 'self-employee', 'accountBookId' => 'company-own', 'userId' => $admin->id, 'fullName' => 'Self', 'employmentStatus' => 'ACTIVE']);
+        $this->post('/hr/employees/self-employee/terminate')->assertSessionHasErrors('employee');
+        $this->assertDatabaseHas('User', ['id' => $admin->id, 'active' => true]);
+        DB::table('User')->where('id', $admin->id)->update(['role' => 'CLERK']);
+        $this->actingAs($admin->fresh())->post('/hr/employees/self-employee/terminate')->assertForbidden();
+    }
+
+    public function test_employee_codes_and_emails_are_unique_when_creating_updating_and_importing(): void
+    {
+        $user = $this->seedEmployeeAdmin();
+        $form = ['employeeNo' => 'EMP-1', 'fullName' => 'First Employee', 'email' => 'first@example.test',
+            'employmentStatus' => 'ACTIVE', 'citizenship' => 'MY', 'branchId' => null];
+        $this->actingAs($user)->post('/hr/employees', $form)->assertSessionHasNoErrors();
+        $id = DB::table('AtlasEmployee')->where('employeeNo', 'EMP-1')->value('id');
+        $this->put('/hr/employees/'.$id, $form)->assertSessionHasNoErrors();
+        $this->post('/hr/employees', [...$form, 'employeeNo' => ' emp-1 ', 'email' => 'different@example.test'])
+            ->assertSessionHasErrors('employeeNo');
+        $this->post('/hr/employees', [...$form, 'employeeNo' => 'EMP-2', 'email' => ' FIRST@example.test '])
+            ->assertSessionHasErrors('email');
+        $this->post('/hr/employees', [...$form, 'employeeNo' => 'EMP-2', 'email' => 'second@example.test'])
+            ->assertSessionHasNoErrors();
+        $secondId = DB::table('AtlasEmployee')->where('employeeNo', 'EMP-2')->value('id');
+        $this->put('/hr/employees/'.$secondId, $form)->assertSessionHasErrors('employeeNo');
+        $this->put('/hr/employees/'.$secondId, [...$form, 'employeeNo' => 'EMP-2'])->assertSessionHasErrors('email');
+        $this->post('/hr/employees/import', ['rows' => [[...$form, 'employeeNo' => 'EMP-3', 'email' => 'FIRST@example.test']]])
+            ->assertSessionHasErrors('rows.0.email');
+        $this->post('/hr/employees/import', ['rows' => [
+            [...$form, 'employeeNo' => 'EMP-3', 'email' => 'new@example.test'],
+            [...$form, 'employeeNo' => 'EMP-4', 'email' => 'NEW@example.test'],
+        ]])->assertSessionHasErrors('rows.1.email');
+        $this->assertDatabaseCount('AtlasEmployee', 2);
     }
 
     public function test_employee_import_accepts_form_values_and_links_company_records(): void
@@ -215,7 +302,7 @@ class AtlasAccessTest extends TestCase
                 ->where('employeeImportOptions.logins.0', 'Staff'));
 
         $this->actingAs($user)->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-1', 'fullName' => 'Amina Rehman', 'employmentStatus' => 'Active',
+            ['employeeNo' => 'EMP-1', 'fullName' => 'Amina Rehman', 'email' => 'employee@example.test', 'employmentStatus' => 'Active',
                 'branchCode' => 'HQ · Main Branch (HQ)', 'managerName' => 'Staff', 'userName' => 'Staff',
                 'citizenship' => 'MY', 'startDate' => '01/11/2026', 'dateOfBirth' => '15/06/1994', 'basicSalary' => '2500.50'],
         ]])->assertSessionHasNoErrors()->assertRedirect('/modules/hr/employees');
@@ -229,7 +316,7 @@ class AtlasAccessTest extends TestCase
                 ->where('employeeImportOptions.logins', []));
 
         $this->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-2', 'fullName' => 'Second employee', 'employmentStatus' => 'On leave',
+            ['employeeNo' => 'EMP-2', 'fullName' => 'Second employee', 'email' => 'second@example.test', 'employmentStatus' => 'On leave',
                 'branchCode' => 'Head office / no branch', 'managerName' => 'No manager selected',
                 'userName' => 'No login linked', 'citizenship' => 'MY'],
         ]])->assertSessionHasNoErrors();
@@ -242,14 +329,14 @@ class AtlasAccessTest extends TestCase
         $user = $this->seedEmployeeAdmin();
 
         $this->actingAs($user)->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'employmentStatus' => 'Active', 'citizenship' => 'MY'],
-            ['employeeNo' => 'emp-1', 'fullName' => 'Second', 'employmentStatus' => 'Terminated',
+            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'email' => 'employee@example.test', 'employmentStatus' => 'Active', 'citizenship' => 'MY'],
+            ['employeeNo' => 'emp-1', 'fullName' => 'Second', 'email' => 'employee@example.test', 'employmentStatus' => 'Terminated',
                 'citizenship' => 'MY', 'branchCode' => 'Missing branch', 'basicSalary' => 'not a number'],
         ]])->assertSessionHasErrors(['rows.1.basicSalary']);
 
         $this->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'employmentStatus' => 'Active', 'citizenship' => 'MY'],
-            ['employeeNo' => 'emp-1', 'fullName' => 'Second', 'employmentStatus' => 'Terminated',
+            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'email' => 'employee@example.test', 'employmentStatus' => 'Active', 'citizenship' => 'MY'],
+            ['employeeNo' => 'emp-1', 'fullName' => 'Second', 'email' => 'employee@example.test', 'employmentStatus' => 'Terminated',
                 'citizenship' => 'MY', 'branchCode' => 'Missing branch'],
         ]])->assertSessionHasErrors(['rows.1.employeeNo', 'rows.1.endDate', 'rows.1.branchCode']);
 
@@ -261,12 +348,12 @@ class AtlasAccessTest extends TestCase
         $user = $this->seedEmployeeAdmin();
 
         $this->actingAs($user)->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'employmentStatus' => 'Active',
+            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'email' => 'employee@example.test', 'employmentStatus' => 'Active',
                 'citizenship' => 'MY', 'startDate' => '31/02/2026', 'dateOfBirth' => 'not a date'],
         ]])->assertSessionHasErrors(['rows.0.startDate', 'rows.0.dateOfBirth']);
 
         $this->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'employmentStatus' => 'Terminated',
+            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'email' => 'employee@example.test', 'employmentStatus' => 'Terminated',
                 'citizenship' => 'MY', 'startDate' => '20/11/2026', 'endDate' => '19/11/2026'],
         ]])->assertSessionHasErrors(['rows.0.endDate']);
         $this->assertDatabaseCount('AtlasEmployee', 0);
@@ -277,9 +364,9 @@ class AtlasAccessTest extends TestCase
         $user = $this->seedEmployeeAdmin();
 
         $this->actingAs($user)->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'employmentStatus' => 'Active',
+            ['employeeNo' => 'EMP-1', 'fullName' => 'First', 'email' => 'employee@example.test', 'employmentStatus' => 'Active',
                 'citizenship' => 'MY', 'passportNumber' => 'A1234567', 'identityNumber' => 'ID123', 'taxNumber' => 'TIN123'],
-            ['employeeNo' => ' emp-1 ', 'fullName' => 'Second', 'employmentStatus' => 'Active',
+            ['employeeNo' => ' emp-1 ', 'fullName' => 'Second', 'email' => 'employee@example.test', 'employmentStatus' => 'Active',
                 'citizenship' => 'MY', 'passportNumber' => ' a1234567 ', 'identityNumber' => ' id123 ', 'taxNumber' => ' tin123 '],
         ]])->assertSessionHasErrors([
             'rows.1.employeeNo' => 'Employee ID is repeated in record 1.',
@@ -290,10 +377,10 @@ class AtlasAccessTest extends TestCase
         $this->assertDatabaseCount('AtlasEmployee', 0);
 
         DB::table('AtlasEmployee')->insert(['id' => 'existing-employee', 'accountBookId' => 'company-own',
-            'employeeNo' => 'EMP-1', 'fullName' => 'Existing', 'employmentStatus' => 'ACTIVE',
+            'employeeNo' => 'EMP-1', 'fullName' => 'Existing', 'email' => 'employee@example.test', 'employmentStatus' => 'ACTIVE',
             'passportNumber' => 'A1234567', 'identityNumber' => 'ID123', 'taxNumber' => 'TIN123', 'updatedAt' => now()]);
         $this->post('/hr/employees/import', ['rows' => [
-            ['employeeNo' => 'emp-1', 'fullName' => 'Another', 'employmentStatus' => 'Active',
+            ['employeeNo' => 'emp-1', 'fullName' => 'Another', 'email' => 'employee@example.test', 'employmentStatus' => 'Active',
                 'citizenship' => 'MY', 'passportNumber' => 'a1234567', 'identityNumber' => 'id123', 'taxNumber' => 'tin123'],
         ]])->assertSessionHasErrors([
             'rows.0.employeeNo' => 'This employee ID already exists in your company.',
@@ -922,6 +1009,7 @@ class AtlasAccessTest extends TestCase
             $table->string('accountBookId');
             $table->string('userId')->nullable();
             $table->string('fullName');
+            $table->string('email')->nullable();
             $table->string('employmentStatus');
         });
         Schema::create('TravelCompanyProfile', function (Blueprint $table): void {

@@ -4,7 +4,7 @@ import FormPopup from '../../Components/FormPopup.vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import { confirmAction } from '../../confirmAction';
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 type Party = { id: string; code: string; name: string; email: string | null; phone: string | null; taxId: string | null; currency: string; outstanding: string; active: boolean; city?: string | null; state?: string | null; country?: string | null; identificationType?: string | null };
 type Filters = { search: string; status: string; customerType: string; taxRegistered: boolean };
@@ -25,6 +25,7 @@ type SupplierForm = {
 };
 const props = defineProps<{ kind: 'customers' | 'suppliers'; title: string; rows: { data: Party[]; prev_page_url: string | null; next_page_url: string | null; total: number }; filters: Filters }>();
 const filters = reactive<Filters>({ ...props.filters });
+watch(() => props.filters, (value) => { Object.assign(filters, value); });
 const customerForm = useForm<CustomerForm>({
     code: '', name: '', email: '', phone: '', phone2: '', fax: '', website: '', emailCc: '', taxId: '', brn: '',
     identificationType: '', identificationNumber: '', customerType: 'BUSINESS', description: '', defaultPaymentTerm: '',
@@ -219,6 +220,7 @@ function money(amount: string): string {
                     <label class="text-xs font-medium text-slate-700" :class="kind === 'customers' ? 'md:col-span-2' : 'md:col-span-3'">Status<select v-model="filters.status" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm"><option value="active">Active</option><option value="all">All statuses</option><option value="archived">Archived</option></select></label>
                     <label class="text-xs font-medium text-slate-700" :class="kind === 'customers' ? 'md:col-span-5' : 'md:col-span-7'">Search<input v-model="filters.search" placeholder="Search code, name, phone, email, city…" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"></label>
                     <button class="self-end rounded-md bg-atlas-600 px-5 py-2 text-sm font-semibold text-white hover:bg-atlas-700 md:col-span-2">Search</button>
+                    <button v-if="filters.search || props.filters.search" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="filters.search = ''; retrieve()">Clear</button>
                     <label class="inline-flex items-center gap-2 text-xs text-slate-700 md:col-span-12"><input v-model="filters.taxRegistered" type="checkbox" class="size-4 rounded border-slate-300 text-atlas-600" @change="retrieve">Tax registered only</label>
                 </form>
             </section>

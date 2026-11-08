@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ActionIcon from '../../Components/ActionIcon.vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import type { SharedPageProps } from '../../types';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
@@ -14,6 +14,7 @@ const props = withDefaults(defineProps<{ section: 'users' | 'roles' | 'permissio
 const title = computed(() => props.section.charAt(0).toUpperCase() + props.section.slice(1));
 const singular = computed(() => props.section === 'users' ? 'user' : props.section === 'roles' ? 'role' : 'permission');
 const search = ref(props.search);
+watch(() => props.search, (search) => { search.value = search; });
 const page = usePage<SharedPageProps>();
 const canManage = computed(() => props.canManage ?? page.props.atlas.permissions?.includes(`users.${props.section}.manage`) ?? false);
 const sections = computed(() => ['users', 'roles', 'permissions'].filter(section => page.props.atlas.permissions?.some(permission => permission === `users.${section}.view` || permission === `users.${section}.manage`)));
@@ -28,7 +29,8 @@ const sections = computed(() => ['users', 'roles', 'permissions'].filter(section
         <nav class="mb-5 flex gap-2" aria-label="User administration"><Link v-for="item in sections" :key="item" :href="`/users/${item}`" class="rounded-lg px-4 py-2 text-sm font-semibold capitalize" :class="section === item ? 'bg-atlas-100 text-atlas-800' : 'text-slate-500 hover:bg-slate-100'">{{ item }}</Link></nav>
         <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <form class="flex flex-wrap items-center gap-3 border-b border-slate-200 p-5" @submit.prevent="router.get(`/users/${section}`, { search }, { preserveState: true, replace: true })">
-                <label for="access-search" class="sr-only">Search {{ title }}</label><input id="access-search" v-model="search" type="search" maxlength="100" :placeholder="`Search ${section}…`" class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm sm:max-w-sm"><button class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Search</button><p class="ml-auto text-xs text-slate-500">{{ records.total }} records</p>
+                <label for="access-search" class="sr-only">Search {{ title }}</label><input id="access-search" v-model="search" type="search" maxlength="100" :placeholder="`Search ${section}…`" class="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm sm:max-w-sm"><button class="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Search</button>
+                <button v-if="search || props.search" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="search = ''; router.get(`/users/${section}`, { search: '' }, { preserveState: true, replace: true })">Clear</button><p class="ml-auto text-xs text-slate-500">{{ records.total }} records</p>
             </form>
             <div class="overflow-x-auto"><table class="min-w-full text-left text-sm">
                 <thead class="bg-slate-50 text-slate-500"><tr><th class="px-5 py-3">Name</th><th class="px-5 py-3">{{ section === 'users' ? 'Email' : 'Key' }}</th><th class="px-5 py-3">{{ section === 'users' ? 'Role' : section === 'roles' ? 'Permissions' : 'Roles' }}</th><th v-if="section !== 'permissions'" class="px-5 py-3">{{ section === 'users' ? 'Status' : 'Users' }}</th><th class="px-5 py-3">Action</th></tr></thead>

@@ -101,7 +101,7 @@ final class RecordAccess
             'assistant.messages.store', 'assistant.messages.attachments.store', 'assistant.messages.process',
             'assistant.proposals.update', 'assistant.proposals.claim-options', 'assistant.proposals.payroll-options', 'assistant.proposals.attachments.store', 'assistant.proposals.leave-options',
             'assistant.proposals.approve', 'assistant.proposals.reject',
-            'administration.users.index', 'administration.users.show', 'company.switch', 'company.logo', 'profile.photo', 'finance.overview', 'finance.documents.show', 'finance.invoices.pdf',
+            'administration.users.index', 'administration.users.show', 'company.switch', 'company.logo', 'profile.photo', 'profile.edit', 'profile.update', 'finance.overview', 'finance.documents.show', 'finance.invoices.pdf',
             'travel.invoices.index', 'travel.invoices.show', 'travel.invoices.pdf', 'travel.invoices.email',
             'travel.payments', 'travel.payments.receipts', 'travel.payments.proof',
             'travel.whatsapp', 'travel.whatsapp.show', 'travel.whatsapp.send', 'travel.whatsapp.quote',

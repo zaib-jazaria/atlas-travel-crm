@@ -85,9 +85,9 @@ class UserAdministrationController extends Controller
 
     public function create(Request $request): Response
     {
-        AdministrationAccess::authorize($request, 'users.users.manage');
+        $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
 
-        return $this->form(null);
+        return $this->form(null, $companyId);
     }
 
     public function edit(Request $request, string $user): Response
@@ -107,9 +107,12 @@ class UserAdministrationController extends Controller
         return $this->save($request, $user);
     }
 
-    private function form(?User $user): Response
+    private function form(?User $user, ?string $companyId = null): Response
     {
         return Inertia::render('Settings/AccessForm', ['section' => 'users',
+            'employees' => $user ? [] : DB::table('AtlasEmployee')->where('accountBookId', $companyId)
+                ->whereNull('userId')->whereIn('employmentStatus', ['ACTIVE', 'ON_LEAVE'])
+                ->orderBy('employeeNo')->get(['id', 'employeeNo', 'fullName', 'email']),
             'record' => $user?->only(['id', 'name', 'email', 'role_id', 'active']),
             'roles' => Role::query()->orderBy('display_name')->get(['id', 'name', 'display_name']), 'permissions' => []]);
     }
@@ -118,9 +121,16 @@ class UserAdministrationController extends Controller
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
         $existing = $id ? User::query()->where('accountBookId', $companyId)->findOrFail($id) : null;
+        $employee = null;
+        if (! $existing) {
+            $request->validate(['employee_id' => ['required', 'string', Rule::exists('AtlasEmployee', 'id')
+                ->where('accountBookId', $companyId)->whereNull('userId')->whereIn('employmentStatus', ['ACTIVE', 'ON_LEAVE'])]]);
+            $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $request->input('employee_id'))->firstOrFail();
+            $request->merge(['name' => $employee->fullName, 'email' => $employee->email]);
+        }
         $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
+            'name' => ['required', 'string', 'max:160'],
             'email' => ['required', 'email', 'max:255', Rule::unique('User', 'email')->ignore($id)],
             'role_id' => ['required', 'integer', Rule::exists('roles', 'id')],
             'active' => [$existing ? 'required' : 'exclude', 'boolean'],
@@ -129,12 +139,22 @@ class UserAdministrationController extends Controller
         if (! $existing) {
             $data['active'] = false;
         }
+        if ($existing && $data['active'] && DB::table('AtlasEmployee')->where('userId', $existing->id)->where('employmentStatus', 'TERMINATED')->exists()) {
+            throw ValidationException::withMessages(['active' => 'This user is linked to an inactive employee and cannot be enabled.']);
+        }
         $role = Role::query()->findOrFail($data['role_id']);
         if ($id === $request->user()->id && (! $data['active'] || ! $role->hasPermission('users.users.manage'))) {
             throw ValidationException::withMessages(['role_id' => 'Keep your own account active with permission to manage users.']);
         }
-        DB::transaction(function () use ($companyId, $existing, $data, $role, $request): void {
+        DB::transaction(function () use ($companyId, $existing, $data, $role, $request, $employee): void {
             DB::table('AccountBook')->where('id', $companyId)->lockForUpdate()->firstOrFail();
+            if ($employee) {
+                $selectedEmployee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employee->id)->lockForUpdate()->firstOrFail();
+                if ($selectedEmployee->userId !== null || ! in_array($selectedEmployee->employmentStatus, ['ACTIVE', 'ON_LEAVE'], true)
+                    || $selectedEmployee->fullName !== $employee->fullName || $selectedEmployee->email !== $employee->email) {
+                    throw ValidationException::withMessages(['employee_id' => 'The employee record changed. Please select the employee again.']);
+                }
+            }
             $user = $existing ?? new User;
             $user->id = $existing?->id ?? (string) Str::uuid();
             $user->name = trim($data['name']);
@@ -149,6 +169,9 @@ class UserAdministrationController extends Controller
                 $user->passwordHash = Hash::make($data['password']);
             }
             $user->save();
+            if ($employee) {
+                DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employee->id)->update(['userId' => $user->id]);
+            }
             $membership = DB::table('AtlasCompanyMembership')->where('userId', $user->id)->where('accountBookId', $companyId)->first(['id']);
             $values = ['role' => AccessPermissions::legacyRole($role->name), 'active' => $data['active']];
             if ($membership) {

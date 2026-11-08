@@ -29,6 +29,7 @@ const fields = [
     { key: 'passportNumber', label: 'Passport number' },
     { key: 'oldIdentityNumber', label: 'Old identity number' },
     { key: 'dateOfBirth', label: 'Date of birth' },
+    { key: 'email', label: 'Email *' },
 ] as const;
 
 const open = ref(false);
@@ -38,7 +39,7 @@ const uploading = ref(false);
 
 function downloadTemplate(): Promise<void> {
     return downloadXlsxTemplate(fields.map((field) => field.label), 'employee-bulk-upload-template.xlsx', { 1: '@', 5: 'dd/mm/yyyy', 6: 'dd/mm/yyyy', 22: 'dd/mm/yyyy' }, {
-        3: ['Active', 'On leave', 'Terminated'],
+        3: ['Active', 'Inactive'],
         4: ['Head office / no branch', ...props.options.branches],
         9: ['No manager selected', ...props.options.managers],
         10: ['No login linked', ...props.options.logins],

@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -13,7 +14,14 @@ class EnsureAtlasCompany
     {
         $user = $request->user();
 
-        abort_unless($user !== null && $user->active, 403);
+        abort_unless($user !== null, 403);
+        if (! DB::table('User')->where('id', $user->id)->where('active', true)->exists()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect()->route('login');
+        }
 
         $memberships = DB::table('AtlasCompanyMembership')
             ->where('userId', $user->id)

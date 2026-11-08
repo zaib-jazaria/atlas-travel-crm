@@ -20,6 +20,7 @@ const selectedIds = ref<string[]>([]);
 const expanded = ref('');
 const reversing = ref('');
 const filters = reactive({ ...props.filters });
+watch(() => props.filters, (value) => { Object.assign(filters, value); });
 const form = useForm({ date: new Date().toISOString().slice(0, 10), description: '', reference: '', branchId: '', documentNumber: '', lines: [{ accountId: '', debit: '0.00', credit: '0.00', description: '' }, { accountId: '', debit: '0.00', credit: '0.00', description: '' }] });
 const importForm = useForm<{ file: File | null }>({ file: null });
 const reversal = useForm({ date: new Date().toISOString().slice(0, 10), reason: '' });
@@ -172,6 +173,7 @@ function printEntries(selectedOnly = false): void {
                     <label class="text-xs font-medium text-slate-600">Doc. No.
                         <input v-model="filters.documentNumber" type="search" placeholder="Search journal number" class="mt-1 block h-10 w-full rounded-lg border-slate-300 text-sm">
                     </label>
+                    <button v-if="filters.documentNumber || props.filters.documentNumber" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="filters.documentNumber = ''; retrieve()">Clear</button>
                     <label class="text-xs font-medium text-slate-600">Sort by
                         <select v-model="filters.sortBy" class="mt-1 block h-10 w-full rounded-lg border-slate-300 bg-white text-sm"><option value="date">Date</option><option value="number">Journal number</option><option value="amount">Amount</option></select>
                     </label>

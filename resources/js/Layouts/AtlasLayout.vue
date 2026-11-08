@@ -460,24 +460,27 @@ function switchCompany(event: Event) {
                     </div>
                     </Transition>
                 </div>
+                <Link href="/logout" method="post" as="button" class="flex w-full shrink-0 cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium text-slate-700 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500">
+                    <span class="grid size-6 place-items-center" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="size-[18px]"><path d="M9 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4M14 8l4 4-4 4m-6-4h13"/></svg></span>
+                    <span>Sign out</span>
+                </Link>
             </nav>
 
             <div class="mt-5 flex items-center justify-between border-t border-slate-200 pt-4 lg:mt-auto">
-                <div class="flex min-w-0 items-center gap-3">
+                <Link href="/profile" aria-label="Open my profile" title="My profile" class="flex min-w-0 items-center gap-3 rounded-lg outline-none hover:text-atlas-700 focus-visible:ring-2 focus-visible:ring-atlas-500">
                     <img v-if="page.props.auth.user?.photoUrl && !profilePhotoFailed" :src="page.props.auth.user.photoUrl" alt="" class="size-9 rounded-full object-cover" @error="profilePhotoFailed = true">
                     <span v-else class="grid size-9 place-items-center rounded-full bg-slate-100 text-sm font-semibold">{{ page.props.auth.user?.name?.slice(0, 1) }}</span>
                     <span class="min-w-0">
                         <span class="block truncate text-sm font-medium">{{ page.props.auth.user?.name }}</span>
-                        <span class="block truncate text-xs text-slate-500">{{ page.props.atlas.roleLabel ?? page.props.atlas.role }}</span>
+                        <span class="block truncate text-xs text-slate-500">My profile · {{ page.props.atlas.roleLabel ?? page.props.atlas.role }}</span>
                     </span>
-                </div>
-                <Link href="/logout" method="post" as="button" class="rounded-lg px-2 py-2 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900">Sign out</Link>
+                </Link>
             </div>
         </aside>
 
         <main class="min-w-0 flex-1 lg:ml-[230px]" :class="props.fullScreen ? 'flex h-dvh flex-col overflow-hidden' : ''">
             <div class="sticky top-0 z-20 flex h-[62px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-7">
-                <div class="flex items-center gap-2 text-xs"><Link href="/dashboard" class="text-slate-500 hover:text-atlas-700" aria-label="MyAtlas dashboard"><BrandLogo class="w-[58px]" /></Link><span class="text-slate-300">›</span><span class="font-medium text-slate-800">{{ currentPath === '/dashboard' ? 'Overview' : currentPath.split('/').filter(Boolean).at(-1)?.replaceAll('-', ' ') }}</span></div>
+                <Link href="/dashboard" class="text-slate-500 hover:text-atlas-700" aria-label="MyAtlas dashboard"><BrandLogo class="w-[58px]" /></Link>
                 <div class="flex items-center gap-3">
                     <div v-if="page.props.auth.user" class="flex shrink-0 items-center gap-2">
                         <template v-if="attendanceClock?.employeeName">

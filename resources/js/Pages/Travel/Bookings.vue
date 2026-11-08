@@ -87,6 +87,7 @@ onUnmounted(() => {
 });
 
 const query = ref(props.search);
+watch(() => props.search, (search) => { query.value = search; });
 const acceptanceLink = ref('');
 const copied = ref(false);
 const sendDialogOpen = ref(false);
@@ -470,6 +471,7 @@ function closeAcceptedQuote() {
                 <label for="booking-search" class="sr-only">Search bookings and quotations</label>
                 <input id="booking-search" v-model="query" type="search" maxlength="100" placeholder="Search bookings and quotations" class="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm sm:max-w-sm">
                 <button class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Search</button>
+                <button v-if="query || props.search" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="query = ''; searchBookings()">Clear</button>
             </form>
 
             <div class="overflow-x-auto">

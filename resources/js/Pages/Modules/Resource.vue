@@ -3,7 +3,7 @@ import { usePermissionCheck } from '../../permissionCheck';
 
 const hasPermission = usePermissionCheck();
 import ActionIcon from '../../Components/ActionIcon.vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import AtlasLayout from '../../Layouts/AtlasLayout.vue';
 import TravelFormDialog from '../../Components/Travel/TravelFormDialog.vue';
@@ -51,13 +51,14 @@ const props = defineProps<{
 }>();
 
 const query = ref(props.search);
+watch(() => props.search, (search) => { query.value = search; });
 const attendanceFilters = ref({ ...props.attendanceFilters });
 const employeeRegister = props.module === 'hr' && props.resource === 'employees';
 const enquiryUploadOpen = ref(false);
 const enquiryUploadFile = ref<File | null>(null);
 const enquiryUploadErrors = ref<string[]>([]);
 const enquiryUploadChecking = ref(false);
-type ListingAction = { kind: 'decision' | 'attendance' | 'delete' | 'void'; id: string; label: string; decision?: 'APPROVED' | 'REJECTED' | 'RETURNED' };
+type ListingAction = { kind: 'decision' | 'attendance' | 'delete' | 'void' | 'terminate'; id: string; label: string; decision?: 'APPROVED' | 'REJECTED' | 'RETURNED' };
 const pendingAction = ref<ListingAction | null>(null);
 const actionReason = ref('');
 const actionError = ref('');
@@ -92,7 +93,9 @@ function confirmAction(): void {
         onError: (errors: Record<string, string>) => { actionError.value = Object.values(errors).join(' ') || 'The action could not be completed.'; },
         onFinish: () => { actionBusy.value = false; },
     };
-    if (action.kind === 'delete') {
+    if (action.kind === 'terminate') {
+        router.post(`/hr/employees/${action.id}/terminate`, {}, options);
+    } else if (action.kind === 'delete') {
         router.delete(`/hr/${props.resource}/${action.id}`, options);
     } else if (action.kind === 'void') {
         router.post(`/finance/invoices/${action.id}/void`, { reason: actionReason.value.trim() }, options);
@@ -222,6 +225,7 @@ function titleCase(value: string): string {
 }
 
 function display(value: unknown, column?: string): string {
+    if (employeeRegister && column === 'employmentStatus') return value === 'TERMINATED' ? 'Inactive' : 'Active';
     if (value === null || value === undefined || value === '') return '—';
     if ((column === 'requestedTravelDate' || column === 'created_at' || (props.module === 'travel' && props.resource === 'departures' && ['departureDate', 'returnDate'].includes(column ?? '')) || (employeeRegister && ['startDate', 'endDate', 'dateOfBirth'].includes(column ?? ''))
         || (props.module === 'hr' && ['leave', 'claims'].includes(props.resource) && ['startDate', 'endDate', 'claimDate', 'createdAt'].includes(column ?? '')))
@@ -302,6 +306,13 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
             <Link :href="`/modules/${module}/${resource}`" class="font-semibold text-atlas-700 hover:underline">Show all records</Link>
         </div>
 
+        <form v-if="resource !== 'attendance'" class="mb-5 flex max-w-lg gap-2" @submit.prevent="submitSearch">
+            <label for="resource-search" class="sr-only">Search {{ title }}</label>
+            <input id="resource-search" v-model="query" type="search" placeholder="Search this list" class="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:border-atlas-500 focus:outline-none">
+            <button type="submit" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium hover:border-atlas-500">Search</button>
+            <button v-if="query || search" type="button" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium hover:border-atlas-500" @click="query = ''; submitSearch()">Clear</button>
+        </form>
+
         <section v-if="employeeRegister" class="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Employee pages">
                 <Link href="/modules/hr/employees" class="shrink-0 border-b-2 border-atlas-500 px-4 py-3 text-sm font-semibold text-atlas-600">Employee register</Link>
@@ -316,8 +327,8 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                 </div>
                 <div v-if="rows.total === 0" class="flex min-h-40 flex-col items-center justify-center rounded-b-lg border border-t-0 border-slate-200 px-5 py-8 text-center">
                     <span class="mb-2 grid size-9 place-items-center rounded-lg bg-emerald-50 text-lg text-emerald-800" aria-hidden="true">✈</span>
-                    <p class="text-xs font-semibold text-slate-800">No records yet</p>
-                    <p class="mt-1 text-xs text-slate-500">Add the first record to set up this company.</p>
+                    <p class="text-xs font-semibold text-slate-800">{{ search ? 'No employees match your search' : 'No records yet' }}</p>
+                    <p class="mt-1 text-xs text-slate-500">{{ search ? 'Change or clear the search above to see employees.' : 'Add the first record to set up this company.' }}</p>
                 </div>
                 <div v-else class="mt-4">
                     <p class="mb-3 text-sm text-slate-500">{{ rows.total.toLocaleString() }} employees in this company</p>
@@ -325,11 +336,7 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
             </div>
         </section>
 
-        <form v-if="resource !== 'attendance' && (!employeeRegister || rows.total > 0)" class="mb-5 flex max-w-lg gap-2" @submit.prevent="submitSearch">
-            <label for="resource-search" class="sr-only">Search {{ title }}</label>
-            <input id="resource-search" v-model="query" type="search" placeholder="Search this list" class="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:border-atlas-500 focus:outline-none">
-            <button type="submit" class="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium hover:border-atlas-500">Search</button>
-        </form>
+
 
         <section v-if="module === 'hr' && resource === 'attendance'" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
             <h2 class="mb-3 text-sm font-semibold text-slate-900">Filter data</h2>
@@ -386,11 +393,11 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
                     <thead class="bg-slate-50 text-slate-600">
-                        <tr><th v-for="column in columns" :key="column" scope="col" class="whitespace-nowrap px-5 py-3 font-semibold">{{ column === 'requestedTravelDate' ? 'Preferred travel date' : titleCase(column) }}</th><th v-if="resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request')" scope="col" class="px-5 py-3 font-semibold">{{ module === 'hr' && resource === 'attendance' ? 'Review' : 'Action' }}</th></tr>
+                        <tr><th v-for="column in columns" :key="column" scope="col" class="whitespace-nowrap px-5 py-3 font-semibold">{{ employeeRegister && column === 'employmentStatus' ? 'Status' : column === 'requestedTravelDate' ? 'Preferred travel date' : titleCase(column) }}</th><th v-if="resource === 'enquiries' || canManageBranches || resource === 'packages' || resource === 'departures' || canEditTraveler || canCreateBooking || canManageWhatsAppLines || canManageEmployees || module === 'finance' || resource === 'leave' || resource === 'claims' || (module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request')" scope="col" class="px-5 py-3 font-semibold">{{ module === 'hr' && resource === 'attendance' ? 'Review' : 'Action' }}</th></tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <tr v-for="row in rows.data" :key="String(row.id)" class="hover:bg-slate-50">
-                            <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column], column)"><span v-if="column === 'status'" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="statusClass(row[column])">{{ display(row[column], column) }}</span><template v-else>{{ display(row[column], column) }}</template></td>
+                            <td v-for="column in columns" :key="column" class="max-w-xs truncate px-5 py-4 text-slate-800" :title="display(row[column], column)"><span v-if="column === 'status' || (employeeRegister && column === 'employmentStatus')" class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset" :class="employeeRegister && column === 'employmentStatus' ? (row[column] === 'TERMINATED' ? 'bg-slate-100 text-slate-600 ring-slate-200' : 'bg-emerald-50 text-emerald-700 ring-emerald-200') : statusClass(row[column])">{{ display(row[column], column) }}</span><template v-else>{{ display(row[column], column) }}</template></td>
                             <td v-if="resource === 'enquiries'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/enquiries/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
                             <td v-if="canManageBranches" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/branches/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
                             <td v-if="resource === 'packages'" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/packages/${row.id}/details`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><Link v-if="canManagePackages" :href="`/travel/packages/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
@@ -398,7 +405,7 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
                             <td v-if="canEditTraveler" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/travellers/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
                             <td v-if="canCreateBooking" class="whitespace-nowrap px-5 py-4"><Link :href="`/travel/bookings/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><Link v-if="row.status === 'CONFIRMED'" :href="`/travel/bookings/${row.id}/passengers`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Passengers" title="Passengers"><ActionIcon name="people" /></Link></td>
                             <td v-if="canManageWhatsAppLines" class="whitespace-nowrap px-5 py-4"><Link :href="`/settings/whatsapp-lines/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
-                            <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link></td>
+                            <td v-if="canManageEmployees" class="whitespace-nowrap px-5 py-4"><Link :href="`/hr/employees/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><button v-if="row.employmentStatus !== 'TERMINATED'" type="button" title="Terminate employee" aria-label="Terminate employee" class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500" @click="openAction({ kind: 'terminate', id: String(row.id), label: `Terminate ${String(row.fullName)}` })"><ActionIcon name="pause" /></button></td>
                             <td v-if="module === 'finance'" class="whitespace-nowrap px-5 py-4"><Link :href="`/finance/${resource}/${row.id}`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Details" title="Details"><ActionIcon name="view" /></Link><template v-if="resource === 'invoices'"><Link v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" :href="`/finance/invoices/${row.id}/edit`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Edit" title="Edit"><ActionIcon name="edit" /></Link><a :href="`/finance/invoices/${row.id}/pdf`" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700" aria-label="Print PDF" title="Print PDF"><ActionIcon name="download" /></a><button v-if="row.status === 'ISSUED' && row.einvoiceStatus === 'NOT_SUBMITTED' && Number(row.paid ?? 0) === 0" type="button" @click="voidInvoice(row)" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700" aria-label="Void" title="Void"><ActionIcon name="reject" /></button></template></td>
                             <td v-if="module === 'hr' && ['leave', 'claims'].includes(resource)" class="whitespace-nowrap px-5 py-4"><div class="flex items-center gap-1.5"><Link v-if="canEditIds.includes(String(row.id))" :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`Edit ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Edit" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="edit" /></Link><Link v-else :href="`/hr/${resource}/${row.id}/edit`" :aria-label="`View ${resource === 'leave' ? 'leave request' : 'claim'}`" title="View" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="view" /></Link><template v-if="canDecideIds.includes(String(row.id))"><button v-if="hasPermission(`hr.${resource}.approve`)" type="button" :aria-label="`Approve ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Approve" @click="decide(row, 'APPROVED')" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700"><ActionIcon name="approve" /></button><button v-if="hasPermission(`hr.${resource}.reject`)" type="button" :aria-label="`Reject ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Reject" @click="decide(row, 'REJECTED')" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="reject" /></button><button v-if="hasPermission(`hr.${resource}.return`)" type="button" :aria-label="`Return ${resource === 'leave' ? 'leave request' : 'claim'} for changes`" title="Return for changes" @click="decide(row, 'RETURNED')" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-slate-600 hover:bg-atlas-50 hover:text-atlas-700"><ActionIcon name="return" /></button></template><button v-if="canDeleteIds.includes(String(row.id))" type="button" :aria-label="`Delete ${resource === 'leave' ? 'leave request' : 'claim'}`" title="Delete draft request" @click="openAction({ kind: 'delete', id: String(row.id), label: `Delete this ${resource === 'leave' ? 'leave request' : 'claim'}` })" class="inline-flex cursor-pointer size-8 shrink-0 items-center justify-center rounded-lg align-middle transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-atlas-500 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 text-rose-600 hover:bg-rose-50 hover:text-rose-700"><ActionIcon name="delete" /></button></div></td>
                             <td v-if="module === 'hr' && resource === 'attendance' && attendanceView === 'ot-request'" class="whitespace-nowrap px-5 py-4"><div v-if="canDecideAttendanceIds.includes(String(row.id))" class="flex items-center gap-1.5"><button v-if="hasPermission('hr.attendance.approve')" type="button" title="Approve long session for payroll" aria-label="Approve long attendance session for payroll" @click="decideAttendance(row, 'APPROVED')" class="inline-flex cursor-pointer size-8 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50"><ActionIcon name="approve" /></button><button v-if="hasPermission('hr.attendance.reject')" type="button" title="Reject long session" aria-label="Reject long attendance session" @click="decideAttendance(row, 'REJECTED')" class="inline-flex cursor-pointer size-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"><ActionIcon name="reject" /></button></div><span v-else class="text-xs text-slate-400">Payroll ready</span></td>
@@ -444,15 +451,16 @@ function decideAttendance(row: Record<string, unknown>, decision: 'APPROVED' | '
         </TravelFormDialog>
         <TravelFormDialog v-if="pendingAction" :title="pendingAction.label" :busy="actionBusy" compact @close="closeAction">
             <form class="mx-auto max-w-lg space-y-5" @submit.prevent="confirmAction">
+                <p v-if="pendingAction.kind === 'terminate'" class="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">This employee will become inactive. Their linked user account will be disabled, blocking login and access. Pending invitations will be revoked.</p>
                 <p v-if="pendingAction.kind === 'void'" class="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Voiding an invoice creates a reversing ledger entry.</p>
-                <label v-if="pendingAction.kind !== 'delete' && pendingAction.decision !== 'APPROVED'" class="block text-sm font-medium text-slate-700">
+                <label v-if="!['delete', 'terminate'].includes(pendingAction.kind) && pendingAction.decision !== 'APPROVED'" class="block text-sm font-medium text-slate-700">
                     Reason{{ actionRequiresReason ? ' *' : ' (optional)' }}
                     <textarea v-model="actionReason" :required="actionRequiresReason" rows="3" maxlength="5000" class="mt-2 block w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:border-atlas-500 focus:outline-none" placeholder="Enter a reason" />
                 </label>
                 <p v-if="actionError" role="alert" class="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{{ actionError }}</p>
                 <div class="flex justify-end gap-3">
                     <button type="button" :disabled="actionBusy" class="cursor-pointer rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50" @click="closeAction">Cancel</button>
-                    <button type="submit" :disabled="actionBusy" class="cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50" :class="pendingAction.decision === 'REJECTED' || ['delete', 'void'].includes(pendingAction.kind) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-atlas-600 hover:bg-atlas-700'">{{ actionBusy ? 'Saving…' : 'Confirm' }}</button>
+                    <button type="submit" :disabled="actionBusy" class="cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50" :class="pendingAction.decision === 'REJECTED' || ['delete', 'void', 'terminate'].includes(pendingAction.kind) ? 'bg-rose-600 hover:bg-rose-700' : 'bg-atlas-600 hover:bg-atlas-700'">{{ actionBusy ? 'Saving…' : 'Confirm' }}</button>
                 </div>
             </form>
         </TravelFormDialog>

@@ -131,6 +131,7 @@ function initials(conversation: Conversation): string {
                             <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" class="size-4 shrink-0 text-slate-400"><circle cx="8.7" cy="8.7" r="5.7" stroke="currentColor" stroke-width="1.5"/><path d="m13 13 4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
                             <input v-model="search" type="search" placeholder="Search conversations" class="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:ring-0">
                         </label>
+                        <button v-if="search" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" @click="search = ''">Clear</button>
                         <div class="mt-3 flex gap-1 overflow-x-auto pb-1">
                             <button v-for="filter in [{ id: 'ALL', label: 'All' }, { id: 'OPEN', label: 'Open' }, { id: 'UNASSIGNED', label: 'Unassigned' }, { id: 'CLOSED', label: 'Closed' }]" :key="filter.id" type="button" :class="activeFilter === filter.id ? 'bg-atlas-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'" class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition" @click="activeFilter = filter.id as 'ALL' | 'OPEN' | 'UNASSIGNED' | 'CLOSED'">{{ filter.label }}</button>
                         </div>

@@ -48,6 +48,7 @@ use App\Http\Controllers\PassengerController;
 use App\Http\Controllers\PayrollComplianceController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PermissionAdministrationController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QuoteAcceptanceController;
 use App\Http\Controllers\ResourceController;
 use App\Http\Controllers\RoleAdministrationController;
@@ -94,6 +95,8 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
     Route::middleware(['atlas.company', 'atlas.permissions'])->group(function (): void {
         Route::get('/company/logo', [CompanyProfileSettingsController::class, 'logo'])->name('company.logo');
+        Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+        Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
         Route::get('/profile/photo', [UserAdministrationController::class, 'photo'])->name('profile.photo');
         Route::prefix('users')->name('administration.')->group(function (): void {
             Route::resource('users', UserAdministrationController::class)->only(['index', 'show', 'create', 'store', 'edit', 'update']);
@@ -220,6 +223,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/hr/employees/import', [EmployeeImportController::class, 'index'])->name('employees.import');
         Route::post('/hr/employees/import', [EmployeeImportController::class, 'store'])->name('employees.import.store');
         Route::get('/hr/employees/{id}/edit', [EmployeeController::class, 'edit'])->name('employees.edit');
+        Route::post('/hr/employees/{id}/terminate', [EmployeeController::class, 'terminate'])->name('employees.terminate');
         Route::put('/hr/employees/{id}', [EmployeeController::class, 'update'])->name('employees.update');
         Route::get('/hr/leave/create', [LeaveController::class, 'create'])->name('leave.create');
         Route::post('/hr/leave', [LeaveController::class, 'store'])->name('leave.store');

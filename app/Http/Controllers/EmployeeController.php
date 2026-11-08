@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Hr\EmployeeAccessService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -38,8 +39,13 @@ class EmployeeController extends Controller
         $this->authorizeManage($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $data = $this->validated($request, $companyId);
-        DB::table('AtlasEmployee')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
-            ...$data, 'created_by_id' => $request->user()->id, 'created_at' => now()->toDateString(), 'createdAt' => now(), 'updatedAt' => now()]);
+        DB::transaction(function () use ($data, $request, $companyId): void {
+            DB::table('AtlasEmployee')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
+                ...$data, 'created_by_id' => $request->user()->id, 'created_at' => now()->toDateString(), 'createdAt' => now(), 'updatedAt' => now()]);
+            if ($data['employmentStatus'] === 'TERMINATED') {
+                app(EmployeeAccessService::class)->disable($data['userId'] ?? null);
+            }
+        });
 
         return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])->with('success', 'Employee added.');
     }
@@ -53,10 +59,42 @@ class EmployeeController extends Controller
         if ($employee->employmentStatus === 'TERMINATED' && $data['employmentStatus'] !== 'TERMINATED') {
             throw ValidationException::withMessages(['employmentStatus' => 'Terminated employee records are retained for payroll audit and cannot be reactivated here.']);
         }
-        DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)
-            ->update([...$data, 'updatedAt' => now()]);
+        DB::transaction(function () use ($data, $companyId, $id, $request): void {
+            $record = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->lockForUpdate()->firstOrFail();
+            if ($record->employmentStatus === 'TERMINATED' && $data['employmentStatus'] !== 'TERMINATED') {
+                throw ValidationException::withMessages(['employmentStatus' => 'Inactive employees cannot be reactivated here.']);
+            }
+            if ($data['employmentStatus'] === 'TERMINATED') {
+                if (in_array($request->user()->id, array_filter([$record->userId, $data['userId'] ?? null]), true)) {
+                    throw ValidationException::withMessages(['employmentStatus' => 'You cannot disable your own login.']);
+                }
+                app(EmployeeAccessService::class)->disable($record->userId);
+                app(EmployeeAccessService::class)->disable($data['userId'] ?? null);
+            }
+            DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)
+                ->update([...$data, 'updatedAt' => now()]);
+        });
 
         return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])->with('success', 'Employee updated.');
+    }
+
+    public function terminate(Request $request, string $id): RedirectResponse
+    {
+        $this->authorizeManage($request);
+        $companyId = $request->attributes->get('atlas.company')->id;
+        DB::transaction(function () use ($request, $companyId, $id): void {
+            $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->lockForUpdate()->firstOrFail();
+            if ($employee->userId === $request->user()->id) {
+                throw ValidationException::withMessages(['employee' => 'You cannot terminate the employee linked to your own login.']);
+            }
+            DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->update([
+                'employmentStatus' => 'TERMINATED', 'endDate' => $employee->endDate ?? max($employee->startDate ?? '', now()->toDateString()), 'updatedAt' => now(),
+            ]);
+            app(EmployeeAccessService::class)->disable($employee->userId);
+        });
+
+        return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])
+            ->with('success', 'Employee is inactive. Their linked login has been disabled.');
     }
 
     private function form(Request $request, ?object $employee = null): InertiaResponse
@@ -69,7 +107,8 @@ class EmployeeController extends Controller
                 ->orderByDesc('isHeadOffice')->orderBy('name')->get(['id', 'code', 'name', 'isHeadOffice']),
             'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
-            'userAccounts' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
+            'userAccounts' => DB::table('User')->where('accountBookId', $companyId)
+                ->where(fn ($query) => $query->where('active', true)->orWhere('id', $employee?->userId))
                 ->where(function ($query) use ($companyId, $employee): void {
                     $query->whereNotIn('id', DB::table('AtlasEmployee')->where('accountBookId', $companyId)
                         ->when($employee, fn ($query) => $query->where('id', '<>', $employee->id))
@@ -83,15 +122,21 @@ class EmployeeController extends Controller
 
     private function validated(Request $request, string $companyId, ?string $id = null): array
     {
+        $request->merge([
+            'employeeNo' => mb_strtoupper(trim((string) $request->input('employeeNo'))),
+            'email' => mb_strtolower(trim((string) $request->input('email'))),
+        ]);
         $data = $request->validate([
             'employeeNo' => ['required', 'string', 'max:50', Rule::unique('AtlasEmployee', 'employeeNo')->where('accountBookId', $companyId)->ignore($id)],
             'fullName' => ['required', 'string', 'max:160'],
+            'email' => ['required', 'email', 'max:255'],
             'employmentStatus' => ['required', Rule::in(['ACTIVE', 'ON_LEAVE', 'TERMINATED'])],
             'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)],
             'startDate' => ['nullable', 'date_format:d/m/Y'], 'endDate' => ['nullable', 'date_format:d/m/Y'],
             'department' => ['nullable', 'string', 'max:100'], 'jobTitle' => ['nullable', 'string', 'max:120'],
             'managerUserId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true)],
-            'userId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true), Rule::unique('AtlasEmployee', 'userId')->where('accountBookId', $companyId)->ignore($id)],
+            'userId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where(fn ($query) => $query->where('active', true)
+                ->orWhere('id', $id ? DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->value('userId') : null)), Rule::unique('AtlasEmployee', 'userId')->where('accountBookId', $companyId)->ignore($id)],
             'basicSalary' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'fixedAllowance' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'identityNumber' => ['nullable', 'string', 'max:40'], 'taxNumber' => ['nullable', 'string', 'max:40'],
@@ -100,8 +145,22 @@ class EmployeeController extends Controller
             'citizenship' => ['required', 'string', 'size:2'], 'dateOfBirth' => ['nullable', 'date_format:d/m/Y'],
             'oldIdentityNumber' => ['nullable', 'string', 'max:40'], 'passportNumber' => ['nullable', 'string', 'max:40'],
         ]);
+        $duplicateErrors = [];
+        foreach (['employeeNo' => 'Employee code', 'email' => 'Email address'] as $field => $label) {
+            if (DB::table('AtlasEmployee')->where('accountBookId', $companyId)
+                ->when($id !== null, fn ($query) => $query->where('id', '<>', $id))
+                ->whereRaw('LOWER(TRIM("'.$field.'")) = ?', [mb_strtolower($data[$field])])->exists()) {
+                $duplicateErrors[$field] = $label.' already exists for another employee in your company.';
+            }
+        }
+        if ($duplicateErrors !== []) {
+            throw ValidationException::withMessages($duplicateErrors);
+        }
         if ($data['employmentStatus'] === 'TERMINATED' && empty($data['endDate'])) {
-            throw ValidationException::withMessages(['endDate' => 'Enter the employee end date before marking the record terminated.']);
+            $data['endDate'] = now()->format('d/m/Y');
+        }
+        if ($data['employmentStatus'] === 'TERMINATED' && ($data['userId'] ?? null) === $request->user()->id) {
+            throw ValidationException::withMessages(['employmentStatus' => 'You cannot disable your own login.']);
         }
         if (trim($data['fullName']) === '') {
             throw ValidationException::withMessages(['fullName' => 'Enter the employee name.']);

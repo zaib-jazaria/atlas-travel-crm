@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Hr\EmployeeAccessService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,12 +32,13 @@ class EmployeeImportController extends Controller
                     continue;
                 }
                 $status = mb_strtolower(trim((string) ($row['employmentStatus'] ?? '')));
-                $inputRows[$index]['employmentStatus'] = ['active' => 'ACTIVE', 'on leave' => 'ON_LEAVE', 'terminated' => 'TERMINATED'][$status] ?? ($row['employmentStatus'] ?? null);
+                $inputRows[$index]['employmentStatus'] = ['active' => 'ACTIVE', 'on leave' => 'ON_LEAVE', 'terminated' => 'TERMINATED', 'inactive' => 'TERMINATED'][$status] ?? ($row['employmentStatus'] ?? null);
             }
             $request->merge(['rows' => $inputRows]);
         }
         $rules = [
             'rows' => ['required', 'array', 'min:1', 'max:500'], 'rows.*.employeeNo' => ['required', 'string', 'max:50'],
+            'rows.*.email' => ['required', 'email', 'max:255'],
             'rows.*.fullName' => ['required', 'string', 'max:160'], 'rows.*.employmentStatus' => ['required', Rule::in(['ACTIVE', 'ON_LEAVE', 'TERMINATED'])],
             'rows.*.branchCode' => ['nullable', 'string', 'max:160'], 'rows.*.managerName' => ['nullable', 'string', 'max:160'],
             'rows.*.userName' => ['nullable', 'string', 'max:160'], 'rows.*.startDate' => ['nullable', 'date_format:d/m/Y,Y-m-d'],
@@ -50,7 +52,7 @@ class EmployeeImportController extends Controller
             'rows.*.passportNumber' => ['nullable', 'string', 'max:40'],
         ];
         $data = $request->validate($rules);
-        $uniqueNumbers = ['passportNumber' => 'Passport number', 'identityNumber' => 'Identity number', 'taxNumber' => 'Tax number'];
+        $uniqueNumbers = ['email' => 'Email address', 'passportNumber' => 'Passport number', 'identityNumber' => 'Identity number', 'taxNumber' => 'Tax number'];
         $existingEmployees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->get(['employeeNo', ...array_keys($uniqueNumbers)]);
         $existingEmployeeNos = $existingEmployees->pluck('employeeNo')->filter()
             ->map(fn (string $number): string => mb_strtoupper(trim($number)))->all();
@@ -127,7 +129,7 @@ class EmployeeImportController extends Controller
                 $seenUserIds[$userId] ??= $index;
             }
             $rows[] = ['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
-                'employeeNo' => $employeeNo, 'fullName' => trim($row['fullName']),
+                'employeeNo' => $employeeNo, 'fullName' => trim($row['fullName']), 'email' => mb_strtolower(trim($row['email'])),
                 'employmentStatus' => $row['employmentStatus'], 'branchId' => $branches->get($branchCode)?->id ?? $headOfficeId,
                 'startDate' => $startDate, 'endDate' => $endDate,
                 'department' => trim((string) ($row['department'] ?? '')) ?: null, 'jobTitle' => trim((string) ($row['jobTitle'] ?? '')) ?: null,
@@ -142,7 +144,17 @@ class EmployeeImportController extends Controller
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
         }
-        DB::transaction(fn () => DB::table('AtlasEmployee')->insert($rows));
+        DB::transaction(function () use ($rows, $request): void {
+            DB::table('AtlasEmployee')->insert($rows);
+            foreach ($rows as $row) {
+                if ($row['employmentStatus'] === 'TERMINATED') {
+                    if ($row['userId'] === $request->user()->id) {
+                        throw ValidationException::withMessages(['rows' => 'You cannot disable your own login.']);
+                    }
+                    app(EmployeeAccessService::class)->disable($row['userId']);
+                }
+            }
+        });
 
         return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])->with('success', count($rows).' employee records imported.');
     }

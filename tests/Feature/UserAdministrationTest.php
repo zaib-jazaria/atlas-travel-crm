@@ -59,6 +59,8 @@ class UserAdministrationTest extends TestCase
             $table->string('accountBookId');
             $table->string('userId')->nullable();
             $table->string('fullName');
+            $table->string('employeeNo')->nullable();
+            $table->string('email')->nullable();
             $table->string('employmentStatus');
         });
         Schema::create('TravelCompanyProfile', function (Blueprint $table): void {
@@ -76,6 +78,9 @@ class UserAdministrationTest extends TestCase
         ]);
         DB::table('User')->insert(['id' => 'admin', 'name' => 'Administrator', 'email' => 'admin@atlascrm.com',
             'passwordHash' => Hash::make('ExistingPassword123!'), 'role' => 'VIEWER', 'accountBookId' => 'company']);
+        foreach (['sales' => 'Sales User', 'colleague' => 'New Colleague', 'invited' => 'Invited User'] as $code => $name) {
+            DB::table('AtlasEmployee')->insert(['id' => $code, 'employeeNo' => strtoupper($code), 'fullName' => $name, 'email' => $code.'@example.test', 'accountBookId' => 'company', 'employmentStatus' => 'ACTIVE']);
+        }
         $this->seed(RolePermissionSeeder::class);
         $this->actingAs(User::query()->findOrFail('admin'));
     }
@@ -115,7 +120,7 @@ class UserAdministrationTest extends TestCase
     public function test_admin_can_create_and_update_user_without_resetting_an_unchanged_password(): void
     {
         $role = Role::query()->where('name', 'TICKETING')->sole();
-        $this->post('/users/users', ['name' => 'Sales User', 'email' => 'SALES@example.test', 'role_id' => $role->id,
+        $this->post('/users/users', ['employee_id' => 'sales', 'name' => 'Sales User', 'email' => 'SALES@example.test', 'role_id' => $role->id,
             'active' => true, 'password' => 'NewPassword123!', 'password_confirmation' => 'NewPassword123!'])
             ->assertRedirect('/users/users')->assertSessionHasNoErrors();
         $user = User::query()->where('email', 'sales@example.test')->sole();
@@ -142,7 +147,7 @@ class UserAdministrationTest extends TestCase
     public function test_send_request_accepts_the_visible_fields_and_sends_a_welcome_email(): void
     {
         $role = Role::query()->where('name', 'TICKETING')->sole();
-        $this->post('/users/users', ['name' => 'New Colleague', 'email' => 'COLLEAGUE@example.test', 'role_id' => $role->id])
+        $this->post('/users/users', ['employee_id' => 'colleague', 'name' => 'New Colleague', 'email' => 'COLLEAGUE@example.test', 'role_id' => $role->id])
             ->assertRedirect('/users/users')->assertSessionHasNoErrors()
             ->assertSessionHas('success', 'Invitation email sent. The account is pending setup.');
         $this->assertDatabaseHas('User', ['email' => 'colleague@example.test', 'active' => false]);
@@ -159,7 +164,7 @@ class UserAdministrationTest extends TestCase
         $pendingMail = Mockery::mock(PendingMail::class);
         $pendingMail->shouldReceive('send')->once()->andThrow(new TransportException('SMTP unavailable'));
         Mail::shouldReceive('to')->once()->with('colleague@example.test')->andReturn($pendingMail);
-        $this->post('/users/users', ['name' => 'New Colleague', 'email' => 'colleague@example.test',
+        $this->post('/users/users', ['employee_id' => 'colleague', 'name' => 'New Colleague', 'email' => 'colleague@example.test',
             'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])
             ->assertSessionHasErrors('email');
         $this->assertDatabaseMissing('User', ['email' => 'colleague@example.test']);
@@ -168,7 +173,7 @@ class UserAdministrationTest extends TestCase
 
     public function test_invitation_is_public_and_activates_only_the_invited_account_once(): void
     {
-        $this->post('/users/users', ['name' => 'Invited User', 'email' => 'invited@example.test',
+        $this->post('/users/users', ['employee_id' => 'invited', 'name' => 'Invited User', 'email' => 'invited@example.test',
             'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasNoErrors();
         $mail = Mail::sent(UserAccessRequested::class)->sole();
         $path = parse_url($mail->setupUrl, PHP_URL_PATH);
@@ -196,7 +201,7 @@ class UserAdministrationTest extends TestCase
 
     public function test_invitation_rejects_invalid_expired_and_changed_recipient_links(): void
     {
-        $this->post('/users/users', ['name' => 'Invited User', 'email' => 'invited@example.test',
+        $this->post('/users/users', ['employee_id' => 'invited', 'name' => 'Invited User', 'email' => 'invited@example.test',
             'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasNoErrors();
         $path = parse_url(Mail::sent(UserAccessRequested::class)->sole()->setupUrl, PHP_URL_PATH);
         $this->app['auth']->guard()->logout();
@@ -211,9 +216,54 @@ class UserAdministrationTest extends TestCase
         $this->assertDatabaseHas('User', ['email' => 'changed@example.test', 'active' => false]);
     }
 
+    public function test_employee_selection_uses_stored_details_and_links_the_account(): void
+    {
+        $this->get('/users/users/create')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('employees', 3)->where('employees.0.employeeNo', 'COLLEAGUE'));
+        $this->post('/users/users', ['employee_id' => 'sales', 'name' => 'Tampered', 'email' => 'wrong@example.test',
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasNoErrors();
+        $user = User::query()->where('email', 'sales@example.test')->sole();
+        $this->assertSame('Sales User', $user->name);
+        $this->assertDatabaseHas('AtlasEmployee', ['id' => 'sales', 'userId' => $user->id]);
+        $this->post('/users/users', ['employee_id' => 'sales'])->assertSessionHasErrors('employee_id');
+        DB::table('AtlasEmployee')->where('id', 'colleague')->update(['accountBookId' => 'other']);
+        $this->post('/users/users', ['employee_id' => 'colleague'])->assertSessionHasErrors('employee_id');
+        DB::table('AtlasEmployee')->where('id', 'invited')->update(['email' => null]);
+        $this->post('/users/users', ['employee_id' => 'invited', 'email' => 'override@example.test',
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasErrors('email');
+        Mail::assertSent(UserAccessRequested::class, 1);
+    }
+
+    public function test_employee_dropdown_excludes_linked_employees_including_pending_accounts(): void
+    {
+        DB::table('User')->insert(['id' => 'linked-user', 'name' => 'Linked User', 'email' => 'linked@example.test',
+            'passwordHash' => 'unused', 'role' => 'CLERK', 'accountBookId' => 'company']);
+        DB::table('AtlasEmployee')->where('id', 'sales')->update(['userId' => 'linked-user']);
+        $this->get('/users/users/create')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('employees', 2)->where('employees.0.id', 'colleague')->where('employees.1.id', 'invited'));
+
+        $this->post('/users/users', ['employee_id' => 'colleague',
+            'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id])->assertSessionHasNoErrors();
+        $this->assertFalse(User::query()->where('email', 'colleague@example.test')->sole()->active);
+        $this->get('/users/users/create')->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('employees', 1)->where('employees.0.id', 'invited'));
+        $this->post('/users/users', ['employee_id' => 'sales'])->assertSessionHasErrors('employee_id');
+    }
+
+    public function test_user_linked_to_an_inactive_employee_cannot_be_enabled(): void
+    {
+        $role = Role::query()->where('name', 'TICKETING')->sole();
+        $this->post('/users/users', ['employee_id' => 'sales', 'role_id' => $role->id])->assertSessionHasNoErrors();
+        $user = User::query()->where('email', 'sales@example.test')->sole();
+        DB::table('AtlasEmployee')->where('id', 'sales')->update(['employmentStatus' => 'TERMINATED']);
+        $this->put('/users/users/'.$user->id, ['name' => $user->name, 'email' => $user->email,
+            'role_id' => $role->id, 'active' => true])->assertSessionHasErrors('active');
+        $this->assertFalse($user->fresh()->active);
+    }
+
     public function test_validation_and_self_lockout_protection(): void
     {
-        $this->post('/users/users', [])->assertSessionHasErrors(['name', 'email', 'role_id']);
+        $this->post('/users/users', [])->assertSessionHasErrors('employee_id');
         $this->put('/users/users/admin', ['name' => 'Administrator', 'email' => 'admin@atlascrm.com',
             'role_id' => Role::query()->where('name', 'TICKETING')->sole()->id, 'active' => false])
             ->assertSessionHasErrors('role_id');
