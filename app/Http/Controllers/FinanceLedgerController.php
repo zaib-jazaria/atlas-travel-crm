@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\DocumentNumber;
 use App\Services\Finance\GeneralLedgerService;
+use App\Support\DocumentNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +19,7 @@ class FinanceLedgerController extends Controller
     public function index(Request $request): Response
     {
         $this->authorizeFinance($request);
+
         return Inertia::render('Finance/Journals', $this->journalPageData($request));
     }
 
@@ -40,6 +41,7 @@ class FinanceLedgerController extends Controller
         $fiscalYears = DB::table('FiscalYear')->where('accountBookId', $companyId)->where('closed', false)->orderByDesc('year')->get(['year', 'startDate', 'endDate']);
 
         $branches = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']);
+
         return Inertia::render('Finance/OpeningBalances', [
             'accounts' => $accounts,
             'banks' => $banks,
@@ -75,7 +77,9 @@ class FinanceLedgerController extends Controller
             $debit = GeneralLedgerService::toCents($debitText);
             $credit = GeneralLedgerService::toCents($creditText);
             abort_if($debit > 0 && $credit > 0, 422, 'Each account row can contain a debit or a credit, not both.');
-            if ($debit === 0 && $credit === 0) continue;
+            if ($debit === 0 && $credit === 0) {
+                continue;
+            }
             $account = DB::table('Account')->where('accountBookId', $companyId)->where('id', $line['accountId'])->where('active', true)->first();
             abort_unless($account, 422, 'Opening balance account row '.($index + 1).' must use an active account in this company.');
             $lines[] = ['accountId' => $account->id, 'debitCents' => $debit, 'creditCents' => $credit, 'description' => 'Opening balance · '.$account->code];
@@ -85,7 +89,9 @@ class FinanceLedgerController extends Controller
             $debit = GeneralLedgerService::toCents(trim((string) ($line['debit'] ?? '')) ?: '0');
             $credit = GeneralLedgerService::toCents(trim((string) ($line['credit'] ?? '')) ?: '0');
             abort_if($debit > 0 && $credit > 0, 422, 'Each bank row can contain a debit or a credit, not both.');
-            if ($debit === 0 && $credit === 0) continue;
+            if ($debit === 0 && $credit === 0) {
+                continue;
+            }
             $bank = DB::table('BankAccount')->where('accountBookId', $companyId)->where('id', $line['bankId'])->where('active', true)->first();
             abort_unless($bank, 422, 'Opening balance bank row '.($index + 1).' must use an active bank account in this company.');
             $account = DB::table('Account')->where('accountBookId', $companyId)->where('code', $bank->glAccountCode)->where('active', true)->first();
@@ -154,7 +160,7 @@ class FinanceLedgerController extends Controller
         $journals = $journalQuery->orderBy($sortColumn, $descending ? 'desc' : 'asc')
             ->orderBy('number', $descending ? 'desc' : 'asc')->paginate(15)->withQueryString();
         $journalIds = $journals->getCollection()->pluck('id');
-        $lines = DB::table('JournalLine as l')->join('Account as a', 'a.id', '=', 'l.accountId')->whereIn('l.journalId', $journalIds)->orderBy('a.code')->get(['l.journalId', 'a.code as accountCode', 'a.name as accountName', 'l.description', 'l.debit', 'l.credit'])->groupBy('journalId');
+        $lines = DB::table('JournalLine as l')->join('Account as a', 'a.id', '=', 'l.accountId')->where('a.accountBookId', $companyId)->whereIn('l.journalId', $journalIds)->orderBy('a.code')->get(['l.journalId', 'a.code as accountCode', 'a.name as accountName', 'l.description', 'l.debit', 'l.credit'])->groupBy('journalId');
         $trialBalance = DB::table('Account as a')->leftJoin('JournalLine as l', 'l.accountId', '=', 'a.id')->leftJoin('JournalEntry as j', function ($join) use ($companyId) {
             $join->on('j.id', '=', 'l.journalId')->where('j.accountBookId', '=', $companyId)->where('j.status', '=', 'POSTED');
         })->where('a.accountBookId', $companyId)->where('a.active', true)->groupBy('a.id', 'a.code', 'a.name', 'a.type')->orderBy('a.code')->get(['a.id', 'a.code', 'a.name', 'a.type', DB::raw('COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN l.debit ELSE 0 END),0) as debit'), DB::raw('COALESCE(SUM(CASE WHEN j.id IS NOT NULL THEN l.credit ELSE 0 END),0) as credit')]);

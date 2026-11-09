@@ -18,7 +18,9 @@ class FinanceInventoryController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $items = DB::table('Item')->where('accountBookId', $companyId)->orderBy('code')->get();
-        $movements = DB::table('StockMovement as m')->join('Item as i', 'i.id', '=', 'm.itemId')
+        $movements = DB::table('StockMovement as m')->join('Item as i', function ($join): void {
+            $join->on('i.id', '=', 'm.itemId')->on('i.accountBookId', '=', 'm.accountBookId');
+        })
             ->where('m.accountBookId', $companyId)->where('i.accountBookId', $companyId)
             ->orderByDesc('m.createdAt')->limit(100)
             ->get(['m.id', 'm.itemId', 'm.type', 'm.quantity', 'm.unitCost', 'm.reference', 'm.notes', 'm.createdAt', 'i.code as itemCode', 'i.name as itemName']);

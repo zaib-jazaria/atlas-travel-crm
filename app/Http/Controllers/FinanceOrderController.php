@@ -19,8 +19,12 @@ class FinanceOrderController extends Controller
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $sales = DB::table('SalesOrder as o')->join('Customer as p', 'p.id', '=', 'o.customerId')->where('o.accountBookId', $companyId)->where('p.accountBookId', $companyId)->orderByDesc('o.date')->limit(100)->get(['o.*', 'p.name as partyName']);
-        $purchases = DB::table('PurchaseOrder as o')->join('Supplier as p', 'p.id', '=', 'o.supplierId')->where('o.accountBookId', $companyId)->where('p.accountBookId', $companyId)->orderByDesc('o.date')->limit(100)->get(['o.*', 'p.name as partyName']);
+        $sales = DB::table('SalesOrder as o')->join('Customer as p', function ($join): void {
+            $join->on('p.id', '=', 'o.customerId')->on('p.accountBookId', '=', 'o.accountBookId');
+        })->where('o.accountBookId', $companyId)->where('p.accountBookId', $companyId)->orderByDesc('o.date')->limit(100)->get(['o.*', 'p.name as partyName']);
+        $purchases = DB::table('PurchaseOrder as o')->join('Supplier as p', function ($join): void {
+            $join->on('p.id', '=', 'o.supplierId')->on('p.accountBookId', '=', 'o.accountBookId');
+        })->where('o.accountBookId', $companyId)->where('p.accountBookId', $companyId)->orderByDesc('o.date')->limit(100)->get(['o.*', 'p.name as partyName']);
         $customers = DB::table('Customer')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name', 'currency']);
         $suppliers = DB::table('Supplier')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name', 'currency']);
         $items = DB::table('Item')->where('accountBookId', $companyId)->where('active', true)->orderBy('code')->get(['id', 'code', 'name', 'uom', 'price', 'cost']);
@@ -42,6 +46,7 @@ class FinanceOrderController extends Controller
 
         $branches = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']);
         $numberSettings = DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->whereIn('documentType', ['SO', 'PO'])->get(['documentType', 'branchId', 'editableOnEntry']);
+
         return Inertia::render('Finance/Orders', ['salesOrders' => $sales, 'purchaseOrders' => $purchases, 'customers' => $customers, 'suppliers' => $suppliers, 'items' => $items, 'taxCodes' => $taxCodes, 'branches' => $branches, 'numberSettings' => $numberSettings]);
     }
 
@@ -50,7 +55,9 @@ class FinanceOrderController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $orders = DB::table('SalesOrder as o')
-            ->join('Customer as c', 'c.id', '=', 'o.customerId')
+            ->join('Customer as c', function ($join): void {
+                $join->on('c.id', '=', 'o.customerId')->on('c.accountBookId', '=', 'o.accountBookId');
+            })
             ->where('o.accountBookId', $companyId)
             ->where('c.accountBookId', $companyId)
             ->orderByDesc('o.date')
@@ -186,7 +193,10 @@ class FinanceOrderController extends Controller
             foreach ($orderLines->whereNotNull('itemId') as $line) {
                 $receivedUnits = GeneralLedgerService::toQuantityUnits((string) DB::table('StockMovement')->where('accountBookId', $companyId)->where('itemId', $line->itemId)
                     ->where('type', 'RECEIVE')->where('reference', 'PO-RECEIPT:'.$order->number)->where('notes', 'like', 'line:'.$line->id.'%')->sum('quantity'));
-                if ($receivedUnits < GeneralLedgerService::toQuantityUnits((string) $line->quantity)) { $allReceived = false; break; }
+                if ($receivedUnits < GeneralLedgerService::toQuantityUnits((string) $line->quantity)) {
+                    $allReceived = false;
+                    break;
+                }
             }
             if ($allReceived) {
                 DB::table('PurchaseOrder')->where('id', $id)->update(['status' => 'CLOSED', 'updatedAt' => now()]);

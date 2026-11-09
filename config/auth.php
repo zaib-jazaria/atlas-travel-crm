@@ -38,6 +38,10 @@ return [
     */
 
     'guards' => [
+        'platform' => [
+            'driver' => 'session',
+            'provider' => 'platform_users',
+        ],
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
@@ -62,8 +66,13 @@ return [
     */
 
     'providers' => [
+        'platform_users' => [
+            'driver' => 'identity',
+            'model' => User::class,
+            'platform' => true,
+        ],
         'users' => [
-            'driver' => 'eloquent',
+            'driver' => 'identity',
             'model' => User::class,
         ],
 
@@ -93,6 +102,12 @@ return [
     */
 
     'passwords' => [
+        'platform_users' => [
+            'provider' => 'platform_users',
+            'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
+            'expire' => 60,
+            'throttle' => 60,
+        ],
         'users' => [
             'provider' => 'users',
             'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),

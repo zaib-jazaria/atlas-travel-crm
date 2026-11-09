@@ -2,8 +2,7 @@
 
 namespace App\Http\Middleware;
 
-use App\Models\Permission;
-use App\Models\Role;
+use App\Services\Auth\AgencyAccess;
 use App\Support\AccessPermissions;
 use App\Support\RecordAccess;
 use Closure;
@@ -15,24 +14,16 @@ class EnsureAtlasPermissions
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        if ($user === null || ! array_key_exists('role_id', $user->getAttributes())) {
-            abort_if($user && RecordAccess::restricted($request) && ! RecordAccess::permitsRoute($request), 403);
-
-            return $next($request);
-        }
+        abort_unless($user !== null, 403);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $role = $user->accountBookId === $companyId
-            ? $user->assignedRole
-            : Role::query()->where('name', AccessPermissions::roleName((string) $request->attributes->get('atlas.role')))->first();
-        if ($role !== null) {
-            $request->attributes->set('atlas.record_admin', in_array($role->name, ['OWNER', 'ADMIN'], true));
-        }
+        $access = app(AgencyAccess::class);
+        $role = $access->role($user, $companyId);
+        abort_unless($role !== null, 403, 'An agency role is required for this membership.');
+        $request->attributes->set('atlas.record_admin', in_array($role->name, ['OWNER', 'ADMIN'], true));
         abort_if(RecordAccess::restricted($request) && ! RecordAccess::permitsRoute($request), 403);
-        $permissions = $role?->name === 'ADMIN'
-            ? Permission::query()->pluck('name')->all()
-            : ($role?->permissions()->pluck('permissions.name')->all() ?? []);
+        $permissions = $access->permissions($role);
         $request->attributes->set('atlas.permissions', $permissions);
-        $request->attributes->set('atlas.role_label', $role?->display_name);
+        $request->attributes->set('atlas.role_label', $role->display_name);
         $permission = $this->permission($request);
         if ($permission !== null) {
             $canManage = str_ends_with($permission, '.view') && in_array(substr($permission, 0, -5).'.manage', $permissions, true);

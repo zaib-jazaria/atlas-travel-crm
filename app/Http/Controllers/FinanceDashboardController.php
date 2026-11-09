@@ -43,7 +43,7 @@ class FinanceDashboardController extends Controller
             $months[$key][$row->type === 'REVENUE' ? 'revenue' : 'expenses'] += $row->type === 'REVENUE' ? $credit - $debit : $debit - $credit;
         }
         foreach (['collections' => ['CustomerPayment', 'Customer', 'customerId'], 'payments' => ['SupplierPayment', 'Supplier', 'supplierId']] as $key => [$table, $party, $foreignKey]) {
-            $rows = RecordAccess::scope($request, DB::table($table.' as payment'), $table, 'payment')->join($party.' as party', 'party.id', '=', 'payment.'.$foreignKey)
+            $rows = RecordAccess::scope($request, DB::table($table.' as payment'), $table, 'payment')->join($party.' as party', 'party.id', '=', 'payment.'.$foreignKey)->where('party.accountBookId', $company->id)
                 ->where('payment.accountBookId', $company->id)->where('party.accountBookId', $company->id)
                 ->where('party.currency', $currency)->where('payment.status', 'POSTED')
                 ->whereBetween('payment.date', [$from, $to])->groupBy('payment.date')
@@ -70,7 +70,9 @@ class FinanceDashboardController extends Controller
             ->get(['CustomerInvoice.id', 'number', 'dueDate', 'balance', 'CustomerInvoice.currency', 'customer.name as customer'])
             ->map(fn (object $row): array => [...(array) $row, 'daysOverdue' => (int) Carbon::parse($row->dueDate, 'Asia/Kuala_Lumpur')->startOfDay()->diffInDays($today),
                 'href' => route('finance.documents.show', ['kind' => 'invoices', 'id' => $row->id])])->all() : [];
-        $receipts = $can('receipts') ? RecordAccess::scope($request, DB::table('CustomerPayment as payment'), 'CustomerPayment', 'payment')->join('Customer as customer', 'customer.id', '=', 'payment.customerId')
+        $receipts = $can('receipts') ? RecordAccess::scope($request, DB::table('CustomerPayment as payment'), 'CustomerPayment', 'payment')->join('Customer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'payment.customerId')->on('customer.accountBookId', '=', 'payment.accountBookId');
+        })
             ->where('payment.accountBookId', $company->id)->where('customer.accountBookId', $company->id)->where('payment.status', 'POSTED')
             ->whereBetween('payment.date', [$month->toDateString(), $to])->orderByDesc('payment.date')->orderByDesc('payment.id')->limit(5)
             ->get(['payment.id', 'payment.number', 'payment.date', 'payment.amount', 'payment.method', 'customer.name as customer', 'customer.currency'])

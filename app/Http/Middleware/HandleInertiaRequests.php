@@ -18,11 +18,11 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user() ? [
+                'user' => fn () => $request->user() ? [
                     'id' => $request->user()->id,
                     'name' => $request->user()->name,
                     'email' => $request->user()->email,
-                    'role' => $request->user()->role,
+                    'role' => fn () => $request->attributes->get('atlas.role'),
                     'staffId' => $request->user()->staffId,
                     'photoUrl' => $request->user()->photoData
                         ? route('profile.photo', ['v' => $request->user()->updatedAt?->getTimestamp() ?? 0])

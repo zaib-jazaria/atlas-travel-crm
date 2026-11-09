@@ -2,7 +2,9 @@
 
 namespace Database\Seeders;
 
+use App\Services\Auth\UserIdentityProtection;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 
 class DatabaseSeeder extends Seeder
 {
@@ -12,15 +14,18 @@ class DatabaseSeeder extends Seeder
             throw new \RuntimeException('The default Atlas seeder is for local and test databases only.');
         }
 
-        $this->call([
-            RolePermissionSeeder::class,
-            AtlasLocalCompanySeeder::class,
-            AtlasAdminUserSeeder::class,
-            AtlasFinanceDefaultsSeeder::class,
-            AtlasCompanySettingsSeeder::class,
-            AtlasHrDefaultsSeeder::class,
-            AtlasHrDemoDataSeeder::class,
-            AtlasTravelFinanceDemoDataSeeder::class,
-        ]);
+        DB::transaction(function (): void {
+            app(UserIdentityProtection::class)->lockForSeeding();
+            $this->call([
+                AtlasLocalCompanySeeder::class,
+                RolePermissionSeeder::class,
+                AtlasAdminUserSeeder::class,
+                AtlasFinanceDefaultsSeeder::class,
+                AtlasCompanySettingsSeeder::class,
+                AtlasHrDefaultsSeeder::class,
+                AtlasHrDemoDataSeeder::class,
+                AtlasTravelFinanceDemoDataSeeder::class,
+            ]);
+        });
     }
 }

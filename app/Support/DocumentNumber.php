@@ -12,6 +12,9 @@ final class DocumentNumber
     /** Allocate a number using the advisory lock and sequence table shared with the existing Finance service. */
     public function next(string $companyId, string $prefix, int $width = 5, ?string $branchId = null, ?string $customNumber = null): string
     {
+        if ($branchId !== null && ! DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('id', $branchId)->where('active', true)->exists()) {
+            throw ValidationException::withMessages(['branchId' => 'Choose an active branch in this agency.']);
+        }
         if ($prefix === 'INV') {
             if ($customNumber !== null && trim($customNumber) !== '') {
                 throw ValidationException::withMessages(['documentNumber' => 'Invoice numbers are assigned automatically in INV-YYYYMMDD-01 format.']);

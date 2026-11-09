@@ -63,7 +63,9 @@ class TravelReminderController extends Controller
                 "Version {$quote->version} awaits customer response", 'BOOKING', $quote->bookingId,
                 $quote->salesUserId, Carbon::parse($quote->createdAt)->addDays(2));
         }
-        foreach (DB::table('TravelBooking as booking')->join('TravelDeparture as departure', 'departure.id', '=', 'booking.departureId')
+        foreach (DB::table('TravelBooking as booking')->join('TravelDeparture as departure', function ($join): void {
+            $join->on('departure.id', '=', 'booking.departureId')->on('departure.accountBookId', '=', 'booking.accountBookId');
+        })
             ->where('booking.accountBookId', $companyId)->where('booking.status', 'CONFIRMED')
             ->whereBetween('departure.departureDate', [$now->toDateString(), $soon->toDateString()])
             ->get(['booking.id', 'booking.reference', 'booking.travelers', 'booking.salesUserId', 'departure.departureDate']) as $booking) {
@@ -74,7 +76,9 @@ class TravelReminderController extends Controller
                     $booking->salesUserId, Carbon::parse($booking->departureDate)->subDays(14));
             }
         }
-        foreach (DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')
+        foreach (DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', function ($join): void {
+            $join->on('invoice.id', '=', 'booking.financeInvoiceId')->on('invoice.accountBookId', '=', 'booking.accountBookId');
+        })
             ->where('booking.accountBookId', $companyId)->where('invoice.accountBookId', $companyId)
             ->where('booking.status', 'CONFIRMED')->where('invoice.balance', '>', 0)->where('invoice.dueDate', '<=', $soon)
             ->get(['invoice.id as invoiceId', 'invoice.number', 'invoice.balance', 'invoice.dueDate', 'booking.id as bookingId', 'booking.salesUserId']) as $invoice) {

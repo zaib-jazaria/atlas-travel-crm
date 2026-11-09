@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\LegacyAgencyFixture;
 use Tests\TestCase;
 
 class FinanceDashboardTest extends TestCase
@@ -117,7 +118,10 @@ class FinanceDashboardTest extends TestCase
         ]);
         DB::table('User')->insert(['id' => 'admin', 'name' => 'Admin', 'email' => 'dashboard@example.test',
             'passwordHash' => 'hash', 'role' => 'ADMIN', 'accountBookId' => 'company']);
+        LegacyAgencyFixture::schema();
         $this->seed(RolePermissionSeeder::class);
+        LegacyAgencyFixture::memberships();
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('admin'));
     }
 
@@ -155,8 +159,9 @@ class FinanceDashboardTest extends TestCase
     {
         $this->seedActivity();
         foreach (['TICKETING', 'HR', 'ACCOUNTANT'] as $name) {
-            $role = Role::query()->where('name', $name)->sole();
-            DB::table('User')->where('id', 'admin')->update(['role_id' => $role->id, 'role' => AccessPermissions::legacyRole($name)]);
+            $role = Role::query()->where('accountBookId', 'company')->where('name', $name)->sole();
+            DB::table('AtlasCompanyMembership')->where('userId', 'admin')->where('accountBookId', 'company')->update(['role_id' => $role->id, 'role' => AccessPermissions::legacyRole($name)]);
+            LegacyAgencyFixture::memberships();
             $this->actingAs(User::query()->findOrFail('admin'));
             $response = $this->get('/modules/finance');
             if ($name === 'ACCOUNTANT') {
@@ -167,12 +172,13 @@ class FinanceDashboardTest extends TestCase
                 $response->assertForbidden();
             }
         }
-        $restricted = Role::factory()->create();
-        $restricted->permissions()->sync(Permission::query()->whereIn('name', ['finance.view', 'view-financial-ledger'])->pluck('id'));
-        DB::table('User')->where('id', 'admin')->update(['role_id' => $restricted->id]);
+        $restricted = Role::factory()->state(['accountBookId' => 'company'])->create();
+        $restricted->permissions()->sync(Permission::query()->where('accountBookId', 'company')->whereIn('name', ['finance.view', 'view-financial-ledger'])->pluck('id'));
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->where('accountBookId', 'company')->update(['role_id' => $restricted->id]);
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('admin'))->get('/modules/finance')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('links.invoices', null)->where('links.receipts', null)->has('overdueInvoices', 0)->has('recentReceipts', 0));
-        $restricted->permissions()->detach(Permission::query()->where('name', 'view-financial-ledger')->sole());
+        $restricted->permissions()->detach(Permission::query()->where('accountBookId', 'company')->where('name', 'view-financial-ledger')->sole());
         $this->get('/modules/finance')->assertForbidden();
     }
 
@@ -181,8 +187,9 @@ class FinanceDashboardTest extends TestCase
         $this->createDashboardTables();
         DB::table('AtlasEmployee')->insert(['id' => 'hr-person', 'accountBookId' => 'company', 'userId' => 'admin', 'employmentStatus' => 'ACTIVE']);
 
-        $hrRole = Role::query()->where('name', 'HR')->sole();
-        DB::table('User')->where('id', 'admin')->update(['role_id' => $hrRole->id, 'role' => 'VIEWER']);
+        $hrRole = Role::query()->where('accountBookId', 'company')->where('name', 'HR')->sole();
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->where('accountBookId', 'company')->update(['role_id' => $hrRole->id, 'role' => 'VIEWER']);
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('admin'))->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')->where('access.travel', false)->where('access.bookings', false)
             ->where('access.invoices', false)->where('access.receipts', false)
@@ -190,8 +197,9 @@ class FinanceDashboardTest extends TestCase
             ->where('people.activeEmployees', 1)->where('metrics.receivables', 0)
             ->has('departures', 0)->where('cashflow', null));
 
-        $ticketingRole = Role::query()->where('name', 'TICKETING')->sole();
-        DB::table('User')->where('id', 'admin')->update(['role_id' => $ticketingRole->id, 'role' => 'CLERK']);
+        $ticketingRole = Role::query()->where('accountBookId', 'company')->where('name', 'TICKETING')->sole();
+        DB::table('AtlasCompanyMembership')->where('userId', 'admin')->where('accountBookId', 'company')->update(['role_id' => $ticketingRole->id, 'role' => 'CLERK']);
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('admin'))->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Travel/TicketingDashboard')->where('access.enquiries', true)->where('access.bookings', true)
             ->where('actions.0.count', 0)->where('actions.1.count', 0)->has('bookingTrend', 6));

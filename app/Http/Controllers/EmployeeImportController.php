@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
+use App\Services\Auth\UserIdentityProtection;
 use App\Services\Hr\EmployeeAccessService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -64,7 +66,7 @@ class EmployeeImportController extends Controller
         $branchRows = DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->get(['id', 'code', 'name', 'isHeadOffice']);
         $branches = $branchRows->keyBy(fn ($branch) => strtoupper($branch->code));
         $headOfficeId = $branches->firstWhere('isHeadOffice', true)?->id;
-        $users = DB::table('User')->where('accountBookId', $companyId)->where('active', true)->get(['id', 'name']);
+        $users = app(AgencyAccess::class)->users($companyId)->where('active', true)->get(['id', 'name']);
         $linkedUserIds = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->whereNotNull('userId')->pluck('userId')->all();
         $now = now();
         $rows = [];
@@ -144,14 +146,22 @@ class EmployeeImportController extends Controller
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
         }
-        DB::transaction(function () use ($rows, $request): void {
+        DB::transaction(function () use ($rows, $request, $companyId): void {
+            $identities = app(UserIdentityProtection::class);
+            $identities->lockCompany($companyId);
+            $userIds = [(string) $request->user()->id];
+            foreach ($rows as $row) {
+                $userIds[] = $row['userId'];
+                $userIds[] = $row['managerUserId'];
+            }
+            $identities->lockUsers($userIds);
             DB::table('AtlasEmployee')->insert($rows);
             foreach ($rows as $row) {
                 if ($row['employmentStatus'] === 'TERMINATED') {
                     if ($row['userId'] === $request->user()->id) {
                         throw ValidationException::withMessages(['rows' => 'You cannot disable your own login.']);
                     }
-                    app(EmployeeAccessService::class)->disable($row['userId']);
+                    app(EmployeeAccessService::class)->disable($companyId, $row['userId']);
                 }
             }
         });

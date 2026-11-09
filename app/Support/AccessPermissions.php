@@ -104,7 +104,8 @@ final class AccessPermissions
             'OWNER', 'ADMIN' => 'ADMIN',
             'ACCOUNTANT' => 'ACCOUNTANT',
             'HR' => 'HR',
-            default => 'TICKETING',
+            'CLERK', 'TICKETING' => 'TICKETING',
+            default => 'VIEWER',
         };
     }
 

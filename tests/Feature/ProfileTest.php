@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia;
+use Tests\LegacyAgencyFixture;
 use Tests\TestCase;
 
 class ProfileTest extends TestCase
@@ -80,19 +81,23 @@ class ProfileTest extends TestCase
         ]);
         DB::table('User')->insert(['id' => 'self', 'name' => 'My Name', 'email' => 'self@example.test',
             'passwordHash' => Hash::make('ExistingPassword123!'), 'role' => 'CLERK', 'accountBookId' => 'company']);
+        LegacyAgencyFixture::schema();
         $this->seed(RolePermissionSeeder::class);
+        LegacyAgencyFixture::memberships();
         DB::table('AtlasEmployee')->insert(['id' => 'my-employee', 'accountBookId' => 'company', 'userId' => 'self',
             'fullName' => 'My Name', 'email' => 'self@example.test', 'employmentStatus' => 'ACTIVE', 'employeeNo' => 'EMP-1',
             'department' => 'Sales', 'jobTitle' => 'Agent', 'basicSalary' => '2500.00', 'citizenship' => 'MY']);
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('self'));
     }
 
     public function test_every_role_can_view_and_update_its_own_profile_without_module_permissions(): void
     {
-        $custom = Role::factory()->create();
-        foreach (Role::query()->get()->push($custom)->unique('id') as $role) {
+        $custom = Role::factory()->state(['accountBookId' => 'company'])->create();
+        foreach (Role::query()->where('accountBookId', 'company')->get()->push($custom)->unique('id') as $role) {
             $role->permissions()->detach();
-            DB::table('User')->where('id', 'self')->update(['role_id' => $role->id]);
+            DB::table('AtlasCompanyMembership')->where('userId', 'self')->where('accountBookId', 'company')->update(['role_id' => $role->id]);
+            LegacyAgencyFixture::memberships();
             $this->actingAs(User::query()->findOrFail('self'))->get('/profile')->assertOk()
                 ->assertInertia(fn (AssertableInertia $page) => $page->component('Profile')
                     ->where('profile.email', 'self@example.test')->where('employment.employeeNo', 'EMP-1')->missing('profile.passwordHash'));
@@ -150,10 +155,18 @@ class ProfileTest extends TestCase
     public function test_profile_does_not_expose_or_update_whatsapp_number(): void
     {
         DB::table('User')->where('id', 'self')->update(['whatsappNumber' => '+60111111111']);
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('self'))->get('/profile')->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->missing('profile.whatsappNumber'));
         $this->put('/profile', ['name' => 'My Name', 'whatsappNumber' => '+60222222222'])->assertSessionHasNoErrors();
         $this->assertDatabaseHas('User', ['id' => 'self', 'whatsappNumber' => '+60111111111']);
+    }
+
+    public function test_profile_updates_cannot_grant_platform_owner_access(): void
+    {
+        $this->put('/profile', ['name' => 'My Name', 'is_platform_owner' => true])->assertSessionHasNoErrors();
+        $this->assertFalse(User::query()->findOrFail('self')->is_platform_owner);
+        $this->get('/platform')->assertRedirect('/platform/login');
     }
 
     public function test_profile_photo_can_be_uploaded_and_removed(): void

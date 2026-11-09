@@ -220,6 +220,7 @@ final class AssistantProposalController extends Controller
         }
 
         $row = $query->firstOrFail();
+        app(AssistantActorResolver::class)->assertProposalContext($row);
         if (in_array($row->action_name, ['leave.apply.v1', 'leave.decide.v1', 'claim.apply.v1', 'claim.decide.v1', 'payroll.period.open.v1', 'payroll.line.save.v1'], true)) {
             abort_unless($row->requesting_user_id === $request->user()->id, 404);
             abort_unless($request->input('conversation_id') === $row->conversation_id, 403, 'Confirm this proposal in its original conversation.');

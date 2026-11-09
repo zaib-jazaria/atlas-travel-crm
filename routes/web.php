@@ -48,6 +48,7 @@ use App\Http\Controllers\PassengerController;
 use App\Http\Controllers\PayrollComplianceController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PermissionAdministrationController;
+use App\Http\Controllers\PlatformController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QuoteAcceptanceController;
 use App\Http\Controllers\ResourceController;
@@ -82,16 +83,37 @@ Route::get('/account/setup/{token}', [UserInvitationController::class, 'show'])
 Route::post('/account/setup/{token}', [UserInvitationController::class, 'store'])
     ->where('token', '[a-f0-9]{64}')->middleware('throttle:5,1')->name('user-invitations.store');
 
-Route::middleware('guest')->group(function (): void {
+Route::middleware('guest:web')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
-    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:5,1');
+    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:5,1')->name('login.store');
     Route::get('/forgot-password', [PasswordRecoveryController::class, 'requestForm'])->name('password.request');
     Route::post('/forgot-password', [PasswordRecoveryController::class, 'sendLink'])->middleware('throttle:5,1')->name('password.email');
     Route::get('/password/reset/{token}', [PasswordRecoveryController::class, 'resetForm'])->name('password.reset');
     Route::post('/password/reset', [PasswordRecoveryController::class, 'reset'])->middleware('throttle:5,1')->name('password.update');
 });
 
-Route::middleware('auth')->group(function (): void {
+Route::middleware('guest:platform')->prefix('platform')->name('platform.')->group(function (): void {
+    Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
+    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->middleware('throttle:5,1')->name('login.store');
+    Route::get('/forgot-password', [PasswordRecoveryController::class, 'requestForm'])->name('password.request');
+    Route::post('/forgot-password', [PasswordRecoveryController::class, 'sendLink'])->middleware('throttle:5,1')->name('password.email');
+    Route::get('/password/reset/{token}', [PasswordRecoveryController::class, 'resetForm'])->name('password.reset');
+    Route::post('/password/reset', [PasswordRecoveryController::class, 'reset'])->middleware('throttle:5,1')->name('password.update');
+});
+Route::middleware('auth:platform')->prefix('platform')->name('platform.')->group(function (): void {
+    Route::middleware('can:access-platform')->group(function (): void {
+        Route::get('/', PlatformController::class)->name('index');
+        Route::post('/agencies', [PlatformController::class, 'store'])->name('agencies.store');
+        Route::get('/agencies/{agency}', [PlatformController::class, 'show'])->name('agencies.show');
+        Route::patch('/agencies/{agency}', [PlatformController::class, 'update'])->name('agencies.update');
+        Route::put('/agencies/{agency}/status', [PlatformController::class, 'status'])->name('agencies.status');
+        Route::post('/agencies/{agency}/administrators/{administrator}/invitation/resend', [PlatformController::class, 'resendInvitation'])
+            ->name('agencies.invitations.resend');
+    });
+    Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
+});
+
+Route::middleware('auth:web')->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
     Route::middleware(['atlas.company', 'atlas.permissions'])->group(function (): void {
         Route::get('/company/logo', [CompanyProfileSettingsController::class, 'logo'])->name('company.logo');
@@ -100,8 +122,8 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/profile/photo', [UserAdministrationController::class, 'photo'])->name('profile.photo');
         Route::prefix('users')->name('administration.')->group(function (): void {
             Route::resource('users', UserAdministrationController::class)->only(['index', 'show', 'create', 'store', 'edit', 'update']);
-            Route::resource('roles', RoleAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
-            Route::resource('permissions', PermissionAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update']);
+            Route::resource('roles', RoleAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
+            Route::resource('permissions', PermissionAdministrationController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
         });
 
         Route::redirect('/modules/settings/team', '/users/users');

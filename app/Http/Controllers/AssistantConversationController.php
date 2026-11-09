@@ -59,10 +59,10 @@ final class AssistantConversationController extends Controller
     {
         $row = $this->conversation($request, $conversation);
         $messages = DB::table('atlas_ai_messages')->where('conversation_id', $row->id)->orderBy('created_at')->limit(200)->get()
-            ->map(function (object $message): array {
+            ->map(function (object $message) use ($request): array {
                 $metadata = is_string($message->response_metadata) ? json_decode($message->response_metadata, true) : $message->response_metadata;
-                $proposal = isset($metadata['proposal_id']) ? DB::table('atlas_ai_proposals')->where('id', $metadata['proposal_id'])->first() : null;
-                $task = isset($metadata['task_id']) ? DB::table('atlas_ai_tasks')->where('id', $metadata['task_id'])
+                $proposal = isset($metadata['proposal_id']) ? DB::table('atlas_ai_proposals')->where('id', $metadata['proposal_id'])->where('account_book_id', $request->attributes->get('atlas.company')->id)->where('conversation_id', $message->conversation_id)->first() : null;
+                $task = isset($metadata['task_id']) ? DB::table('atlas_ai_tasks')->where('account_book_id', $request->attributes->get('atlas.company')->id)->where('id', $metadata['task_id'])
                     ->where('conversation_id', $message->conversation_id)->first(['status', 'workflow_key', 'next_step', 'pause_reason', 'completed_at']) : null;
 
                 return ['id' => $message->id, 'role' => $message->role, 'content' => $message->content, 'status' => $message->status,

@@ -2,7 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\User;
+use App\Services\Auth\AgencyAccess;
+use App\Services\Auth\UserIdentityProtection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -24,7 +25,8 @@ class ProfileController extends Controller
             'startDate' => $employee->startDate, 'endDate' => $employee->endDate,
             'basicSalary' => $employee->basicSalary, 'fixedAllowance' => $employee->fixedAllowance,
             'branch' => $employee->branchId ? DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('id', $employee->branchId)->value('name') : null,
-            'manager' => $employee->managerUserId ? DB::table('User')->where('id', $employee->managerUserId)->value('name') : null,
+            'manager' => $employee->managerUserId ? DB::table('User')->whereIn('id', app(AgencyAccess::class)->userIds($companyId, false))
+                ->where('id', $employee->managerUserId)->value('name') : null,
         ] : null;
 
         return Inertia::render('Profile', [
@@ -57,7 +59,9 @@ class ProfileController extends Controller
         }
         $data = $request->validate($rules);
         DB::transaction(function () use ($request, $data, $companyId): void {
-            $user = User::query()->whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
+            $identities = app(UserIdentityProtection::class);
+            $identities->lockCompany($companyId);
+            $user = $identities->lockUser((string) $request->user()->id);
             $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('userId', $user->id)->lockForUpdate()->first();
             if (array_key_exists('email', $data) && $data['email'] !== $user->email) {
                 throw ValidationException::withMessages(['email' => 'Your email address cannot be changed from your profile.']);

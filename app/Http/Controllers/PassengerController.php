@@ -159,7 +159,11 @@ class PassengerController extends Controller
             $query->lockForUpdate();
         }
 
-        return $query->firstOrFail(['id', 'reference', 'status', 'travelers', 'departureId']);
+        $booking = $query->firstOrFail(['id', 'reference', 'status', 'travelers', 'departureId']);
+        abort_if($booking->departureId && ! DB::table('TravelDeparture')
+            ->where('accountBookId', $request->attributes->get('atlas.company')->id)->where('id', $booking->departureId)->exists(), 404);
+
+        return $booking;
     }
 
     private function authorizeWrite(Request $request): void

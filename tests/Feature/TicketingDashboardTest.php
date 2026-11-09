@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\LegacyAgencyFixture;
 use Tests\TestCase;
 
 class TicketingDashboardTest extends TestCase
@@ -104,7 +105,10 @@ class TicketingDashboardTest extends TestCase
         ]);
         DB::table('User')->insert(['id' => 'staff', 'accountBookId' => 'company', 'name' => 'Amina',
             'email' => 'ticketing@example.test', 'passwordHash' => 'hash', 'role' => 'CLERK']);
+        LegacyAgencyFixture::schema();
         $this->seed(RolePermissionSeeder::class);
+        LegacyAgencyFixture::memberships();
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('staff'));
     }
 
@@ -188,8 +192,8 @@ class TicketingDashboardTest extends TestCase
 
     public function test_popup_permissions_and_role_scope_match_the_dashboard(): void
     {
-        $role = Role::query()->where('name', 'TICKETING')->sole();
-        $role->permissions()->sync(Permission::query()->whereIn('name', ['dashboard.view', 'travel.enquiries.view'])->pluck('id'));
+        $role = Role::query()->where('accountBookId', 'company')->where('name', 'TICKETING')->sole();
+        $role->permissions()->sync(Permission::query()->where('accountBookId', 'company')->whereIn('name', ['dashboard.view', 'travel.enquiries.view'])->pluck('id'));
         $this->enquiry('visible');
         $this->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page->component('Travel/TicketingDashboard')
             ->where('access.enquiries', true)->where('access.bookings', false)->where('access.createEnquiry', false)
@@ -198,7 +202,8 @@ class TicketingDashboardTest extends TestCase
             ->assertJsonPath('data.0.href', '/modules/travel/enquiries?search=EN-visible');
         $this->getJson('/dashboard/ticketing/records/awaiting-approval')->assertForbidden();
         $this->getJson('/dashboard/ticketing/records/unknown')->assertNotFound();
-        DB::table('User')->where('id', 'staff')->update(['role_id' => Role::query()->where('name', 'ADMIN')->value('id'), 'role' => 'ADMIN']);
+        DB::table('AtlasCompanyMembership')->where('userId', 'staff')->where('accountBookId', 'company')->update(['role_id' => Role::query()->where('accountBookId', 'company')->where('name', 'ADMIN')->value('id'), 'role' => 'ADMIN']);
+        LegacyAgencyFixture::memberships();
         $this->actingAs(User::query()->findOrFail('staff'))->getJson('/dashboard/ticketing/records/recent-enquiries')->assertForbidden();
         $this->app['auth']->guard()->logout();
         $this->getJson('/dashboard/ticketing/records/recent-enquiries')->assertUnauthorized();

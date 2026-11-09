@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\Hr\PayrollWorkflowService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -32,9 +33,11 @@ class PayrollController extends Controller
         $runId = (string) $request->query('run', $runs->first()?->id ?? '');
         $run = $runId !== '' ? DB::table('AtlasPayrollRun')->where('accountBookId', $companyId)->where('id', $runId)->first() : null;
         $employees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('employmentStatus', 'ACTIVE')->orderBy('fullName')->get(['id', 'employeeNo', 'fullName', 'basicSalary', 'fixedAllowance', 'identityNumber', 'passportNumber', 'taxNumber']);
-        $lines = $run ? DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('l.payrollRunId', $run->id)->orderBy('e.fullName')->get([...array_map(fn ($field) => 'l.'.$field, ['id', 'employeeId', ...self::LINE_AMOUNTS, 'source']), 'e.employeeNo', 'e.fullName']) : collect();
+        $lines = $run ? DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('e.accountBookId', $companyId)->where('l.payrollRunId', $run->id)->orderBy('e.fullName')->get([...array_map(fn ($field) => 'l.'.$field, ['id', 'employeeId', ...self::LINE_AMOUNTS, 'source']), 'e.employeeNo', 'e.fullName']) : collect();
         $attendance = $run ? $this->attendanceSummary($companyId, $run, $employees) : ['standardHours' => 8, 'employees' => [], 'unreviewed' => 0, 'open' => 0];
-        $tp3 = DB::table('AtlasPayrollOpeningBalance as b')->join('AtlasEmployee as e', 'e.id', '=', 'b.employeeId')->where('b.accountBookId', $companyId)->where('b.year', $year)->orderBy('e.fullName')->get([...array_map(fn ($field) => 'b.'.$field, ['employeeId', ...self::TP3_AMOUNTS, 'source']), 'e.employeeNo', 'e.fullName']);
+        $tp3 = DB::table('AtlasPayrollOpeningBalance as b')->join('AtlasEmployee as e', function ($join): void {
+            $join->on('e.id', '=', 'b.employeeId')->on('e.accountBookId', '=', 'b.accountBookId');
+        })->where('b.accountBookId', $companyId)->where('b.year', $year)->orderBy('e.fullName')->get([...array_map(fn ($field) => 'b.'.$field, ['employeeId', ...self::TP3_AMOUNTS, 'source']), 'e.employeeNo', 'e.fullName']);
         $annualEmployees = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->orderBy('fullName')->get(['id', 'employeeNo', 'fullName', 'employmentStatus', 'identityNumber', 'oldIdentityNumber', 'passportNumber', 'taxNumber', 'epfNumber', 'endDate']);
         $annualReports = DB::table('AtlasStatutoryAnnualReport')->where('accountBookId', $companyId)->where('year', $statutoryYear)->get(['employeeId', 'data', 'reviewedAt'])->keyBy('employeeId');
         $statutoryFilings = DB::table('AtlasStatutoryFiling')->where('accountBookId', $companyId)->where('year', $statutoryYear)->get(['formType', 'status', 'filedAt', 'receiptReference'])->keyBy('formType');
@@ -53,7 +56,7 @@ class PayrollController extends Controller
      * The OT amount is an indicative weekday estimate for human review; it is
      * never silently added to payroll or statutory figures.
      *
-     * @param \Illuminate\Support\Collection<int, object> $employees
+     * @param  Collection<int, object>  $employees
      * @return array<string, mixed>
      */
     private function attendanceSummary(string $companyId, object $run, $employees): array
@@ -92,12 +95,14 @@ class PayrollController extends Controller
                 if ($inPeriod) {
                     $totals[$record->employeeId]['openRecords']++;
                 }
+
                 continue;
             }
             if ($record->status === 'PENDING') {
                 if ($inPeriod) {
                     $totals[$record->employeeId]['pendingRecords']++;
                 }
+
                 continue;
             }
             if ($record->status !== 'APPROVED' || $record->workedMinutes === null) {
@@ -292,7 +297,9 @@ class PayrollController extends Controller
             abort_unless($run, 404);
             abort_if($run->status !== 'DRAFT', 409, 'This period is already approved.');
             abort_if($run->createdById === $request->user()->id, 403, 'A second authorized user must approve payroll.');
-            $count = DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('l.payrollRunId', $runId)->where(function ($q) {
+            abort_if(DB::table('AtlasPayrollLine as line')->join('AtlasEmployee as employee', 'employee.id', '=', 'line.employeeId')
+                ->where('line.payrollRunId', $runId)->where('employee.accountBookId', '!=', $companyId)->exists(), 422, 'Payroll contains an employee from another agency.');
+            $count = DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('e.accountBookId', $companyId)->where('l.payrollRunId', $runId)->where(function ($q) {
                 $q->whereNull('e.identityNumber')->whereNull('e.passportNumber')->orWhere('e.fullName', '');
             })->count();
             abort_if($count > 0, 422, 'Every employee needs a name and identity or passport number before approval.');
@@ -313,7 +320,7 @@ class PayrollController extends Controller
         abort_if($kind !== 'epf-borang-a' && (int) $run->year !== 2026, 422, 'The PCB / PERKESO text layouts currently available in Atlas are versioned for 2026 only.');
         $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $bookId)->first();
         abort_unless($profile, 422, 'Complete the company profile first.');
-        $lines = DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('l.payrollRunId', $runId)->get(['l.*', 'e.employeeNo', 'e.fullName', 'e.taxNumber', 'e.identityNumber', 'e.oldIdentityNumber', 'e.passportNumber', 'e.countryCode', 'e.socsoNumber', 'e.epfNumber']);
+        $lines = DB::table('AtlasPayrollLine as l')->join('AtlasEmployee as e', 'e.id', '=', 'l.employeeId')->where('e.accountBookId', $bookId)->where('l.payrollRunId', $runId)->get(['l.*', 'e.employeeNo', 'e.fullName', 'e.taxNumber', 'e.identityNumber', 'e.oldIdentityNumber', 'e.passportNumber', 'e.countryCode', 'e.socsoNumber', 'e.epfNumber']);
         if ($kind === 'epf-borang-a') {
             $rows = $lines->filter(fn ($line) => (float) $line->epfEmployee + (float) $line->epfEmployer > 0);
             abort_if($rows->isEmpty(), 422, 'No EPF contributions exist for this period.');

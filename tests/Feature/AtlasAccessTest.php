@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\Auth\UserIdentityProtection;
+use App\Services\Hr\EmployeeAccessService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class AtlasAccessTest extends TestCase
@@ -263,6 +266,66 @@ class AtlasAccessTest extends TestCase
         $this->assertDatabaseHas('User', ['id' => $admin->id, 'active' => true]);
         DB::table('User')->where('id', $admin->id)->update(['role' => 'CLERK']);
         $this->actingAs($admin->fresh())->post('/hr/employees/self-employee/terminate')->assertForbidden();
+    }
+
+    public function test_employee_termination_and_inactive_updates_cannot_disable_a_platform_owner_or_memberships(): void
+    {
+        $admin = $this->seedEmployeeAdmin();
+        (require database_path('migrations/2026_11_08_072633_add_is_platform_owner_to_user_table.php'))->up();
+        $userId = (string) Str::uuid();
+        DB::table('User')->insert(['id' => $userId, 'name' => 'Protected Owner', 'email' => 'protected@example.test',
+            'passwordHash' => 'unchanged', 'role' => 'CLERK', 'accountBookId' => 'company-own', 'active' => true, 'is_platform_owner' => true]);
+        DB::table('AtlasCompanyMembership')->insert([
+            ['id' => 'protected-own', 'userId' => $userId, 'accountBookId' => 'company-own', 'role' => 'CLERK', 'active' => true],
+            ['id' => 'protected-other', 'userId' => $userId, 'accountBookId' => 'company-other', 'role' => 'CLERK', 'active' => true],
+        ]);
+        DB::table('AtlasEmployee')->insert(['id' => 'protected-employee', 'accountBookId' => 'company-own', 'userId' => $userId,
+            'employeeNo' => 'PROTECTED', 'fullName' => 'Protected Owner', 'email' => 'protected@example.test', 'employmentStatus' => 'ACTIVE', 'citizenship' => 'MY']);
+        $before = (array) DB::table('AtlasEmployee')->where('id', 'protected-employee')->first();
+        $this->actingAs($admin)->post('/hr/employees/protected-employee/terminate')->assertForbidden();
+        $this->put('/hr/employees/protected-employee', ['employeeNo' => 'PROTECTED', 'fullName' => 'Protected Owner',
+            'email' => 'protected@example.test', 'employmentStatus' => 'TERMINATED', 'citizenship' => 'MY', 'branchId' => null, 'userId' => $userId])->assertForbidden();
+        $this->assertSame($before, (array) DB::table('AtlasEmployee')->where('id', 'protected-employee')->first());
+        $this->assertDatabaseHas('User', ['id' => $userId, 'active' => true, 'is_platform_owner' => true, 'passwordHash' => 'unchanged']);
+        $this->assertSame(2, DB::table('AtlasCompanyMembership')->where('userId', $userId)->where('active', true)->count());
+        DB::table('User')->where('id', $userId)->update(['active' => false]);
+        try {
+            app(EmployeeAccessService::class)->disable('company-own', $userId);
+            $this->fail('Even an inactive flagged owner must be protected.');
+        } catch (HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+        $this->assertSame(2, DB::table('AtlasCompanyMembership')->where('userId', $userId)->where('active', true)->count());
+    }
+
+    /** Single-connection status recheck regression; not a database concurrency test. */
+    public function test_employee_disable_rechecks_platform_status_inside_the_transaction(): void
+    {
+        $admin = $this->seedEmployeeAdmin();
+        (require database_path('migrations/2026_11_08_072633_add_is_platform_owner_to_user_table.php'))->up();
+        DB::table('User')->insert(['id' => 'newly-privileged', 'name' => 'Employee', 'email' => 'newly@example.test',
+            'passwordHash' => 'unchanged', 'role' => 'CLERK', 'accountBookId' => 'company-own', 'active' => true]);
+        DB::table('AtlasEmployee')->insert(['id' => 'newly-privileged-employee', 'accountBookId' => 'company-own', 'userId' => 'newly-privileged',
+            'fullName' => 'Employee', 'employmentStatus' => 'ACTIVE']);
+        DB::table('AtlasCompanyMembership')->insert(['id' => 'newly-membership', 'userId' => 'newly-privileged', 'accountBookId' => 'company-own', 'role' => 'CLERK', 'active' => true]);
+        $protection = new class extends UserIdentityProtection
+        {
+            public bool $insideTransaction = false;
+
+            public function lockUser(string $userId, ?string $companyId = null): User
+            {
+                $this->insideTransaction = DB::transactionLevel() > 0;
+                DB::table('User')->where('id', $userId)->update(['is_platform_owner' => true]);
+
+                return parent::lockUser($userId, $companyId);
+            }
+        };
+        $this->app->instance(UserIdentityProtection::class, $protection);
+        $this->actingAs($admin)->post('/hr/employees/newly-privileged-employee/terminate')->assertForbidden();
+        $this->assertTrue($protection->insideTransaction);
+        $this->assertDatabaseHas('User', ['id' => 'newly-privileged', 'active' => true]);
+        $this->assertDatabaseHas('AtlasEmployee', ['id' => 'newly-privileged-employee', 'employmentStatus' => 'ACTIVE', 'endDate' => null]);
+        $this->assertDatabaseHas('AtlasCompanyMembership', ['id' => 'newly-membership', 'active' => true]);
     }
 
     public function test_employee_codes_and_emails_are_unique_when_creating_updating_and_importing(): void

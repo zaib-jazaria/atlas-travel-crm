@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -205,9 +206,7 @@ final class HrSettingsController extends Controller
 
     private function supervisors(string $companyId): array
     {
-        return DB::table('User as user')->where('user.active', true)->where(function ($query) use ($companyId): void {
-            $query->where('user.accountBookId', $companyId)->orWhereIn('user.id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
-        })->orderBy('user.name')->get(['user.id', 'user.name', 'user.email'])->map(fn (object $user): array => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email])->all();
+        return app(AgencyAccess::class)->users($companyId, 'user')->orderBy('user.name')->get(['user.id', 'user.name', 'user.email'])->map(fn (object $user): array => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email])->all();
     }
 
     private function validateCompanyUsers(array $validated, string $companyId, string $section, string $tab): void

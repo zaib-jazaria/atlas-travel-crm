@@ -17,8 +17,12 @@ class CommissionController extends Controller
     public function index(Request $request): InertiaResponse
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $bookings = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->join('TravelPackage as package', 'package.id', '=', 'booking.packageId')
+        $bookings = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->join('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'booking.packageId')->on('package.accountBookId', '=', 'booking.accountBookId');
+            })
             ->join('User as salesperson', 'salesperson.id', '=', 'booking.salesUserId')
             ->where('booking.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->where('package.accountBookId', $companyId)->where('booking.status', '!=', 'CANCELLED')

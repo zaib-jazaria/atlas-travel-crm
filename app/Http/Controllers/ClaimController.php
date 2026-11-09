@@ -119,7 +119,9 @@ class ClaimController extends Controller
     private function row(Request $request, string $id, bool $review = false): object
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $query = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', 'employee.id', '=', 'claim.employeeId')
+        $query = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', function ($join): void {
+            $join->on('employee.id', '=', 'claim.employeeId')->on('employee.accountBookId', '=', 'claim.accountBookId');
+        })
             ->where('claim.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('claim.id', $id);
         RecordAccess::scope($request, $query, 'AtlasHrClaim', 'claim', $review);
 

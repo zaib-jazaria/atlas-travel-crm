@@ -89,7 +89,9 @@ final class LeaveWorkflowService
             $employeeId = DB::table('AtlasHrLeaveRequest')->where('accountBookId', $companyId)->where('id', $requestId)->value('employeeId');
             DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employeeId)->lockForUpdate()->first();
         }
-        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', function ($join): void {
+            $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+        })
             ->where('leave.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('leave.id', $requestId);
         if ($lock) {
             $query->lockForUpdate();
@@ -184,7 +186,9 @@ final class LeaveWorkflowService
     /** @return list<array<string, mixed>> */
     public function pending(string $companyId, string $userId, string $role): array
     {
-        $rows = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+        $rows = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', function ($join): void {
+            $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+        })
             ->where('leave.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('leave.status', 'PENDING')
             ->where(fn ($query) => $query->whereNull('employee.userId')->orWhere('employee.userId', '<>', $userId));
 

@@ -28,12 +28,14 @@ final class RecordAccess
 
     public static function scope(Request $request, Builder $query, string $table, ?string $alias = null, bool $includeReview = true): Builder
     {
+        $companyId = $request->attributes->get('atlas.company')?->id;
+        abort_unless(is_string($companyId) && $companyId !== '', 403, 'A verified agency context is required.');
+        $query->where(($alias ?? $table).'.accountBookId', $companyId);
         if (! self::restricted($request)) {
             return $query;
         }
 
         $userId = $request->user()->id;
-        $companyId = $request->attributes->get('atlas.company')->id;
         $prefix = ($alias ?? $table).'.';
         $column = match ($table) {
             'TravelEnquiry', 'TravelConversation' => 'assignedToUserId',

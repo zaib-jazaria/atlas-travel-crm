@@ -34,7 +34,7 @@ final class AtlasHrDemoDataSeeder extends Seeder
             throw new \RuntimeException('Atlas HR demo data may only be seeded in local or testing environments.');
         }
 
-        $owner = DB::table('User')->whereRaw('LOWER("email") = ?', ['ariff@jazaria.ai'])->first(['id', 'accountBookId']);
+        $owner = DB::table('User')->whereIn('accountBookId', DB::table('AccountBook')->where('code', AtlasLocalCompanySeeder::COMPANY_CODE)->select('id'))->whereRaw('LOWER("email") = ?', ['ariff@jazaria.ai'])->first(['id', 'accountBookId']);
         $company = DB::table('AccountBook')->where('code', 'ATLASLOCAL')->first(['id']);
         $company ??= $owner?->accountBookId ? DB::table('AccountBook')->where('id', $owner->accountBookId)->first(['id']) : null;
         $branch = $company ? DB::table('AtlasBranch')->where('accountBookId', $company->id)->where('code', 'HQ')->first(['id']) : null;
@@ -180,8 +180,8 @@ final class AtlasHrDemoDataSeeder extends Seeder
     /** @param list<array<string, mixed>> $employees */
     private function seedPayroll(string $companyId, array $employees, string $ownerId): void
     {
-        $statutory = new MalaysiaStatutoryDeductionService();
-        $pcbCalculator = new LhdnPcbCalculator2026();
+        $statutory = new MalaysiaStatutoryDeductionService;
+        $pcbCalculator = new LhdnPcbCalculator2026;
         foreach ($employees as $employee) {
             $priorGross = 0.0;
             $priorEpf = 0.0;

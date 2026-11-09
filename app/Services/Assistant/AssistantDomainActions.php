@@ -817,7 +817,9 @@ final class AssistantDomainActions
 
             return $arguments;
         }
-        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', function ($join): void {
+            $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+        })
             ->where('leave.accountBookId', $actor->companyId)->where('employee.accountBookId', $actor->companyId)
             ->where('leave.status', 'PENDING')->where(fn ($query) => $query->whereNull('employee.userId')->orWhere('employee.userId', '<>', $actor->user->id));
         if (! empty($arguments['requestId'])) {
@@ -902,8 +904,12 @@ final class AssistantDomainActions
         if (($arguments['_missing_fields'] ?? []) !== []) {
             return ['title' => 'Booking selection needed', 'summary' => 'Choose one authorized open quotation before continuing.'];
         }
-        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->join('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->join('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'booking.packageId')->on('package.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'booking.status', 'booking.total', 'booking.travelers', 'booking.requestedDepartureDate', 'customer.name', 'package.name as package']);
 
         return ['title' => 'Confirm booking '.$row->reference, 'summary' => "Confirm {$row->package} for {$row->name}.",
@@ -918,8 +924,12 @@ final class AssistantDomainActions
         if (($arguments['_missing_fields'] ?? []) !== []) {
             return ['title' => 'Quotation selection needed', 'summary' => 'Provide one open booking quotation reference to prepare its WhatsApp share link.'];
         }
-        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->join('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->join('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'booking.packageId')->on('package.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'booking.status', 'booking.total', 'customer.name', 'customer.phone', 'customer.email', 'package.name as package']);
 
         $channel = $arguments['channel'] ?? 'whatsapp';
@@ -937,8 +947,12 @@ final class AssistantDomainActions
         if (($arguments['_missing_fields'] ?? []) !== []) {
             return ['title' => 'Payment receipt details needed', 'summary' => 'Provide the confirmed booking, amount, method and attach the payment slip.'];
         }
-        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')->where('booking.accountBookId', $actor->companyId)
+        $row = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->join('CustomerInvoice as invoice', function ($join): void {
+                $join->on('invoice.id', '=', 'booking.financeInvoiceId')->on('invoice.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->where('booking.id', $arguments['bookingId'])->first(['booking.reference', 'customer.name', 'invoice.number', 'invoice.balance']);
         $attachment = DB::table('atlas_ai_attachments')->where('id', $arguments['attachmentId'])->first(['original_name']);
 
@@ -956,8 +970,12 @@ final class AssistantDomainActions
             return ['title' => 'Deposit allocation details needed', 'summary' => 'Choose an unallocated deposit and a confirmed booking, then enter the amount to apply.'];
         }
         $deposit = DB::table('TravelUnallocatedDeposit')->where('accountBookId', $actor->companyId)->where('id', $arguments['depositId'])->first();
-        $booking = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')->where('booking.accountBookId', $actor->companyId)
+        $booking = DB::table('TravelBooking as booking')->join('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->join('CustomerInvoice as invoice', function ($join): void {
+                $join->on('invoice.id', '=', 'booking.financeInvoiceId')->on('invoice.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->where('booking.id', $arguments['bookingId'])->first(['customer.name', 'invoice.number', 'invoice.balance']);
 
         return ['title' => 'Apply deposit to '.$arguments['bookingReference'],
@@ -989,7 +1007,9 @@ final class AssistantDomainActions
         if (($arguments['_missing_fields'] ?? []) !== []) {
             return ['title' => 'Leave decision details needed', 'summary' => 'Choose the request and provide any required review reason before confirmation.'];
         }
-        $row = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+        $row = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', function ($join): void {
+            $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+        })
             ->where('leave.accountBookId', $actor->companyId)->where('employee.accountBookId', $actor->companyId)->where('leave.id', $arguments['requestId'])
             ->first(['leave.leaveType', 'leave.startDate', 'leave.endDate', 'leave.reason', 'leave.approvalStep', 'leave.attachmentName', 'employee.fullName', 'employee.userId']);
 
@@ -1121,8 +1141,12 @@ final class AssistantDomainActions
 
     private function searchBookings(AssistantActor $actor, string $term): array
     {
-        $query = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->leftJoin('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+        $query = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->leftJoin('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'booking.packageId')->on('package.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
         if (trim($term) !== '') {
             $like = '%'.trim($term).'%';
@@ -1151,7 +1175,9 @@ final class AssistantDomainActions
             $sections['leave_requests'] = $this->leave->pending($companyId, $actor->user->id, $actor->role);
         }
         if (in_array($scope, ['all', 'claims'], true) && $actor->allowsPermission('hr.claims.view')) {
-            $sections['claims'] = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', 'employee.id', '=', 'claim.employeeId')
+            $sections['claims'] = DB::table('AtlasHrClaim as claim')->join('AtlasEmployee as employee', function ($join): void {
+                $join->on('employee.id', '=', 'claim.employeeId')->on('employee.accountBookId', '=', 'claim.accountBookId');
+            })
                 ->where('claim.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('claim.status', 'PENDING')
                 ->when(in_array($actor->role, ['CLERK', 'VIEWER'], true), fn ($query) => $query->where(fn ($scope) => $scope->where('employee.userId', $actor->user->id)->orWhere('employee.managerUserId', $actor->user->id)))
                 ->orderBy('claim.claimDate')->limit(25)->get(['claim.id', 'claim.claimDate', 'claim.category', 'claim.amount', 'claim.status', 'employee.fullName'])
@@ -1162,7 +1188,9 @@ final class AssistantDomainActions
                 ])->all();
         }
         if (in_array($scope, ['all', 'unpaid_invoices'], true) && $actor->allowsPermission('finance.invoices.view')) {
-            $sections['unpaid_invoices'] = DB::table('CustomerInvoice as invoice')->join('Customer as customer', 'customer.id', '=', 'invoice.customerId')
+            $sections['unpaid_invoices'] = DB::table('CustomerInvoice as invoice')->join('Customer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'invoice.customerId')->on('customer.accountBookId', '=', 'invoice.accountBookId');
+            })
                 ->where('invoice.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
                 ->whereNotIn('invoice.status', ['PAID', 'VOID'])
                 ->orderBy('invoice.dueDate')->limit(25)->get(['invoice.id', 'invoice.number', 'invoice.dueDate', 'invoice.balance', 'invoice.currency', 'customer.name'])
@@ -1173,7 +1201,9 @@ final class AssistantDomainActions
                 ])->all();
         }
         if (in_array($scope, ['all', 'supplier_bills'], true) && $actor->allowsPermission('finance.supplier-bills.view')) {
-            $sections['supplier_bills'] = DB::table('SupplierInvoice as invoice')->join('Supplier as supplier', 'supplier.id', '=', 'invoice.supplierId')
+            $sections['supplier_bills'] = DB::table('SupplierInvoice as invoice')->join('Supplier as supplier', function ($join): void {
+                $join->on('supplier.id', '=', 'invoice.supplierId')->on('supplier.accountBookId', '=', 'invoice.accountBookId');
+            })
                 ->where('invoice.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)
                 ->where('invoice.status', '<>', 'VOID')->where('invoice.balance', '>', 0)
                 ->orderBy('invoice.dueDate')->limit(25)->get(['invoice.id', 'invoice.number', 'invoice.dueDate', 'invoice.balance', 'invoice.currency', 'supplier.name'])
@@ -1192,7 +1222,9 @@ final class AssistantDomainActions
                 ])->all();
         }
         if (in_array($scope, ['all', 'bank_reconciliation'], true) && $actor->allowsPermission('finance.banks.view')) {
-            $sections['bank_reconciliation'] = DB::table('BankReconciliation as reconciliation')->join('BankAccount as bank', 'bank.id', '=', 'reconciliation.bankAccountId')
+            $sections['bank_reconciliation'] = DB::table('BankReconciliation as reconciliation')->join('BankAccount as bank', function ($join): void {
+                $join->on('bank.id', '=', 'reconciliation.bankAccountId')->on('bank.accountBookId', '=', 'reconciliation.accountBookId');
+            })
                 ->where('reconciliation.accountBookId', $companyId)->where('bank.accountBookId', $companyId)->where('reconciliation.status', 'DRAFT')
                 ->orderBy('reconciliation.statementDate')->limit(20)->get(['reconciliation.id', 'reconciliation.statementDate', 'reconciliation.statementBalance', 'bank.name as bankName', 'bank.id as bankId'])
                 ->map(fn (object $row): array => [
@@ -1201,7 +1233,9 @@ final class AssistantDomainActions
                 ])->all();
         }
         if (in_array($scope, ['all', 'commissions'], true) && $actor->allowsPermission('travel.commissions.view')) {
-            $sections['commissions'] = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            $sections['commissions'] = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+            })
                 ->where('booking.accountBookId', $companyId)->where('booking.commissionStatus', 'PENDING')->where('booking.status', '<>', 'CANCELLED')
                 ->when($actor->role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $actor->user->id))
                 ->orderByDesc('booking.createdAt')->limit(25)->get(['booking.id', 'booking.reference', 'booking.commissionAmount', 'customer.name as customer'])
@@ -1211,7 +1245,9 @@ final class AssistantDomainActions
                 ])->all();
         }
         if (in_array($scope, ['all', 'attendance'], true) && $actor->allowsPermission('hr.attendance.view')) {
-            $sections['attendance'] = DB::table('AtlasHrAttendance as attendance')->join('AtlasEmployee as employee', 'employee.id', '=', 'attendance.employeeId')
+            $sections['attendance'] = DB::table('AtlasHrAttendance as attendance')->join('AtlasEmployee as employee', function ($join): void {
+                $join->on('employee.id', '=', 'attendance.employeeId')->on('employee.accountBookId', '=', 'attendance.accountBookId');
+            })
                 ->where('attendance.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->whereNull('attendance.clockOut')
                 ->when(in_array($actor->role, ['CLERK', 'VIEWER'], true), fn ($query) => $query->where('employee.userId', $actor->user->id))
                 ->orderBy('attendance.clockIn')->limit(25)->get(['attendance.clockIn', 'employee.fullName'])
@@ -1334,8 +1370,12 @@ final class AssistantDomainActions
 
     private function bookingDetails(AssistantActor $actor, string $reference): array
     {
-        $query = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-            ->leftJoin('TravelPackage as package', 'package.id', '=', 'booking.packageId')->where('booking.accountBookId', $actor->companyId)
+        $query = DB::table('TravelBooking as booking')->leftJoin('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->leftJoin('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'booking.packageId')->on('package.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
         $term = trim($reference);
         if ($term !== '') {
@@ -1354,8 +1394,12 @@ final class AssistantDomainActions
 
     private function outstanding(AssistantActor $actor, string $term): array
     {
-        $query = DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'booking.financeInvoiceId')
-            ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')->where('booking.accountBookId', $actor->companyId)
+        $query = DB::table('TravelBooking as booking')->join('CustomerInvoice as invoice', function ($join): void {
+            $join->on('invoice.id', '=', 'booking.financeInvoiceId')->on('invoice.accountBookId', '=', 'booking.accountBookId');
+        })
+            ->join('TravelCustomer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+            })->where('booking.accountBookId', $actor->companyId)
             ->where('invoice.accountBookId', $actor->companyId)->where('booking.status', 'CONFIRMED')->whereNotIn('invoice.status', ['PAID', 'VOID'])
             ->when($actor->role === 'CLERK', fn ($builder) => $builder->where('booking.salesUserId', $actor->user->id));
         if ($term !== '') {

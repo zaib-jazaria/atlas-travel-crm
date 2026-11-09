@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
@@ -257,8 +258,8 @@ class WhatsAppBusinessSettingsController extends Controller
 
             return back()->with('success', 'Sender line restored to MyAtlas WhatsApp routing.');
         }
-        if (isset($data['assignedStaffId']) && ! DB::table('User')->where('accountBookId', $companyId)
-            ->where('id', $data['assignedStaffId'])->where('active', true)->where('role', '!=', 'VIEWER')->exists()) {
+        if (isset($data['assignedStaffId']) && ! app(AgencyAccess::class)->staff($companyId)
+            ->where('id', $data['assignedStaffId'])->where('active', true)->exists()) {
             throw ValidationException::withMessages(['assignedStaffId' => 'Choose an active staff member in this company.']);
         }
         $displayPhoneNumber = trim((string) $phoneNumber['displayPhoneNumber']);

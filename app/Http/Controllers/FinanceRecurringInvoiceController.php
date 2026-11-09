@@ -17,7 +17,9 @@ class FinanceRecurringInvoiceController extends Controller
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $templates = DB::table('RecurringInvoice as r')->join('Customer as c', 'c.id', '=', 'r.customerId')
+        $templates = DB::table('RecurringInvoice as r')->join('Customer as c', function ($join): void {
+            $join->on('c.id', '=', 'r.customerId')->on('c.accountBookId', '=', 'r.accountBookId');
+        })
             ->where('r.accountBookId', $companyId)->where('c.accountBookId', $companyId)->orderBy('r.nextRunDate')->get(['r.*', 'c.name as customerName']);
         $lines = DB::table('RecurringInvoiceLine')->whereIn('recurringId', $templates->pluck('id'))->orderBy('lineNo')->get()->groupBy('recurringId');
         foreach ($templates as $template) {

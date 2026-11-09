@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Services\Finance\GeneralLedgerService;
-use Illuminate\Support\Facades\Crypt;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -19,16 +21,18 @@ class MyInvoisService
 
     public function submitInvoice(string $companyId, string $invoiceId, string $environment): array
     {
-        $invoice = DB::table('CustomerInvoice as i')->join('Customer as c', 'c.id', '=', 'i.customerId')
+        $invoice = DB::table('CustomerInvoice as i')->join('Customer as c', function ($join): void {
+            $join->on('c.id', '=', 'i.customerId')->on('c.accountBookId', '=', 'i.accountBookId');
+        })
             ->where('i.accountBookId', $companyId)->where('i.id', $invoiceId)
             ->first(['i.*', 'c.name as buyerName', 'c.taxId as buyerTin', 'c.brn as buyerBrn', 'c.identificationType as buyerIdentificationType', 'c.identificationNumber as buyerIdentificationNumber', 'c.email as buyerEmail', 'c.phone as buyerPhone', 'c.addressLine1 as buyerAddress1', 'c.addressLine2 as buyerAddress2', 'c.city as buyerCity', 'c.state as buyerState', 'c.postalCode as buyerPostcode', 'c.country as buyerCountry']);
         abort_unless($invoice, 404);
         abort_unless($invoice->status === 'ISSUED', 409, 'Only issued invoices can be submitted to MyInvois.');
         abort_unless(strtoupper($invoice->currency) === 'MYR', 422, 'MyInvois submission currently supports MYR invoices only. Foreign-currency conversion has not been verified for this company.');
-        $issuedAtUtc = \Illuminate\Support\Carbon::parse($invoice->createdAt)->utc();
+        $issuedAtUtc = Carbon::parse($invoice->createdAt)->utc();
         abort_if($issuedAtUtc->isFuture() || $issuedAtUtc->diffInSeconds(now('UTC')) > 259200, 422,
             'This invoice is outside MyInvois’ 72-hour issuance window. Atlas uses its recorded creation timestamp as the issue time.');
-        abort_unless(\Illuminate\Support\Carbon::parse($invoice->date)->toDateString() === $issuedAtUtc->toDateString(), 422,
+        abort_unless(Carbon::parse($invoice->date)->toDateString() === $issuedAtUtc->toDateString(), 422,
             'The invoice date does not match its recorded UTC issue date. Correct the invoice date or issue a new compliant invoice before submission.');
         abort_if(GeneralLedgerService::toCents((string) $invoice->paid) > GeneralLedgerService::toCents((string) $invoice->total), 422, 'Invoice prepayment totals are invalid. Reconcile the invoice before MyInvois submission.');
 
@@ -154,7 +158,7 @@ class MyInvoisService
     {
         try {
             return Crypt::decryptString($value);
-        } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+        } catch (DecryptException) {
             return $value;
         }
     }
@@ -224,103 +228,103 @@ class MyInvoisService
         foreach ($taxGroups as $code => $group) {
             $taxableCents = $group->reduce(fn (int $sum, object $line): int => $sum + GeneralLedgerService::toCents((string) $line->subtotal), 0);
             $groupTaxCents = $group->reduce(fn (int $sum, object $line): int => $sum + GeneralLedgerService::toCents((string) $line->taxAmount), 0);
-            $taxSubtotals[] = ['TaxableAmount' => [['_'=>GeneralLedgerService::fromCents($taxableCents), 'currencyID'=>$currency]],
-                'TaxAmount' => [['_'=>GeneralLedgerService::fromCents($groupTaxCents), 'currencyID'=>$currency]],
-                'TaxCategory' => [['ID' => [['_'=>$code]], 'TaxScheme' => [['ID' => [['_'=>'OTH', 'schemeID'=>'UN/ECE 5153', 'schemeAgencyID'=>'6']]]]]]];
+            $taxSubtotals[] = ['TaxableAmount' => [['_' => GeneralLedgerService::fromCents($taxableCents), 'currencyID' => $currency]],
+                'TaxAmount' => [['_' => GeneralLedgerService::fromCents($groupTaxCents), 'currencyID' => $currency]],
+                'TaxCategory' => [['ID' => [['_' => $code]], 'TaxScheme' => [['ID' => [['_' => 'OTH', 'schemeID' => 'UN/ECE 5153', 'schemeAgencyID' => '6']]]]]]];
         }
         $ublLines = [];
         foreach ($lines as $index => $line) {
             $taxCode = $line->taxTypeCode ?: '06';
-            $taxScheme = ['ID' => [['_'=>'OTH', 'schemeID'=>'UN/ECE 5153', 'schemeAgencyID'=>'6']]];
+            $taxScheme = ['ID' => [['_' => 'OTH', 'schemeID' => 'UN/ECE 5153', 'schemeAgencyID' => '6']]];
             $taxCategory = [[
-                'ID' => [['_'=>$taxCode]],
-                'Percent' => [['_'=>bcadd(bcmul((string) ($line->taxRate ?? '0'), '100', 4), '0', 2)]],
+                'ID' => [['_' => $taxCode]],
+                'Percent' => [['_' => bcadd(bcmul((string) ($line->taxRate ?? '0'), '100', 4), '0', 2)]],
                 'TaxScheme' => [$taxScheme],
             ]];
             $ublLine = [
-                'ID' => [['_'=>(string) ($index + 1)]],
-                'InvoicedQuantity' => [['_'=>bcadd((string) $line->quantity, '0', 4), 'unitCode'=>'C62']],
-                'LineExtensionAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->subtotal)), 'currencyID'=>$currency]],
+                'ID' => [['_' => (string) ($index + 1)]],
+                'InvoicedQuantity' => [['_' => bcadd((string) $line->quantity, '0', 4), 'unitCode' => 'C62']],
+                'LineExtensionAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->subtotal)), 'currencyID' => $currency]],
                 'TaxTotal' => [[
-                    'TaxAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->taxAmount)), 'currencyID'=>$currency]],
+                    'TaxAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->taxAmount)), 'currencyID' => $currency]],
                     'TaxSubtotal' => [[
-                    'TaxableAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->subtotal)), 'currencyID'=>$currency]],
-                    'TaxAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->taxAmount)), 'currencyID'=>$currency]],
-                    'TaxCategory' => $taxCategory,
-                ]],
+                        'TaxableAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->subtotal)), 'currencyID' => $currency]],
+                        'TaxAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->taxAmount)), 'currencyID' => $currency]],
+                        'TaxCategory' => $taxCategory,
+                    ]],
                 ]],
                 'Item' => [[
-                    'Description' => [['_'=>$line->description]],
+                    'Description' => [['_' => $line->description]],
                     'CommodityClassification' => [[
-                        'ItemClassificationCode' => [['_'=>($line->classification ?: $line->itemClassification), 'listID'=>'CLASS']],
+                        'ItemClassificationCode' => [['_' => ($line->classification ?: $line->itemClassification), 'listID' => 'CLASS']],
                     ]],
                     'ClassifiedTaxCategory' => $taxCategory,
                 ]],
                 'Price' => [[
-                    'PriceAmount' => [['_'=>bcadd((string) $line->unitPrice, '0', 4), 'currencyID'=>$currency]],
+                    'PriceAmount' => [['_' => bcadd((string) $line->unitPrice, '0', 4), 'currencyID' => $currency]],
                 ]],
                 'ItemPriceExtension' => [[
-                    'Amount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->subtotal)), 'currencyID'=>$currency]],
+                    'Amount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->subtotal)), 'currencyID' => $currency]],
                 ]],
             ];
             if (GeneralLedgerService::toCents((string) $line->discount) > 0) {
                 $ublLine['AllowanceCharge'] = [[
-                    'ChargeIndicator' => [['_'=>false]],
-                    'AllowanceChargeReason' => [['_'=>'Line discount']],
-                    'Amount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->discount)), 'currencyID'=>$currency]],
+                    'ChargeIndicator' => [['_' => false]],
+                    'AllowanceChargeReason' => [['_' => 'Line discount']],
+                    'Amount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $line->discount)), 'currencyID' => $currency]],
                 ]];
             }
             $ublLines[] = $ublLine;
         }
         $party = static fn (string $tin, ?string $brn, string $name, array $address, ?string $email, ?string $phone, ?string $identificationType = null, ?string $identificationNumber = null, ?string $msic = null, ?string $activity = null) => [[
             'Party' => [['PartyIdentification' => array_values(array_filter([
-                ['ID' => [['_'=>$tin, 'schemeID'=>'TIN']]], $brn ? ['ID' => [['_'=>$brn, 'schemeID'=>'BRN']]] : null,
-                ($identificationType && $identificationNumber) ? ['ID' => [['_'=>$identificationNumber, 'schemeID'=>$identificationType]]] : null,
-            ])), 'PostalAddress' => [$address], 'PartyName' => [['Name' => [['_'=>$name]]],], 'PartyTaxScheme' => [[
-                'CompanyID' => [['_'=>$tin]], 'TaxScheme' => [['ID' => [['_'=>'OTH', 'schemeID'=>'UN/ECE 5153', 'schemeAgencyID'=>'6']]]],
-            ]], 'PartyLegalEntity' => [['RegistrationName' => [['_'=>$name]]]], 'Contact' => [[
-                'ElectronicMail' => [['_'=>$email ?? '']], 'Telephone' => [['_'=>$phone ?? '']],
-            ]], ...($msic ? ['IndustryClassificationCode' => [['_'=>$msic, 'name'=>$activity ?? '']]] : [])]],
+                ['ID' => [['_' => $tin, 'schemeID' => 'TIN']]], $brn ? ['ID' => [['_' => $brn, 'schemeID' => 'BRN']]] : null,
+                ($identificationType && $identificationNumber) ? ['ID' => [['_' => $identificationNumber, 'schemeID' => $identificationType]]] : null,
+            ])), 'PostalAddress' => [$address], 'PartyName' => [['Name' => [['_' => $name]]]], 'PartyTaxScheme' => [[
+                'CompanyID' => [['_' => $tin]], 'TaxScheme' => [['ID' => [['_' => 'OTH', 'schemeID' => 'UN/ECE 5153', 'schemeAgencyID' => '6']]]],
+            ]], 'PartyLegalEntity' => [['RegistrationName' => [['_' => $name]]]], 'Contact' => [[
+                'ElectronicMail' => [['_' => $email ?? '']], 'Telephone' => [['_' => $phone ?? '']],
+            ]], ...($msic ? ['IndustryClassificationCode' => [['_' => $msic, 'name' => $activity ?? '']]] : [])]],
         ]];
         $document = [
-            'ID' => [['_'=>$invoice->number]], 'IssueDate' => [['_'=>$issuedAtUtc->toDateString()]],
-            'IssueTime' => [['_'=>$issuedAtUtc->format('H:i:s').'Z']],
-            'InvoiceTypeCode' => [['_'=>'01', 'listVersionID'=>'1.0']],
-            'DocumentCurrencyCode' => [['_'=>$currency]], 'TaxCurrencyCode' => [['_'=>'MYR']],
+            'ID' => [['_' => $invoice->number]], 'IssueDate' => [['_' => $issuedAtUtc->toDateString()]],
+            'IssueTime' => [['_' => $issuedAtUtc->format('H:i:s').'Z']],
+            'InvoiceTypeCode' => [['_' => '01', 'listVersionID' => '1.0']],
+            'DocumentCurrencyCode' => [['_' => $currency]], 'TaxCurrencyCode' => [['_' => 'MYR']],
             'AccountingSupplierParty' => $party($config->taxpayerTin, $config->taxpayerBrn, $supplierName, $supplierAddress, $profile->email ?? null, $profile->phonePrimary ?? null, null, null, $profile->msicCode, $profile->businessActivity),
             'AccountingCustomerParty' => $party($invoice->buyerTin, $invoice->buyerBrn, $invoice->buyerName, $buyerAddress, $invoice->buyerEmail, $invoice->buyerPhone, $invoice->buyerIdentificationType, $invoice->buyerIdentificationNumber),
             ...(GeneralLedgerService::toCents((string) $invoice->paid) > 0 ? ['PrepaidPayment' => [[
-                'PaidAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->paid)), 'currencyID'=>$currency]],
+                'PaidAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->paid)), 'currencyID' => $currency]],
             ]]] : []),
-            'TaxTotal' => [['TaxAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->taxTotal)), 'currencyID'=>$currency]], 'TaxSubtotal' => $taxSubtotals]],
+            'TaxTotal' => [['TaxAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->taxTotal)), 'currencyID' => $currency]], 'TaxSubtotal' => $taxSubtotals]],
             'LegalMonetaryTotal' => [[
-                'LineExtensionAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->subtotal)), 'currencyID'=>$currency]],
-                'TaxExclusiveAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->subtotal)), 'currencyID'=>$currency]],
-                'TaxInclusiveAmount' => [['_'=>GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->total)), 'currencyID'=>$currency]],
-                'PayableAmount' => [['_'=>GeneralLedgerService::fromCents(max(0, GeneralLedgerService::toCents((string) $invoice->total) - GeneralLedgerService::toCents((string) $invoice->paid))), 'currencyID'=>$currency]],
+                'LineExtensionAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->subtotal)), 'currencyID' => $currency]],
+                'TaxExclusiveAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->subtotal)), 'currencyID' => $currency]],
+                'TaxInclusiveAmount' => [['_' => GeneralLedgerService::fromCents(GeneralLedgerService::toCents((string) $invoice->total)), 'currencyID' => $currency]],
+                'PayableAmount' => [['_' => GeneralLedgerService::fromCents(max(0, GeneralLedgerService::toCents((string) $invoice->total) - GeneralLedgerService::toCents((string) $invoice->paid))), 'currencyID' => $currency]],
             ]], 'InvoiceLine' => $ublLines,
         ];
 
-        return ['_D'=>'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2', '_A'=>'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2', '_B'=>'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2', 'Invoice'=>[$document]];
+        return ['_D' => 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2', '_A' => 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2', '_B' => 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2', 'Invoice' => [$document]];
     }
 
     private function address(string $line, string $city, string $state, string $postcode, string $country): array
     {
         return [
-            'AddressLine' => [['Line' => [['_'=>$line]]]], 'CityName' => [['_'=>$city]],
-            'PostalZone' => [['_'=>$postcode]], 'CountrySubentityCode' => [['_'=>$this->stateCode($state, $country)]],
-            'Country' => [['IdentificationCode' => [['_'=>$country, 'listID'=>'ISO3166-1', 'listAgencyID'=>'6']]]],
+            'AddressLine' => [['Line' => [['_' => $line]]]], 'CityName' => [['_' => $city]],
+            'PostalZone' => [['_' => $postcode]], 'CountrySubentityCode' => [['_' => $this->stateCode($state, $country)]],
+            'Country' => [['IdentificationCode' => [['_' => $country, 'listID' => 'ISO3166-1', 'listAgencyID' => '6']]]],
         ];
     }
 
     private function countryCode(?string $country): string
     {
-        $codes = ['MY'=>'MYS', 'MALAYSIA'=>'MYS', 'SG'=>'SGP', 'SINGAPORE'=>'SGP', 'ID'=>'IDN', 'INDONESIA'=>'IDN', 'TH'=>'THA', 'THAILAND'=>'THA',
-            'US'=>'USA', 'UNITED STATES'=>'USA', 'GB'=>'GBR', 'UNITED KINGDOM'=>'GBR', 'AU'=>'AUS', 'AUSTRALIA'=>'AUS', 'CN'=>'CHN', 'CHINA'=>'CHN',
-            'KR'=>'KOR', 'SOUTH KOREA'=>'KOR', 'JP'=>'JPN', 'JAPAN'=>'JPN', 'VN'=>'VNM', 'VIETNAM'=>'VNM', 'IN'=>'IND', 'INDIA'=>'IND',
-            'NZ'=>'NZL', 'NEW ZEALAND'=>'NZL', 'SA'=>'SAU', 'SAUDI ARABIA'=>'SAU', 'TR'=>'TUR', 'TURKEY'=>'TUR', 'FR'=>'FRA', 'FRANCE'=>'FRA',
-            'IT'=>'ITA', 'ITALY'=>'ITA', 'DE'=>'DEU', 'GERMANY'=>'DEU', 'CH'=>'CHE', 'SWITZERLAND'=>'CHE', 'ES'=>'ESP', 'SPAIN'=>'ESP',
-            'NL'=>'NLD', 'NETHERLANDS'=>'NLD', 'PH'=>'PHL', 'PHILIPPINES'=>'PHL', 'TW'=>'TWN', 'TAIWAN'=>'TWN', 'HK'=>'HKG', 'HONG KONG'=>'HKG'];
+        $codes = ['MY' => 'MYS', 'MALAYSIA' => 'MYS', 'SG' => 'SGP', 'SINGAPORE' => 'SGP', 'ID' => 'IDN', 'INDONESIA' => 'IDN', 'TH' => 'THA', 'THAILAND' => 'THA',
+            'US' => 'USA', 'UNITED STATES' => 'USA', 'GB' => 'GBR', 'UNITED KINGDOM' => 'GBR', 'AU' => 'AUS', 'AUSTRALIA' => 'AUS', 'CN' => 'CHN', 'CHINA' => 'CHN',
+            'KR' => 'KOR', 'SOUTH KOREA' => 'KOR', 'JP' => 'JPN', 'JAPAN' => 'JPN', 'VN' => 'VNM', 'VIETNAM' => 'VNM', 'IN' => 'IND', 'INDIA' => 'IND',
+            'NZ' => 'NZL', 'NEW ZEALAND' => 'NZL', 'SA' => 'SAU', 'SAUDI ARABIA' => 'SAU', 'TR' => 'TUR', 'TURKEY' => 'TUR', 'FR' => 'FRA', 'FRANCE' => 'FRA',
+            'IT' => 'ITA', 'ITALY' => 'ITA', 'DE' => 'DEU', 'GERMANY' => 'DEU', 'CH' => 'CHE', 'SWITZERLAND' => 'CHE', 'ES' => 'ESP', 'SPAIN' => 'ESP',
+            'NL' => 'NLD', 'NETHERLANDS' => 'NLD', 'PH' => 'PHL', 'PHILIPPINES' => 'PHL', 'TW' => 'TWN', 'TAIWAN' => 'TWN', 'HK' => 'HKG', 'HONG KONG' => 'HKG'];
         $normalized = strtoupper(trim($country ?? 'MY'));
         $code = $codes[$normalized] ?? (preg_match('/^[A-Z]{3}$/', $normalized) ? $normalized : null);
         abort_unless($code, 422, 'Set a valid two- or three-letter country code on the MyInvois party record.');
@@ -333,7 +337,7 @@ class MyInvoisService
         if ($country !== 'MYS') {
             return '17';
         }
-        $codes = ['JOHOR'=>'01', 'KEDAH'=>'02', 'KELANTAN'=>'03', 'MELAKA'=>'04', 'MALACCA'=>'04', 'NEGERI SEMBILAN'=>'05', 'PAHANG'=>'06', 'PULAU PINANG'=>'07', 'PENANG'=>'07', 'PERAK'=>'08', 'PERLIS'=>'09', 'SELANGOR'=>'10', 'TERENGGANU'=>'11', 'SABAH'=>'12', 'SARAWAK'=>'13', 'KUALA LUMPUR'=>'14', 'WILAYAH PERSEKUTUAN KUALA LUMPUR'=>'14', 'LABUAN'=>'15', 'PUTRAJAYA'=>'16'];
+        $codes = ['JOHOR' => '01', 'KEDAH' => '02', 'KELANTAN' => '03', 'MELAKA' => '04', 'MALACCA' => '04', 'NEGERI SEMBILAN' => '05', 'PAHANG' => '06', 'PULAU PINANG' => '07', 'PENANG' => '07', 'PERAK' => '08', 'PERLIS' => '09', 'SELANGOR' => '10', 'TERENGGANU' => '11', 'SABAH' => '12', 'SARAWAK' => '13', 'KUALA LUMPUR' => '14', 'WILAYAH PERSEKUTUAN KUALA LUMPUR' => '14', 'LABUAN' => '15', 'PUTRAJAYA' => '16'];
 
         $code = $codes[strtoupper(trim($state))] ?? null;
         abort_unless($code, 422, 'Set a supported Malaysian state on the MyInvois party address.');

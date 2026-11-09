@@ -13,16 +13,20 @@ class Role extends Model
     /** @use HasFactory<RoleFactory> */
     use HasFactory;
 
-    protected $fillable = ['name', 'display_name', 'description'];
+    protected $fillable = ['accountBookId', 'name', 'display_name', 'description'];
 
     public function users(): HasMany
     {
-        return $this->hasMany(User::class, 'role_id');
+        return $this->hasMany(AtlasCompanyMembership::class, 'role_id');
     }
 
     public function permissions(): BelongsToMany
     {
-        return $this->belongsToMany(Permission::class, 'permission_role')->withTimestamps();
+        $relation = $this->belongsToMany(Permission::class, 'permission_role')->withTimestamps()
+            ->whereColumn('permission_role.accountBookId', 'permissions.accountBookId');
+
+        return $this->exists ? $relation->withPivotValue('accountBookId', $this->accountBookId)
+            ->where('permissions.accountBookId', $this->accountBookId) : $relation;
     }
 
     public function hasPermission(string $permission): bool

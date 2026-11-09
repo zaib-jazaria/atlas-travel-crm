@@ -4,10 +4,15 @@ import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import BrandLogo from '../../Components/BrandLogo.vue';
 
 const page = usePage<{ flash: { success?: string | null } }>();
-const form = useForm({ email: '', password: '' });
+const props = defineProps<{ platform?: boolean }>();
+const form = useForm({ agency_code: '', email: '', password: '' });
 const showPassword = ref(false);
 const travelHeroImage = '/travel-login-hero-8k.png';
 const travelHeroImageWebp = '/travel-login-hero.webp';
+function submit(): void {
+    form.transform(({ agency_code, ...data }) => props.platform ? data : { ...data, agency_code })
+        .post(props.platform ? '/platform/login' : '/login');
+}
 </script>
 
 <template>
@@ -15,7 +20,7 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
         <Head title="MyAtlas" />
         <div class="mx-auto grid min-h-dvh w-full max-w-[1480px] grid-cols-1 overflow-hidden bg-[#fffefa] shadow-2xl shadow-[#10263c]/10 sm:min-h-[calc(100dvh-2rem)] sm:rounded-[1.75rem] md:grid-cols-[minmax(0,0.95fr)_minmax(340px,1.05fr)] lg:min-h-[calc(100dvh-3rem)] lg:grid-cols-[minmax(0,1.38fr)_minmax(440px,1fr)]">
             <section class="order-2 hidden min-w-0 flex-col justify-center gap-4 overflow-hidden bg-[#fffefa] md:order-1 md:flex md:gap-4 md:p-5 lg:gap-5 lg:p-8" aria-label="MyAtlas travel operations">
-                <Link href="/login" class="hidden w-fit flex-col items-start gap-1 md:flex" aria-label="MyAtlas sign in">
+                <Link :href="props.platform ? '/platform/login' : '/login'" class="hidden w-fit flex-col items-start gap-1 md:flex" aria-label="MyAtlas sign in">
                     <BrandLogo class="w-[150px]" />
                     <span class="text-[11px] font-medium text-slate-600"><span class="mr-1 text-[#008d96]">///</span>Powered by Jazaria AI</span>
                 </Link>
@@ -59,7 +64,12 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
 
                     <div v-if="page.props.flash?.success" role="status" class="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 md:mb-5">{{ page.props.flash.success }}</div>
 
-                    <form class="space-y-3 md:space-y-5" @submit.prevent="form.post('/login')">
+                    <form class="space-y-3 md:space-y-5" @submit.prevent="submit">
+                        <div v-if="!props.platform">
+                            <label for="agency-code" class="mb-2 block text-sm font-medium text-slate-700">Agency code</label>
+                            <input id="agency-code" v-model="form.agency_code" type="text" autocomplete="organization" required class="h-12 w-full rounded-xl border border-slate-300 px-4 text-sm outline-none focus:border-atlas-500 focus:ring-4 focus:ring-atlas-100" placeholder="Agency code provided by your administrator">
+                            <p v-if="form.errors.agency_code" role="alert" class="mt-2 text-sm text-rose-600">{{ form.errors.agency_code }}</p>
+                        </div>
                         <div>
                             <label for="email" class="mb-1.5 block text-sm font-medium text-[#19364d] md:mb-2">Work email</label>
                             <input id="email" v-model="form.email" type="email" autocomplete="username" required autofocus :aria-invalid="Boolean(form.errors.email)" :aria-describedby="form.errors.email ? 'email-error' : undefined" placeholder="you@company.com" class="h-11 w-full rounded-xl border border-slate-300 bg-white px-4 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#008d96] focus:ring-4 focus:ring-[#d9f1ef] md:h-12">
@@ -68,7 +78,7 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
                         <div>
                             <div class="mb-1.5 flex items-center justify-between gap-3 md:mb-2">
                                 <label for="password" class="text-sm font-medium text-[#19364d]">Password</label>
-                                <Link href="/forgot-password" class="rounded text-xs font-semibold text-[#007987] hover:text-[#005b66] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#008d96] focus-visible:ring-offset-2">Forgot password or username?</Link>
+                                <Link :href="props.platform ? '/platform/forgot-password' : '/forgot-password'" class="rounded text-xs font-semibold text-[#007987] hover:text-[#005b66] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#008d96] focus-visible:ring-offset-2">Forgot password or username?</Link>
                             </div>
                             <div class="relative">
                                 <input id="password" v-model="form.password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" required :aria-invalid="Boolean(form.errors.password)" :aria-describedby="form.errors.password ? 'password-error' : undefined" placeholder="Enter your password" class="h-11 w-full rounded-xl border border-slate-300 bg-white px-4 pr-14 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#008d96] focus:ring-4 focus:ring-[#d9f1ef] md:h-12">
@@ -77,13 +87,13 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
                             <p v-if="form.errors.password" id="password-error" role="alert" class="mt-2 text-sm text-rose-700">{{ form.errors.password }}</p>
                         </div>
                         <button type="submit" :disabled="form.processing" class="group flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#007987] px-4 text-sm font-semibold text-white shadow-lg shadow-[#007987]/20 transition hover:-translate-y-0.5 hover:bg-[#006570] hover:shadow-xl hover:shadow-[#007987]/25 focus:outline-none focus:ring-4 focus:ring-[#b8e4e5] disabled:translate-y-0 disabled:cursor-wait disabled:opacity-65 md:h-12">
-                            {{ form.processing ? 'Opening your workspace…' : 'Sign in to your workspace' }}
+                            {{ form.processing ? 'Signing in…' : props.platform ? 'Platform Owner sign in' : 'Sign in to your workspace' }}
                             <span v-if="!form.processing" aria-hidden="true" class="transition-transform group-hover:translate-x-1">→</span>
                         </button>
                     </form>
 
                     <div class="mt-4 rounded-xl border border-[#e6e4dc] bg-[#faf9f4] p-3 md:mt-7 md:p-4">
-                        <p class="text-xs leading-5 text-slate-600"><span class="font-semibold text-[#19364d]">Your username is your work email.</span> If you no longer have access to it, ask your company administrator to update your account.</p>
+                        <p class="text-xs leading-5 text-slate-600"><span class="font-semibold text-[#19364d]">{{ props.platform ? 'Use your central Platform Owner account.' : 'Use your agency code and work email.' }}</span> If you no longer have access to it, ask your company administrator to update your account.</p>
                     </div>
                     <p class="mt-4 text-center text-xs text-slate-500 md:mt-8">Secure access to your company workspace</p>
                 </div>

@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
+use App\Services\Auth\UserIdentityProtection;
 use App\Services\Hr\EmployeeAccessService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -40,10 +42,13 @@ class EmployeeController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $data = $this->validated($request, $companyId);
         DB::transaction(function () use ($data, $request, $companyId): void {
+            $identities = app(UserIdentityProtection::class);
+            $identities->lockCompany($companyId);
+            $identities->lockUsers([$data['userId'] ?? null, $data['managerUserId'] ?? null, (string) $request->user()->id]);
             DB::table('AtlasEmployee')->insert(['id' => (string) Str::uuid(), 'accountBookId' => $companyId,
                 ...$data, 'created_by_id' => $request->user()->id, 'created_at' => now()->toDateString(), 'createdAt' => now(), 'updatedAt' => now()]);
             if ($data['employmentStatus'] === 'TERMINATED') {
-                app(EmployeeAccessService::class)->disable($data['userId'] ?? null);
+                app(EmployeeAccessService::class)->disable($companyId, $data['userId'] ?? null);
             }
         });
 
@@ -60,6 +65,10 @@ class EmployeeController extends Controller
             throw ValidationException::withMessages(['employmentStatus' => 'Terminated employee records are retained for payroll audit and cannot be reactivated here.']);
         }
         DB::transaction(function () use ($data, $companyId, $id, $request): void {
+            $identities = app(UserIdentityProtection::class);
+            $identities->lockCompany($companyId);
+            $current = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail();
+            $identities->lockUsers([$current->userId, $data['userId'] ?? null, $data['managerUserId'] ?? null]);
             $record = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->lockForUpdate()->firstOrFail();
             if ($record->employmentStatus === 'TERMINATED' && $data['employmentStatus'] !== 'TERMINATED') {
                 throw ValidationException::withMessages(['employmentStatus' => 'Inactive employees cannot be reactivated here.']);
@@ -68,8 +77,8 @@ class EmployeeController extends Controller
                 if (in_array($request->user()->id, array_filter([$record->userId, $data['userId'] ?? null]), true)) {
                     throw ValidationException::withMessages(['employmentStatus' => 'You cannot disable your own login.']);
                 }
-                app(EmployeeAccessService::class)->disable($record->userId);
-                app(EmployeeAccessService::class)->disable($data['userId'] ?? null);
+                app(EmployeeAccessService::class)->disable($companyId, $record->userId);
+                app(EmployeeAccessService::class)->disable($companyId, $data['userId'] ?? null);
             }
             DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)
                 ->update([...$data, 'updatedAt' => now()]);
@@ -83,6 +92,10 @@ class EmployeeController extends Controller
         $this->authorizeManage($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         DB::transaction(function () use ($request, $companyId, $id): void {
+            $identities = app(UserIdentityProtection::class);
+            $identities->lockCompany($companyId);
+            $current = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->firstOrFail();
+            $identities->lockUsers([$current->userId]);
             $employee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->lockForUpdate()->firstOrFail();
             if ($employee->userId === $request->user()->id) {
                 throw ValidationException::withMessages(['employee' => 'You cannot terminate the employee linked to your own login.']);
@@ -90,7 +103,7 @@ class EmployeeController extends Controller
             DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->update([
                 'employmentStatus' => 'TERMINATED', 'endDate' => $employee->endDate ?? max($employee->startDate ?? '', now()->toDateString()), 'updatedAt' => now(),
             ]);
-            app(EmployeeAccessService::class)->disable($employee->userId);
+            app(EmployeeAccessService::class)->disable($companyId, $employee->userId);
         });
 
         return redirect()->route('resources.index', ['module' => 'hr', 'resource' => 'employees'])
@@ -105,10 +118,10 @@ class EmployeeController extends Controller
             'employee' => $employee,
             'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)
                 ->orderByDesc('isHeadOffice')->orderBy('name')->get(['id', 'code', 'name', 'isHeadOffice']),
-            'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
+            'managers' => app(AgencyAccess::class)->users($companyId)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
-            'userAccounts' => DB::table('User')->where('accountBookId', $companyId)
-                ->where(fn ($query) => $query->where('active', true)->orWhere('id', $employee?->userId))
+            'userAccounts' => DB::table('User')->whereIn('id', app(AgencyAccess::class)->userIds($companyId, false))
+                ->where(fn ($query) => $query->whereIn('id', app(AgencyAccess::class)->users($companyId)->select('id'))->orWhere('id', $employee?->userId))
                 ->where(function ($query) use ($companyId, $employee): void {
                     $query->whereNotIn('id', DB::table('AtlasEmployee')->where('accountBookId', $companyId)
                         ->when($employee, fn ($query) => $query->where('id', '<>', $employee->id))
@@ -134,9 +147,10 @@ class EmployeeController extends Controller
             'branchId' => ['nullable', 'uuid', Rule::exists('AtlasBranch', 'id')->where('accountBookId', $companyId)->where('active', true)],
             'startDate' => ['nullable', 'date_format:d/m/Y'], 'endDate' => ['nullable', 'date_format:d/m/Y'],
             'department' => ['nullable', 'string', 'max:100'], 'jobTitle' => ['nullable', 'string', 'max:120'],
-            'managerUserId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where('active', true)],
-            'userId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where('accountBookId', $companyId)->where(fn ($query) => $query->where('active', true)
-                ->orWhere('id', $id ? DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->value('userId') : null)), Rule::unique('AtlasEmployee', 'userId')->where('accountBookId', $companyId)->ignore($id)],
+            'managerUserId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where(fn ($query) => $query->whereIn('id', app(AgencyAccess::class)->userIds($companyId)))->where('active', true)],
+            'userId' => ['nullable', 'uuid', Rule::exists('User', 'id')->where(fn ($query) => $query->whereIn('id', app(AgencyAccess::class)->userIds($companyId, false)))
+                ->where(fn ($query) => $query->whereIn('id', app(AgencyAccess::class)->users($companyId)->select('id'))
+                    ->orWhere('id', $id ? DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $id)->value('userId') : null)), Rule::unique('AtlasEmployee', 'userId')->where('accountBookId', $companyId)->ignore($id)],
             'basicSalary' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'fixedAllowance' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'identityNumber' => ['nullable', 'string', 'max:40'], 'taxNumber' => ['nullable', 'string', 'max:40'],

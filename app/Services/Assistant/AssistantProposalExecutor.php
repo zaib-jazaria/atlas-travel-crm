@@ -18,12 +18,14 @@ final class AssistantProposalExecutor
         if (! $proposal) {
             return;
         }
+        $this->actors->assertProposalContext($proposal);
         try {
             DB::transaction(function () use ($proposalId): void {
                 $proposal = DB::table('atlas_ai_proposals')->where('id', $proposalId)->lockForUpdate()->first();
                 if (! $proposal || in_array($proposal->status, ['SUCCEEDED', 'FAILED', 'REJECTED'], true)) {
                     return;
                 }
+                $this->actors->assertProposalContext($proposal);
                 if ($proposal->status !== 'APPROVED' || now()->greaterThan($proposal->expires_at)) {
                     throw new RuntimeException('Proposal is not approved or has expired.');
                 }
@@ -145,6 +147,7 @@ final class AssistantProposalExecutor
                 if (! $proposal || $proposal->status === 'SUCCEEDED') {
                     return;
                 }
+                $this->actors->assertProposalContext($proposal);
                 $approval = DB::table('atlas_ai_approvals')->where('proposal_id', $proposalId)->where('decision', 'APPROVED')
                     ->where('revision', $proposal->revision)->where('content_hash', $proposal->content_hash)->orderByDesc('created_at')->first();
                 if (! $approval) {

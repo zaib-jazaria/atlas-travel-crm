@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use App\Support\AtlasResources;
 use App\Support\RecordAccess;
 use Illuminate\Database\Query\JoinClause;
@@ -303,12 +304,7 @@ class ResourceController extends Controller
             'attention' => $attention,
             'canCreateEnquiry' => $resource === 'enquiries' && $role !== 'VIEWER',
             'enquiryAssigneeEmails' => $module === 'travel' && $resource === 'enquiries' && $role !== 'VIEWER'
-                ? DB::table('User')->where('active', true)
-                    ->where(function ($query) use ($companyId): void {
-                        $query->where('accountBookId', $companyId)
-                            ->orWhereIn('id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
-                    })
-                    ->when(RecordAccess::restricted($request), fn ($query) => $query->where('id', $request->user()->id))
+                ? app(AgencyAccess::class)->users($companyId)
                     ->orderBy('name')->pluck('email')->all() : [],
             'canManageBranches' => $resource === 'branches' && in_array($role, ['OWNER', 'ADMIN'], true),
             'canManagePackages' => $resource === 'packages' && in_array($role, ['OWNER', 'ADMIN'], true),
@@ -322,8 +318,8 @@ class ResourceController extends Controller
             'employeeImportOptions' => $module === 'hr' && $resource === 'employees' && ! RecordAccess::restricted($request) ? [
                 'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderByDesc('isHeadOffice')->orderBy('name')->get(['code', 'name', 'isHeadOffice'])
                     ->map(fn (object $branch): string => $branch->code.' · '.$branch->name.($branch->isHeadOffice ? ' (HQ)' : ''))->all(),
-                'managers' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->pluck('name')->all(),
-                'logins' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
+                'managers' => app(AgencyAccess::class)->users($companyId)->where('active', true)->orderBy('name')->pluck('name')->all(),
+                'logins' => app(AgencyAccess::class)->users($companyId)->where('active', true)
                     ->whereNotIn('id', DB::table('AtlasEmployee')->where('accountBookId', $companyId)->whereNotNull('userId')->select('userId'))
                     ->orderBy('name')->pluck('name')->all(),
             ] : ['branches' => [], 'managers' => [], 'logins' => []],
@@ -434,7 +430,7 @@ class ResourceController extends Controller
             ->orderBy('payment.date')->orderBy('payment.createdAt')
             ->get(['payment.bookingId', 'payment.paymentNumber', 'payment.amount', 'payment.date', 'payment.method', 'payment.reference'])
             ->groupBy('bookingId');
-        $advancesByBooking = DB::table('TravelUnallocatedDeposit as deposit')
+        $advancesByBooking = DB::table('TravelUnallocatedDeposit as deposit')->where('deposit.accountBookId', $companyId)
             ->whereIn('deposit.bookingId', $rows->getCollection()->pluck('id'))
             ->orderBy('deposit.date')->orderBy('deposit.createdAt')
             ->get(['deposit.bookingId', 'deposit.paymentNumber', 'deposit.amount', 'deposit.date', 'deposit.method', 'deposit.reference'])
@@ -460,7 +456,9 @@ class ResourceController extends Controller
         return Inertia::render('Travel/Bookings', [
             'bookings' => $rows,
             'editRequests' => DB::table('AtlasBookingEditRequest as editRequest')
-                ->join('TravelBooking as booking', 'booking.id', '=', 'editRequest.bookingId')
+                ->join('TravelBooking as booking', function ($join): void {
+                    $join->on('booking.id', '=', 'editRequest.bookingId')->on('booking.accountBookId', '=', 'editRequest.accountBookId');
+                })
                 ->leftJoin('User as requester', 'requester.id', '=', 'editRequest.requestedById')
                 ->where('editRequest.accountBookId', $companyId)
                 ->where('booking.accountBookId', $companyId)

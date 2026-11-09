@@ -11,76 +11,41 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
+use Tests\TwoAgencyFixture;
 
 class PasswordRecoveryTest extends TestCase
 {
+    private User $user;
+
     protected function setUp(): void
     {
         parent::setUp();
-
-        Schema::create('User', function (Blueprint $table): void {
-            $table->string('id')->primary();
-            $table->string('email')->unique();
-            $table->string('name');
-            $table->string('passwordHash');
-            $table->string('role')->default('OWNER');
-            $table->string('accountBookId')->nullable();
-            $table->boolean('active')->default(true);
-            $table->timestamp('createdAt')->nullable();
-            $table->timestamp('updatedAt')->nullable();
-        });
+        $fixture = TwoAgencyFixture::create(true, true);
+        $this->user = $fixture->user('user-a');
         Schema::create('password_reset_tokens', function (Blueprint $table): void {
             $table->string('email')->primary();
             $table->string('token');
             $table->timestamp('created_at')->nullable();
         });
-
-        DB::table('User')->insert([
-            'id' => 'recovery-user',
-            'email' => 'owner@example.test',
-            'name' => 'Atlas Owner',
-            'passwordHash' => Hash::make('OldPassword2026'),
-            'role' => 'OWNER',
-            'active' => true,
-        ]);
+        Notification::fake();
     }
 
-    public function test_recovery_page_uses_work_email_as_username_and_sends_reset_notification(): void
+    public function test_agency_recovery_requires_the_agency_code_and_sends_a_reset_link(): void
     {
-        Notification::fake();
-
-        $this->get('/forgot-password')
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->component('Auth/ForgotPassword'));
-
-        $this->from('/forgot-password')->post('/forgot-password', ['email' => ' OWNER@EXAMPLE.TEST '])
-            ->assertRedirect('/forgot-password')
-            ->assertSessionHas('status');
-
-        Notification::assertSentTo(User::query()->findOrFail('recovery-user'), ResetPassword::class);
+        $this->get('/forgot-password')->assertOk()->assertInertia(fn (Assert $page) => $page->component('Auth/ForgotPassword')->where('platform', false));
+        $this->post('/forgot-password', ['email' => $this->user->email])->assertSessionHasErrors('agency_code');
+        Notification::assertNothingSent();
+        $this->post('/forgot-password', ['agency_code' => 'AGENCY-A', 'email' => strtoupper($this->user->email)])->assertSessionHas('status');
+        Notification::assertSentTo($this->user, ResetPassword::class);
     }
 
-    public function test_user_can_set_a_new_password_with_a_valid_reset_token(): void
+    public function test_legacy_email_only_tokens_cannot_reset_an_agency_password(): void
     {
-        Notification::fake();
-        $user = User::query()->findOrFail('recovery-user');
-        $this->post('/forgot-password', ['email' => $user->email]);
-
-        $token = null;
-        Notification::assertSentTo($user, ResetPassword::class, function (ResetPassword $notification) use (&$token): bool {
-            $token = $notification->token;
-            return true;
-        });
-        $this->assertIsString($token);
-
-        $this->post('/password/reset', [
-            'token' => $token,
-            'email' => $user->email,
-            'password' => 'NewStrongPassword2026',
-            'password_confirmation' => 'NewStrongPassword2026',
-        ])->assertRedirect('/login')->assertSessionHas('success');
-
-        $this->assertTrue(Hash::check('NewStrongPassword2026', (string) DB::table('User')->where('id', $user->id)->value('passwordHash')));
-        $this->assertDatabaseMissing('password_reset_tokens', ['email' => $user->email]);
+        $token = 'legacy-token-from-before-the-identity-cutover';
+        DB::table('password_reset_tokens')->insert(['email' => $this->user->email, 'token' => Hash::make($token), 'created_at' => now()]);
+        $before = $this->user->passwordHash;
+        $this->post('/password/reset', ['agency_code' => 'AGENCY-A', 'email' => $this->user->email, 'token' => $token,
+            'password' => 'NewStrongPassword2026', 'password_confirmation' => 'NewStrongPassword2026'])->assertSessionHasErrors('email');
+        $this->assertSame($before, $this->user->fresh()->passwordHash);
     }
 }

@@ -16,7 +16,9 @@ class WhatsAppAnalyticsController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $todayStart = now('Asia/Kuala_Lumpur')->startOfDay()->utc();
         $today = DB::table('TravelConversation as conversation')
-            ->join('WhatsAppNumberMapping as mapping', 'mapping.id', '=', 'conversation.mappingId')
+            ->join('WhatsAppNumberMapping as mapping', function ($join): void {
+                $join->on('mapping.id', '=', 'conversation.mappingId')->on('mapping.accountBookId', '=', 'conversation.accountBookId');
+            })
             ->leftJoin('User as staff', 'staff.id', '=', 'conversation.assignedToUserId')
             ->where('conversation.accountBookId', $companyId)->where('mapping.accountBookId', $companyId)
             ->where('conversation.firstInboundAt', '>=', $todayStart)
@@ -34,8 +36,12 @@ class WhatsAppAnalyticsController extends Controller
             ])->values()->all();
         };
         $recent = DB::table('TravelCommunicationLog as log')
-            ->join('TravelConversation as conversation', 'conversation.id', '=', 'log.conversationId')
-            ->join('WhatsAppNumberMapping as mapping', 'mapping.id', '=', 'conversation.mappingId')
+            ->join('TravelConversation as conversation', function ($join): void {
+                $join->on('conversation.id', '=', 'log.conversationId')->on('conversation.accountBookId', '=', 'log.accountBookId');
+            })
+            ->join('WhatsAppNumberMapping as mapping', function ($join): void {
+                $join->on('mapping.id', '=', 'conversation.mappingId')->on('mapping.accountBookId', '=', 'conversation.accountBookId');
+            })
             ->leftJoin('User as staff', 'staff.id', '=', 'conversation.assignedToUserId')
             ->where('log.accountBookId', $companyId)->where('conversation.accountBookId', $companyId)
             ->orderByDesc('log.createdAt')->limit(100)

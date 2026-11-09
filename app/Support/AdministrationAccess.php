@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\Auth\AgencyAccess;
 use Illuminate\Http\Request;
 
 final class AdministrationAccess
@@ -11,12 +12,20 @@ final class AdministrationAccess
         $user = $request->user();
         $companyId = $request->attributes->get('atlas.company')?->id;
 
-        return $user !== null && $user->active && $companyId !== null && $user->accountBookId === $companyId
-            && $user->role_id !== null
-            && ($user->assignedRole?->name === 'ADMIN' || ($permission === null
-                ? $user->assignedRole?->permissions()->whereLike('permissions.name', 'users.%.%')->exists()
-                : ($user->hasPermission($permission) || (str_ends_with($permission, '.view')
-                    && $user->hasPermission(substr($permission, 0, -5).'.manage')))));
+        if ($user === null || ! is_string($companyId)) {
+            return false;
+        }
+        $access = app(AgencyAccess::class);
+        $role = $access->role($user, $companyId);
+        if ($role === null) {
+            return false;
+        }
+        $permissions = $access->permissions($role);
+
+        return $permission === null
+            ? collect($permissions)->contains(fn (string $key): bool => str_starts_with($key, 'users.'))
+            : in_array($permission, $permissions, true) || (str_ends_with($permission, '.view')
+                && in_array(substr($permission, 0, -5).'.manage', $permissions, true));
     }
 
     public static function authorize(Request $request, string $permission): string

@@ -2,44 +2,42 @@
 
 namespace App\Services\Assistant;
 
-use App\Models\Role;
 use App\Models\User;
+use App\Services\Auth\AgencyAccess;
 use App\Support\AccessPermissions;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 final class AssistantActorResolver
 {
+    /** Reject inconsistent parent links before any execution or failure handler can write to a different conversation. */
+    public function assertProposalContext(object $proposal): void
+    {
+        $valid = DB::table('atlas_ai_conversations as conversation')
+            ->join('atlas_ai_messages as message', 'message.conversation_id', '=', 'conversation.id')
+            ->where('conversation.id', $proposal->conversation_id)->where('conversation.account_book_id', $proposal->account_book_id)
+            ->where('conversation.user_id', $proposal->requesting_user_id)->where('message.id', $proposal->message_id)->exists();
+        if ($valid && $proposal->task_id !== null) {
+            $valid = DB::table('atlas_ai_tasks')->where('id', $proposal->task_id)->where('account_book_id', $proposal->account_book_id)
+                ->where('conversation_id', $proposal->conversation_id)->where('requesting_user_id', $proposal->requesting_user_id)->exists();
+        }
+        abort_unless($valid, 403, 'The assistant proposal does not belong to its agency conversation.');
+    }
+
     public function resolve(string $userId, string $companyId): AssistantActor
     {
-        $user = User::query()->where('id', $userId)->where('active', true)->first();
-        $company = DB::table('AccountBook')->where('id', $companyId)->where('active', true)->exists();
-        if (! $user || ! $company) {
+        $user = User::query()->whereKey($userId)->where('active', true)->first();
+        $access = app(AgencyAccess::class);
+        $role = $user ? $access->role($user, $companyId) : null;
+        if (! $user || ! $role) {
             throw new AccessDeniedHttpException('Assistant access is no longer available.');
         }
-        if ($user->accountBookId === $companyId) {
-            $role = (string) $user->role;
-        } else {
-            $role = (string) DB::table('AtlasCompanyMembership')->where('userId', $userId)->where('accountBookId', $companyId)
-                ->where('active', true)->value('role');
-            if ($role === '') {
-                throw new AccessDeniedHttpException('Assistant access is no longer available.');
-            }
+        $permissions = $access->permissions($role);
+        if (! in_array('use-assistant', $permissions, true)) {
+            throw new AccessDeniedHttpException('Assistant access is no longer available.');
         }
+        $legacyRole = in_array($role->name, ['TICKETING', 'HR'], true) ? 'ADMIN' : AccessPermissions::legacyRole($role->name);
 
-        $permissions = null;
-        if (array_key_exists('role_id', $user->getAttributes())) {
-            $assignedRole = $user->accountBookId === $companyId ? $user->assignedRole
-                : Role::query()->where('name', AccessPermissions::roleName($role))->first();
-            $permissions = $assignedRole?->permissions()->pluck('permissions.name')->all() ?? [];
-            if (in_array($assignedRole?->name, ['TICKETING', 'HR'], true)) {
-                $role = 'ADMIN';
-            }
-            if (! in_array('use-assistant', $permissions, true)) {
-                throw new AccessDeniedHttpException('Assistant access is no longer available.');
-            }
-        }
-
-        return new AssistantActor($user, $companyId, $role, $permissions);
+        return new AssistantActor($user, $companyId, $legacyRole, $permissions);
     }
 }

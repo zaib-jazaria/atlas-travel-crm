@@ -15,7 +15,7 @@ final class TicketingDashboardDemoSeeder extends Seeder
         if (! in_array(strtolower(app()->environment()), ['local', 'development', 'testing'], true)) {
             throw new RuntimeException('Ticketing dashboard demo data is only available locally or in tests.');
         }
-        $user = DB::table('User')->whereRaw('LOWER(email) = ?', ['zaib@jazaria.ai'])->where('active', true)->first();
+        $user = DB::table('User')->whereIn('accountBookId', DB::table('AccountBook')->where('code', AtlasLocalCompanySeeder::COMPANY_CODE)->select('id'))->whereRaw('LOWER(email) = ?', ['zaib@jazaria.ai'])->where('active', true)->first();
         if (! $user || ! DB::table('AccountBook')->where('id', $user->accountBookId)->where('active', true)->exists()) {
             throw new RuntimeException('An active zaib@jazaria.ai account and company are required.');
         }

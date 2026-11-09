@@ -2,6 +2,7 @@
 
 namespace App\Services\Assistant;
 
+use App\Services\Auth\AgencyAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -359,11 +360,7 @@ final class AssistantTravelContactActions
 
     private function companyUsers(AssistantActor $actor): Collection
     {
-        $members = DB::table('AtlasCompanyMembership')->where('accountBookId', $actor->companyId)->where('active', true)->select('userId');
-
-        return DB::table('User')->where('active', true)->where(function ($query) use ($actor, $members): void {
-            $query->where('accountBookId', $actor->companyId)->orWhereIn('id', $members);
-        })->get(['id', 'name']);
+        return app(AgencyAccess::class)->users($actor->companyId)->get(['id', 'name']);
     }
 
     private function defaultFollowUpDate(): string

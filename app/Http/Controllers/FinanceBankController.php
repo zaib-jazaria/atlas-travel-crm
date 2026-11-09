@@ -21,8 +21,12 @@ class FinanceBankController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $accounts = RecordAccess::table($request, 'BankAccount')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'name', 'bankName', 'glAccountCode', 'currency']);
         $transfers = RecordAccess::scope($request, DB::table('AtlasFundTransfer as t'), 'AtlasFundTransfer', 't')
-            ->join('BankAccount as source', 'source.id', '=', 't.sourceBankAccountId')
-            ->join('BankAccount as destination', 'destination.id', '=', 't.destinationBankAccountId')
+            ->join('BankAccount as source', function ($join): void {
+                $join->on('source.id', '=', 't.sourceBankAccountId')->on('source.accountBookId', '=', 't.accountBookId');
+            })
+            ->join('BankAccount as destination', function ($join): void {
+                $join->on('destination.id', '=', 't.destinationBankAccountId')->on('destination.accountBookId', '=', 't.accountBookId');
+            })
             ->where('t.accountBookId', $companyId)->orderByDesc('t.date')->orderByDesc('t.createdAt')->limit(100)
             ->get(['t.id', 't.number', 't.reference', 't.date', 't.amount', 't.description', 't.status', 'source.name as sourceName', 'destination.name as destinationName', 'source.currency']);
 
@@ -113,7 +117,9 @@ class FinanceBankController extends Controller
             });
 
         $reconciliations = DB::table('BankReconciliation as r')
-            ->join('BankAccount as b', 'b.id', '=', 'r.bankAccountId')
+            ->join('BankAccount as b', function ($join): void {
+                $join->on('b.id', '=', 'r.bankAccountId')->on('b.accountBookId', '=', 'r.accountBookId');
+            })
             ->where('r.accountBookId', $companyId)
             ->orderByDesc('r.statementDate')->orderByDesc('r.createdAt')->limit(500)
             ->get(['r.id', 'r.bankAccountId', 'r.statementDate', 'r.statementBalance', 'r.status', 'b.glAccountCode', 'b.name as bankAccountName', 'b.currency']);

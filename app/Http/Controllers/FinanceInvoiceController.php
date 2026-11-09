@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\DocumentNumber;
 use App\Services\Finance\GeneralLedgerService;
+use App\Support\DocumentNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +29,9 @@ class FinanceInvoiceController extends Controller
                 ->orderBy('code')->get(['id', 'code', 'name', 'rate']),
             'branches' => DB::table('AtlasBranch')->where('accountBookId', $companyId)->where('active', true)->orderBy('name')->get(['id', 'code', 'name']),
             'numberSettings' => DB::table('AtlasFinanceDocumentNumber')->where('accountBookId', $companyId)->where('documentType', $kind === 'invoices' ? 'INV' : 'SINV')->get(['branchId', 'editableOnEntry']),
-            'departures' => $kind === 'supplier-bills' ? DB::table('TravelDeparture as departure')->join('TravelPackage as package', 'package.id', '=', 'departure.packageId')->where('departure.accountBookId', $companyId)->where('package.accountBookId', $companyId)->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])->orderBy('departure.departureDate')->get(['departure.id', 'departure.departureDate', 'package.name as packageName']) : [],
+            'departures' => $kind === 'supplier-bills' ? DB::table('TravelDeparture as departure')->join('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'departure.packageId')->on('package.accountBookId', '=', 'departure.accountBookId');
+            })->where('departure.accountBookId', $companyId)->where('package.accountBookId', $companyId)->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])->orderBy('departure.departureDate')->get(['departure.id', 'departure.departureDate', 'package.name as packageName']) : [],
             'today' => now('Asia/Kuala_Lumpur')->toDateString(),
         ]);
     }
@@ -92,7 +94,9 @@ class FinanceInvoiceController extends Controller
                 $taxCode = null;
                 if (! empty($input['taxCodeId'])) {
                     $taxCode = DB::table('TaxCode')->where('accountBookId', $companyId)->where('id', $input['taxCodeId'])->where('active', true)->first();
-                    if (! $taxCode) throw ValidationException::withMessages(["lines.{$index}.taxCodeId" => 'Select a tax code from this company.']);
+                    if (! $taxCode) {
+                        throw ValidationException::withMessages(["lines.{$index}.taxCodeId" => 'Select a tax code from this company.']);
+                    }
                 }
                 $lineTax = GeneralLedgerService::rateOfCents($lineSubtotal, (string) ($taxCode?->rate ?? '0'));
                 $subtotalCents += $lineSubtotal;
@@ -107,15 +111,20 @@ class FinanceInvoiceController extends Controller
             $this->reverseInvoiceJournal($companyId, $invoice->number, $invoice->date, 'Invoice amendment', $numbers);
             $this->postJournal($companyId, 'invoices', $invoice->number, $invoice->date, $subtotalCents, $taxCents, $totalCents, $ledger);
             DB::table('CustomerInvoiceLine')->where('invoiceId', $id)->delete();
-            foreach ($lines as $line) DB::table('CustomerInvoiceLine')->insert(['id' => (string) Str::uuid(), 'invoiceId' => $id, ...$line]);
+            foreach ($lines as $line) {
+                DB::table('CustomerInvoiceLine')->insert(['id' => (string) Str::uuid(), 'invoiceId' => $id, ...$line]);
+            }
             DB::table('CustomerInvoice')->where('id', $id)->update([
                 'dueDate' => $data['dueDate'], 'subtotal' => GeneralLedgerService::fromCents($subtotalCents),
                 'taxTotal' => GeneralLedgerService::fromCents($taxCents), 'total' => GeneralLedgerService::fromCents($totalCents),
                 'balance' => GeneralLedgerService::fromCents($totalCents), 'notes' => $data['notes'] ?? null, 'updatedAt' => now(),
             ]);
             $difference = $totalCents - $oldCents;
-            if ($difference > 0) DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->increment('outstanding', GeneralLedgerService::fromCents($difference), ['updatedAt' => now()]);
-            elseif ($difference < 0) DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->decrement('outstanding', GeneralLedgerService::fromCents(abs($difference)), ['updatedAt' => now()]);
+            if ($difference > 0) {
+                DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->increment('outstanding', GeneralLedgerService::fromCents($difference), ['updatedAt' => now()]);
+            } elseif ($difference < 0) {
+                DB::table('Customer')->where('accountBookId', $companyId)->where('id', $invoice->customerId)->decrement('outstanding', GeneralLedgerService::fromCents(abs($difference)), ['updatedAt' => now()]);
+            }
         }, 3);
 
         return redirect()->route('finance.documents.show', ['kind' => 'invoices', 'id' => $id])->with('success', 'Invoice updated and its ledger posting replaced with an auditable reversal and reposting.');
@@ -161,8 +170,10 @@ class FinanceInvoiceController extends Controller
         DB::table('JournalEntry')->insert(['id' => $reversalId, 'accountBookId' => $companyId, 'number' => $number, 'fiscalYearId' => $year->id,
             'date' => $date, 'description' => 'Reversal of '.$invoiceNumber.': '.$reason, 'reference' => $invoiceNumber, 'status' => 'POSTED',
             'totalDebit' => $original->totalDebit, 'totalCredit' => $original->totalCredit, 'createdAt' => $now, 'updatedAt' => $now]);
-        foreach ($originalLines as $line) DB::table('JournalLine')->insert(['id' => (string) Str::uuid(), 'journalId' => $reversalId, 'accountId' => $line->accountId,
-            'description' => 'Reversal: '.($line->description ?? $invoiceNumber), 'debit' => $line->credit, 'credit' => $line->debit]);
+        foreach ($originalLines as $line) {
+            DB::table('JournalLine')->insert(['id' => (string) Str::uuid(), 'journalId' => $reversalId, 'accountId' => $line->accountId,
+                'description' => 'Reversal: '.($line->description ?? $invoiceNumber), 'debit' => $line->credit, 'credit' => $line->debit]);
+        }
         DB::table('JournalEntry')->where('id', $original->id)->update(['status' => 'REVERSED', 'updatedAt' => $now]);
     }
 

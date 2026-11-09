@@ -16,7 +16,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->redirectUsersTo('/dashboard');
+        $middleware->redirectUsersTo(fn (Request $request): string => $request->is('platform', 'platform/*') ? '/platform' : '/dashboard');
+        $middleware->redirectGuestsTo(fn (Request $request): string => $request->is('platform', 'platform/*') ? '/platform/login' : '/login');
         // Accept the original scheme and host forwarded by ngrok / the reverse proxy
         // so generated asset URLs remain HTTPS when the app is exposed publicly.
         $middleware->trustProxies(

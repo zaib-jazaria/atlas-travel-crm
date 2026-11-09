@@ -7,6 +7,9 @@
 **Your access request**
 
 Company: {{ $companyName }}<br>
+@if($agencyCode)
+Agency code: {{ $agencyCode }}<br>
+@endif
 Assigned role: {{ $roleName }}
 </x-mail::panel>
 

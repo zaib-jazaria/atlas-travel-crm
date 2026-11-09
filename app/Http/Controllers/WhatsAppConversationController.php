@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,7 +26,9 @@ class WhatsAppConversationController extends Controller
         [$accessToken] = $this->apiCredentials($companyId);
         $canManage = in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true);
         $conversations = DB::table('TravelConversation as conversation')
-            ->join('WhatsAppNumberMapping as mapping', 'mapping.id', '=', 'conversation.mappingId')
+            ->join('WhatsAppNumberMapping as mapping', function ($join): void {
+                $join->on('mapping.id', '=', 'conversation.mappingId')->on('mapping.accountBookId', '=', 'conversation.accountBookId');
+            })
             ->leftJoin('User as staff', 'staff.id', '=', 'conversation.assignedToUserId')
             ->where('conversation.accountBookId', $companyId)->where('mapping.accountBookId', $companyId)
             ->when(! $canManage, fn ($query) => $query->where(fn ($scope) => $scope->where('conversation.assignedToUserId', $request->user()->id)
@@ -43,8 +46,8 @@ class WhatsAppConversationController extends Controller
         $messages = $selected ? DB::table('TravelCommunicationLog')->where('accountBookId', $companyId)
             ->where('conversationId', $id)->orderBy('createdAt')->limit(500)
             ->get(['id', 'senderType', 'body', 'status', 'createdAt']) : [];
-        $team = $canManage ? DB::table('User')->where('accountBookId', $companyId)->where('active', true)
-            ->where('role', '!=', 'VIEWER')->orderBy('name')->get(['id', 'name']) : [];
+        $team = $canManage ? app(AgencyAccess::class)->staff($companyId)->where('active', true)
+            ->orderBy('name')->get(['id', 'name']) : [];
         $quotes = $selected?->enquiryId ? DB::table('TravelBooking')->where('accountBookId', $companyId)
             ->where('enquiryId', $selected->enquiryId)->where('status', 'QUOTED')
             ->orderByDesc('createdAt')->get(['id', 'reference', 'total']) : [];
@@ -122,7 +125,9 @@ class WhatsAppConversationController extends Controller
         abort_if($request->attributes->get('atlas.role') === 'CLERK' && $conversation->assignedToUserId !== $request->user()->id, 403);
         $this->assertSendable($conversation);
         $booking = DB::table('TravelBooking as booking')
-            ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('TravelCustomer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+            })
             ->where('booking.accountBookId', $conversation->accountBookId)
             ->where('customer.accountBookId', $conversation->accountBookId)
             ->where('booking.enquiryId', $conversation->enquiryId)
@@ -164,8 +169,8 @@ class WhatsAppConversationController extends Controller
         $conversation = $this->conversation($request, $id);
         $canManage = in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN'], true);
         abort_if(! $canManage && $data['assignedToUserId'] !== $request->user()->id, 403);
-        $valid = DB::table('User')->where('accountBookId', $conversation->accountBookId)
-            ->where('id', $data['assignedToUserId'])->where('active', true)->where('role', '!=', 'VIEWER')->exists();
+        $valid = app(AgencyAccess::class)->staff($conversation->accountBookId)
+            ->where('id', $data['assignedToUserId'])->where('active', true)->exists();
         abort_unless($valid, 422);
         DB::transaction(function () use ($conversation, $id, $data): void {
             DB::table('TravelConversation')->where('id', $id)->update(['assignedToUserId' => $data['assignedToUserId'], 'updatedAt' => now()]);

@@ -42,6 +42,7 @@ final class BookingConfirmationService
             abort_unless($package, 404);
             $departure = $booking->departureId ? DB::table('TravelDeparture')->where('accountBookId', $companyId)
                 ->where('id', $booking->departureId)->lockForUpdate()->first() : null;
+            abort_if($booking->departureId && (! $departure || $departure->packageId !== $package->id), 422, 'The booking departure must belong to this agency and package.');
             if (! $departure && $booking->requestedDepartureDate) {
                 $day = Carbon::parse($booking->requestedDepartureDate)->toDateString();
                 $departure = DB::table('TravelDeparture')->where('accountBookId', $companyId)

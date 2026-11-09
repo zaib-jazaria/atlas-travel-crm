@@ -12,10 +12,14 @@ class Permission extends Model
     /** @use HasFactory<PermissionFactory> */
     use HasFactory;
 
-    protected $fillable = ['name', 'display_name', 'description'];
+    protected $fillable = ['accountBookId', 'name', 'display_name', 'description'];
 
     public function roles(): BelongsToMany
     {
-        return $this->belongsToMany(Role::class, 'permission_role')->withTimestamps();
+        $relation = $this->belongsToMany(Role::class, 'permission_role')->withTimestamps()
+            ->whereColumn('permission_role.accountBookId', 'roles.accountBookId');
+
+        return $this->exists ? $relation->withPivotValue('accountBookId', $this->accountBookId)
+            ->where('roles.accountBookId', $this->accountBookId) : $relation;
     }
 }

@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Mail\UserAccessRequested;
+use App\Models\AtlasCompanyMembership;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Auth\UserIdentityProtection;
 use App\Services\Auth\UserInvitationService;
 use App\Support\AccessPermissions;
 use App\Support\AdministrationAccess;
@@ -62,39 +64,41 @@ class UserAdministrationController extends Controller
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.view');
         $search = mb_substr(trim((string) $request->query('search', '')), 0, 100);
-        $restricted = RecordAccess::restricted($request);
-        $query = User::query()->where('accountBookId', $companyId)->with('assignedRole:id,name,display_name')
-            ->when($restricted, fn (Builder $users) => $users->whereKey($request->user()->getKey()));
+        $query = $this->members($companyId);
+        if (RecordAccess::restricted($request)) {
+            $query->whereKey($request->user()->id);
+        }
         if ($search !== '') {
             $query->where(fn (Builder $filter) => $filter->whereLike('name', '%'.$search.'%')->orWhereLike('email', '%'.$search.'%'));
         }
+        $records = $query->orderBy('name')->paginate(25)->withQueryString();
+        $records->through(fn (User $user): array => $this->present($user));
 
-        return Inertia::render('Settings/AccessIndex', ['section' => 'users', 'search' => $search, 'canManage' => ! $restricted && AdministrationAccess::allows($request, 'users.users.manage'),
-            'records' => $query->orderBy('name')->paginate(25, ['id', 'name', 'email', 'role_id', 'active'])->withQueryString()]);
+        return Inertia::render('Settings/AccessIndex', ['section' => 'users', 'search' => $search,
+            'canManage' => AdministrationAccess::allows($request, 'users.users.manage'), 'records' => $records]);
     }
 
     public function show(Request $request, string $user): Response
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.view');
-        $record = User::query()->where('accountBookId', $companyId)->with('assignedRole:id,name,display_name')
-            ->when(RecordAccess::restricted($request), fn (Builder $users) => $users->whereKey($request->user()->getKey()))
-            ->findOrFail($user, ['id', 'name', 'email', 'role_id', 'active']);
+        $query = $this->members($companyId);
+        if (RecordAccess::restricted($request)) {
+            $query->whereKey($request->user()->id);
+        }
 
-        return Inertia::render('Settings/UserDetails', ['record' => $record]);
+        return Inertia::render('Settings/UserDetails', ['record' => $this->present($query->findOrFail($user))]);
     }
 
     public function create(Request $request): Response
     {
-        $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
-
-        return $this->form(null, $companyId);
+        return $this->form(null, AdministrationAccess::authorize($request, 'users.users.manage'));
     }
 
     public function edit(Request $request, string $user): Response
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
 
-        return $this->form(User::query()->where('accountBookId', $companyId)->findOrFail($user));
+        return $this->form($this->members($companyId)->findOrFail($user), $companyId);
     }
 
     public function store(Request $request): RedirectResponse
@@ -107,20 +111,37 @@ class UserAdministrationController extends Controller
         return $this->save($request, $user);
     }
 
-    private function form(?User $user, ?string $companyId = null): Response
+    private function members(string $companyId): Builder
+    {
+        return User::query()->where('accountBookId', $companyId)->where('is_platform_owner', false)
+            ->whereHas('memberships', fn ($query) => $query->where('accountBookId', $companyId))
+            ->with(['memberships' => fn ($query) => $query->where('accountBookId', $companyId)->with('assignedRole')]);
+    }
+
+    /** @return array<string, mixed> */
+    private function present(User $user): array
+    {
+        $membership = $user->memberships->first();
+
+        return [...$user->only(['id', 'name', 'email']), 'role_id' => $membership?->role_id,
+            'assigned_role' => $membership?->assignedRole?->only(['id', 'name', 'display_name']),
+            'active' => $user->active && ($membership?->active ?? false)];
+    }
+
+    private function form(?User $user, string $companyId): Response
     {
         return Inertia::render('Settings/AccessForm', ['section' => 'users',
             'employees' => $user ? [] : DB::table('AtlasEmployee')->where('accountBookId', $companyId)
                 ->whereNull('userId')->whereIn('employmentStatus', ['ACTIVE', 'ON_LEAVE'])
                 ->orderBy('employeeNo')->get(['id', 'employeeNo', 'fullName', 'email']),
-            'record' => $user?->only(['id', 'name', 'email', 'role_id', 'active']),
-            'roles' => Role::query()->orderBy('display_name')->get(['id', 'name', 'display_name']), 'permissions' => []]);
+            'record' => $user ? $this->present($user) : null,
+            'roles' => Role::query()->where('accountBookId', $companyId)->orderBy('display_name')->get(['id', 'name', 'display_name']), 'permissions' => []]);
     }
 
     private function save(Request $request, ?string $id = null): RedirectResponse
     {
         $companyId = AdministrationAccess::authorize($request, 'users.users.manage');
-        $existing = $id ? User::query()->where('accountBookId', $companyId)->findOrFail($id) : null;
+        $existing = $id ? $this->members($companyId)->findOrFail($id) : null;
         $employee = null;
         if (! $existing) {
             $request->validate(['employee_id' => ['required', 'string', Rule::exists('AtlasEmployee', 'id')
@@ -131,69 +152,84 @@ class UserAdministrationController extends Controller
         $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:160'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('User', 'email')->ignore($id)],
-            'role_id' => ['required', 'integer', Rule::exists('roles', 'id')],
+            'email' => ['required', 'email', 'max:255', Rule::unique('User', 'email')->where('accountBookId', $companyId)->ignore($id)],
+            'role_id' => ['required', 'integer', Rule::exists('roles', 'id')->where('accountBookId', $companyId)],
             'active' => [$existing ? 'required' : 'exclude', 'boolean'],
             'password' => [$existing ? 'nullable' : 'exclude', 'string', Password::min(12), 'confirmed'],
         ], ['role_id.required' => 'Select a role.', 'password.confirmed' => 'The passwords do not match.']);
-        if (! $existing) {
-            $data['active'] = false;
+        $data['active'] = $existing ? $data['active'] : false;
+        if (User::query()->where('accountBookId', $companyId)->when($id, fn ($query) => $query->whereKeyNot($id))
+            ->whereRaw('LOWER(TRIM(email)) = ?', [$data['email']])->exists()) {
+            throw ValidationException::withMessages(['email' => 'This email is already registered in your agency.']);
         }
-        if ($existing && $data['active'] && DB::table('AtlasEmployee')->where('userId', $existing->id)->where('employmentStatus', 'TERMINATED')->exists()) {
-            throw ValidationException::withMessages(['active' => 'This user is linked to an inactive employee and cannot be enabled.']);
-        }
-        $role = Role::query()->findOrFail($data['role_id']);
-        if ($id === $request->user()->id && (! $data['active'] || ! $role->hasPermission('users.users.manage'))) {
-            throw ValidationException::withMessages(['role_id' => 'Keep your own account active with permission to manage users.']);
-        }
-        DB::transaction(function () use ($companyId, $existing, $data, $role, $request, $employee): void {
-            DB::table('AccountBook')->where('id', $companyId)->lockForUpdate()->firstOrFail();
+        DB::transaction(function () use ($companyId, $existing, $data, $request, $employee): void {
+            $identities = app(UserIdentityProtection::class);
+            $identities->lockCompany($companyId);
+            AdministrationAccess::authorize($request, 'users.users.manage');
+            $user = $existing ? $identities->lockForAgencyUpdate((string) $existing->id, $companyId) : new User;
+            $role = Role::query()->where('accountBookId', $companyId)->findOrFail($data['role_id']);
+            if ($existing && $existing->id === $request->user()->id && (! $data['active'] || ! $role->hasPermission('users.users.manage'))) {
+                throw ValidationException::withMessages(['role_id' => 'Keep your own membership active with permission to manage users.']);
+            }
+            if ($existing && $data['active'] && DB::table('AtlasEmployee')->where('accountBookId', $companyId)
+                ->where('userId', $user->id)->where('employmentStatus', 'TERMINATED')->exists()) {
+                throw ValidationException::withMessages(['active' => 'This membership is linked to an inactive employee.']);
+            }
             if ($employee) {
-                $selectedEmployee = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employee->id)->lockForUpdate()->firstOrFail();
-                if ($selectedEmployee->userId !== null || ! in_array($selectedEmployee->employmentStatus, ['ACTIVE', 'ON_LEAVE'], true)
-                    || $selectedEmployee->fullName !== $employee->fullName || $selectedEmployee->email !== $employee->email) {
-                    throw ValidationException::withMessages(['employee_id' => 'The employee record changed. Please select the employee again.']);
+                $selected = DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employee->id)->lockForUpdate()->firstOrFail();
+                if ($selected->userId !== null || ! in_array($selected->employmentStatus, ['ACTIVE', 'ON_LEAVE'], true)
+                    || $selected->email !== $employee->email || $selected->fullName !== $employee->fullName) {
+                    throw ValidationException::withMessages(['employee_id' => 'The employee record changed. Select the employee again.']);
                 }
             }
-            $user = $existing ?? new User;
-            $user->id = $existing?->id ?? (string) Str::uuid();
-            $user->name = trim($data['name']);
-            $user->email = $data['email'];
-            $user->role_id = $role->id;
-            $user->role = AccessPermissions::legacyRole($role->name);
-            $user->accountBookId = $companyId;
-            $user->active = $data['active'];
-            if (! $existing) {
-                $user->passwordHash = Hash::make(Str::random(64));
-            } elseif (! empty($data['password'])) {
-                $user->passwordHash = Hash::make($data['password']);
+            $shared = $existing && ($user->accountBookId !== $companyId || $user->memberships()->where('accountBookId', '!=', $companyId)->exists());
+            if ($shared && ($data['email'] !== $user->email || trim($data['name']) !== $user->name || ! empty($data['password']))) {
+                throw ValidationException::withMessages(['email' => 'Shared global identities must update their credentials and profile through their own account.']);
             }
-            $user->save();
+            if (! $shared) {
+                $user->name = trim($data['name']);
+                $user->email = $data['email'];
+                $user->active = $data['active'];
+                if (! $existing) {
+                    $user->id = (string) Str::uuid();
+                    $user->role = AccessPermissions::legacyRole($role->name);
+                    $user->accountBookId = $companyId;
+                    $user->passwordHash = Hash::make(Str::random(64));
+                } elseif (! empty($data['password'])) {
+                    $user->passwordHash = Hash::make($data['password']);
+                }
+                $user->save();
+            }
             if ($employee) {
                 DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employee->id)->update(['userId' => $user->id]);
             }
-            $membership = DB::table('AtlasCompanyMembership')->where('userId', $user->id)->where('accountBookId', $companyId)->first(['id']);
-            $values = ['role' => AccessPermissions::legacyRole($role->name), 'active' => $data['active']];
-            if ($membership) {
-                DB::table('AtlasCompanyMembership')->where('id', $membership->id)->update($values);
-            } else {
-                DB::table('AtlasCompanyMembership')->insert(['id' => (string) Str::uuid(), 'userId' => $user->id,
-                    'accountBookId' => $companyId, ...$values, 'createdAt' => now()]);
+            $membership = AtlasCompanyMembership::query()->where('userId', $user->id)->where('accountBookId', $companyId)->lockForUpdate()->first();
+            abort_if($existing && ! $membership, 404);
+            $membership ??= new AtlasCompanyMembership;
+            $membership->id ??= (string) Str::uuid();
+            $membership->userId = $user->id;
+            $membership->accountBookId = $companyId;
+            $membership->role_id = $role->id;
+            $membership->role = AccessPermissions::legacyRole($role->name);
+            $membership->active = $data['active'];
+            $membership->createdAt ??= now();
+            $membership->save();
+            if ($existing && ! $data['active'] && $user->accountBookId === $companyId) {
+                DB::table('AtlasUserInvitation')->where('userId', $user->id)->whereNull('acceptedAt')->delete();
             }
             if (! $existing) {
                 $setupUrl = app(UserInvitationService::class)->issue($user);
-                $companyName = (string) DB::table('AccountBook')->where('id', $companyId)->value('name');
                 try {
-                    Mail::to($user->email)->send(new UserAccessRequested(
-                        $user->name, $companyName, $role->display_name, $request->user()->name, $setupUrl,
-                    ));
+                    Mail::to($user->email)->send(new UserAccessRequested($user->name,
+                        (string) DB::table('AccountBook')->where('id', $companyId)->value('name'), $role->display_name,
+                        $request->user()->name, $setupUrl, (string) DB::table('AccountBook')->where('id', $companyId)->value('code')));
                 } catch (TransportExceptionInterface $exception) {
                     report($exception);
-                    throw ValidationException::withMessages(['email' => 'The invitation email could not be sent. Please try again or contact your administrator.']);
+                    throw ValidationException::withMessages(['email' => 'The invitation email could not be sent. Please try again.']);
                 }
             }
         });
 
-        return redirect()->route('administration.users.index')->with('success', $existing ? 'User updated.' : 'Invitation email sent. The account is pending setup.');
+        return redirect()->route('administration.users.index')->with('success', $existing ? 'Agency membership updated.' : 'Invitation email sent. The account is pending setup.');
     }
 }

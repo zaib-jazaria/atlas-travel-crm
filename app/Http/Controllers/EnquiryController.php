@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use App\Support\RecordAccess;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -83,11 +84,8 @@ class EnquiryController extends Controller
                 unset($row['assignedToUserId']);
                 $assignedEmail = trim((string) ($row['assignedToEmail'] ?? ''));
                 if ($assignedEmail !== '' && ! RecordAccess::restricted($request)) {
-                    $assigneeId = DB::table('User')->whereRaw('LOWER(email) = ?', [mb_strtolower($assignedEmail)])
-                        ->where('active', true)->where(function ($query) use ($companyId): void {
-                            $query->where('accountBookId', $companyId)
-                                ->orWhereIn('id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
-                        })->value('id');
+                    $assigneeId = app(AgencyAccess::class)->users($companyId)
+                        ->whereRaw('LOWER(email) = ?', [mb_strtolower($assignedEmail)])->value('id');
                     if ($assigneeId === null) {
                         throw ValidationException::withMessages(['assignedToEmail' => 'Choose an active team member in this company.']);
                     }
@@ -221,11 +219,7 @@ class EnquiryController extends Controller
 
         $companyId = $request->attributes->get('atlas.company')->id;
         $assigneeId = RecordAccess::restricted($request) ? $request->user()->id : ($data['assignedToUserId'] ?? $request->user()->id);
-        $assignee = DB::table('User')->where('id', $assigneeId)->where('active', true)
-            ->where(function ($query) use ($companyId): void {
-                $query->where('accountBookId', $companyId)
-                    ->orWhereIn('id', DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId'));
-            })->exists();
+        $assignee = app(AgencyAccess::class)->users($companyId)->where('id', $assigneeId)->exists();
         if (! $assignee) {
             throw ValidationException::withMessages(['assignedToUserId' => 'Choose an active team member in this company.']);
         }
@@ -261,13 +255,9 @@ class EnquiryController extends Controller
     private function team(Request $request): array
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $userIds = DB::table('AtlasCompanyMembership')->where('accountBookId', $companyId)->where('active', true)->select('userId');
 
-        return DB::table('User')->where('active', true)
+        return app(AgencyAccess::class)->users($companyId)
             ->when(RecordAccess::restricted($request), fn ($query) => $query->where('id', $request->user()->id))
-            ->where(function ($query) use ($companyId, $userIds): void {
-                $query->where('accountBookId', $companyId)->orWhereIn('id', $userIds);
-            })
             ->orderBy('name')->get(['id', 'name'])->all();
     }
 }

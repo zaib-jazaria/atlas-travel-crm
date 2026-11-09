@@ -17,7 +17,10 @@ class RecurringInvoiceService
     {
         $today ??= CarbonImmutable::now('Asia/Kuala_Lumpur')->startOfDay();
 
-        return DB::transaction(function () use ($companyId, $templateId, $today): string {
+        return DB::transaction(function () use ($companyId, $templateId, $today): ?string {
+            if (! DB::table('AccountBook')->where('id', $companyId)->where('active', true)->exists()) {
+                throw new RuntimeException('The recurring invoice agency is inactive or unavailable.');
+            }
             $template = DB::table('RecurringInvoice')->where('accountBookId', $companyId)->where('id', $templateId)->lockForUpdate()->first();
             if (! $template) {
                 throw new RuntimeException('Recurring invoice template was not found in this company.');

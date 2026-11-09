@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -58,8 +59,8 @@ class WhatsAppLineController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
 
         return Inertia::render('Travel/WhatsAppLineForm', ['line' => $line,
-            'team' => DB::table('User')->where('accountBookId', $companyId)->where('active', true)
-                ->where('role', '!=', 'VIEWER')->orderBy('name')->get(['id', 'name', 'staffId'])]);
+            'team' => app(AgencyAccess::class)->staff($companyId)->where('active', true)
+                ->orderBy('name')->get(['id', 'name', 'staffId'])]);
     }
 
     private function validated(Request $request, ?string $id = null): array
@@ -73,8 +74,8 @@ class WhatsAppLineController extends Controller
             'isActive' => ['required', 'boolean'],
         ]);
         if ($data['assignedStaffId'] ?? null) {
-            $staff = DB::table('User')->where('accountBookId', $companyId)->where('id', $data['assignedStaffId'])
-                ->where('active', true)->where('role', '!=', 'VIEWER')->exists();
+            $staff = app(AgencyAccess::class)->staff($companyId)->where('id', $data['assignedStaffId'])
+                ->where('active', true)->exists();
             if (! $staff) {
                 throw ValidationException::withMessages(['assignedStaffId' => 'Choose an active staff member in this company.']);
             }

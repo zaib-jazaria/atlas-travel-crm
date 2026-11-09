@@ -136,7 +136,9 @@ final class ClaimWorkflowService
             $employeeId = DB::table('AtlasHrClaim')->where('accountBookId', $companyId)->where('id', $id)->value('employeeId');
             DB::table('AtlasEmployee')->where('accountBookId', $companyId)->where('id', $employeeId)->lockForUpdate()->first();
         }
-        $query = DB::table('AtlasHrClaim as c')->join('AtlasEmployee as e', 'e.id', '=', 'c.employeeId')
+        $query = DB::table('AtlasHrClaim as c')->join('AtlasEmployee as e', function ($join): void {
+            $join->on('e.id', '=', 'c.employeeId')->on('e.accountBookId', '=', 'c.accountBookId');
+        })
             ->where('c.accountBookId', $companyId)->where('e.accountBookId', $companyId)->where('c.id', $id);
         if ($lock) {
             $query->lockForUpdate();

@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Services\CompanyProfileMatrixService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -13,6 +15,8 @@ use Inertia\Response as InertiaResponse;
 
 final class CompanyProfileSettingsController extends Controller
 {
+    private const LOGO_MAX_KILOBYTES = 2048;
+
     public function edit(Request $request): InertiaResponse
     {
         abort_unless(in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true), 403);
@@ -26,9 +30,14 @@ final class CompanyProfileSettingsController extends Controller
         ]);
         $settings = DB::table('AtlasCompanySettings')->where('accountBookId', $companyId)->first();
         $decodeList = static function (mixed $value): array {
-            if (is_array($value)) return $value;
-            if (! is_string($value) || $value === '') return [];
+            if (is_array($value)) {
+                return $value;
+            }
+            if (! is_string($value) || $value === '') {
+                return [];
+            }
             $decoded = json_decode($value, true);
+
             return is_array($decoded) ? $decoded : [];
         };
 
@@ -44,7 +53,7 @@ final class CompanyProfileSettingsController extends Controller
         ]);
     }
 
-    public function updateProfile(Request $request, CompanyProfileMatrixService $service): \Illuminate\Http\RedirectResponse
+    public function updateProfile(Request $request, CompanyProfileMatrixService $service): RedirectResponse
     {
         $this->authorizeSettings($request);
         $data = $request->validate([
@@ -52,7 +61,7 @@ final class CompanyProfileSettingsController extends Controller
             'baseCurrency' => ['required', 'string', 'size:3'],
             'enabledCurrencies' => ['required', 'array', 'min:1', 'max:30'],
             'enabledCurrencies.*' => ['required', 'string', 'size:3'],
-            'branchIds' => ['present', 'array', 'max:200'],
+            'branchIds' => ['sometimes', 'array', 'max:200'],
             'branchIds.*' => ['required', 'uuid'],
             'registrationType' => ['required', Rule::in(['BRN', 'NRIC', 'PASSPORT', 'ARMY', 'POLICE'])],
             'registrationNumber' => ['nullable', 'string', 'max:30'], 'remark' => ['nullable', 'string', 'max:1000'],
@@ -70,8 +79,9 @@ final class CompanyProfileSettingsController extends Controller
             'legalAddress1' => ['nullable', 'string', 'max:160'], 'legalAddress2' => ['nullable', 'string', 'max:160'],
             'legalCity' => ['nullable', 'string', 'max:100'], 'legalState' => ['nullable', 'string', 'max:100'],
             'legalPostCode' => ['nullable', 'string', 'max:20'], 'legalCountry' => ['nullable', 'string', 'max:100'],
-            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:450'], 'removeLogo' => ['required', 'boolean'],
+            'logo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:'.self::LOGO_MAX_KILOBYTES], 'removeLogo' => ['required', 'boolean'],
         ]);
+        $data['branchIds'] ??= [];
         $companyId = $request->attributes->get('atlas.company')->id;
         $companyName = trim($data['companyName']);
         abort_if($companyName === '', 422, 'Enter the registered company name.');
@@ -128,16 +138,17 @@ final class CompanyProfileSettingsController extends Controller
         ]);
     }
 
-    public function logo(Request $request): \Illuminate\Http\Response
+    public function logo(Request $request): Response
     {
         $companyId = $request->attributes->get('atlas.company')->id;
         $profile = DB::table('TravelCompanyProfile')->where('accountBookId', $companyId)->first(['logoData', 'logoMimeType']);
         $data = $profile?->logoData;
         $mimeType = $profile?->logoMimeType;
+        $maxBytes = self::LOGO_MAX_KILOBYTES * 1024;
 
         abort_unless(
             is_string($data)
-                && strlen($data) <= 600_000
+                && strlen($data) <= 4 * intdiv($maxBytes + 2, 3)
                 && is_string($mimeType)
                 && in_array($mimeType, ['image/png', 'image/jpeg', 'image/webp'], true)
                 && preg_match('/^[A-Za-z0-9+\/]*={0,2}$/D', $data) === 1,
@@ -145,7 +156,7 @@ final class CompanyProfileSettingsController extends Controller
         );
 
         $decoded = base64_decode($data, true);
-        abort_unless(is_string($decoded), 404);
+        abort_unless(is_string($decoded) && strlen($decoded) <= $maxBytes, 404);
 
         $etag = '"'.hash('sha256', $data).'"';
         $headers = [

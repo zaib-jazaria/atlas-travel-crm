@@ -37,7 +37,7 @@ final class SqlReportCatalog
         foreach (['users' => 'User', 'roles' => 'roles', 'permissions' => 'permissions'] as $resource => $table) {
             $sources['users_'.$resource] = ['table' => $table, 'module' => 'users', 'label' => ucfirst($resource),
                 'permission' => 'users.'.$resource.'.view', 'roles' => ['OWNER', 'ADMIN'],
-                'tenant' => $resource === 'users' ? 'accountBookId' : null,
+                'tenant' => 'accountBookId',
                 'columns' => $resource === 'users' ? ['id', 'name', 'email', 'role', 'active', 'staffId'] : ['id', 'name', 'display_name', 'description']];
         }
         $sources['marketing_materials'] = ['table' => 'atlas_marketing_materials', 'module' => 'marketing', 'label' => 'Marketing activity',
@@ -50,7 +50,7 @@ final class SqlReportCatalog
     /** @return list<string> */
     public function approvedTables(): array
     {
-        $tables = array_values(array_unique([...array_column($this->definitions(), 'table'), 'JournalEntry', 'JournalLine', 'Account']));
+        $tables = array_values(array_unique([...array_column($this->definitions(), 'table'), 'JournalEntry', 'JournalLine', 'Account', 'AtlasCompanyMembership']));
         $configured = config('sql_reporting.allowed_tables', []);
 
         return $configured === [] ? $tables : array_values(array_intersect($tables, $configured));
@@ -70,6 +70,9 @@ final class SqlReportCatalog
             if (($actor->role === 'CLERK' && $name === 'travel_travellers') || (in_array($actor->role, ['CLERK', 'VIEWER'], true) && $definition['module'] === 'hr')) {
                 continue;
             }
+            if ($name === 'users_users' && array_diff(['AtlasCompanyMembership', 'roles'], $this->approvedTables()) !== []) {
+                continue;
+            }
             $table = $definition['table'];
             $columns = $this->columns($table);
             $available = array_column($columns, 'name');
@@ -81,6 +84,9 @@ final class SqlReportCatalog
                 continue;
             }
             $where = $definition['tenant'] ? self::quote($definition['tenant']).' = :__atlas_company' : 'TRUE';
+            if ($name === 'users_users') {
+                $where = self::quote($schema).'."User"."accountBookId" = :__atlas_company AND EXISTS (SELECT 1 FROM '.self::quote($schema).'."AtlasCompanyMembership" m WHERE m."userId" = '.self::quote($schema).'."User"."id" AND m."accountBookId" = :__atlas_company)';
+            }
             $bindings = $definition['tenant'] ? ['__atlas_company' => $actor->companyId] : [];
             if (in_array($name, ['finance_cash_payments', 'finance_cash_receipts'], true)) {
                 $where .= ' AND "kind" = '.($name === 'finance_cash_payments' ? "'PAYMENT'" : "'RECEIPT'");
@@ -93,9 +99,14 @@ final class SqlReportCatalog
                 $where .= ' AND '.self::quote($field).' = :__atlas_user';
                 $bindings['__atlas_user'] = $actor->user->id;
             }
+            $projection = implode(', ', array_map(self::quote(...), $selected));
+            if ($name === 'users_users' && in_array('role', $selected, true)) {
+                $roleExpression = '(SELECT r.name FROM '.self::quote($schema).'."AtlasCompanyMembership" m JOIN '.self::quote($schema).'.roles r ON r.id = m.role_id AND r."accountBookId" = m."accountBookId" WHERE m."userId" = '.self::quote($schema).'."User".id AND m."accountBookId" = :__atlas_company) AS "role"';
+                $projection = implode(', ', array_map(fn (string $column): string => $column === 'role' ? $roleExpression : self::quote($column), $selected));
+            }
             $sources[$name] = ['columns' => array_values(array_filter($columns, fn (array $column): bool => in_array($column['name'], $selected, true))),
                 'module' => $definition['module'], 'label' => $definition['label'],
-                'sql' => 'SELECT '.implode(', ', array_map(self::quote(...), $selected)).' FROM '.self::quote($schema).'.'.self::quote($table).' WHERE '.$where,
+                'sql' => 'SELECT '.$projection.' FROM '.self::quote($schema).'.'.self::quote($table).' WHERE '.$where,
                 'bindings' => $bindings];
         }
         if (in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true) && $actor->allowsPermission('finance.reports.view')

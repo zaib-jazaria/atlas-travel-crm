@@ -6,9 +6,13 @@ use App\Models\User;
 use App\Policies\AtlasAccessPolicy;
 use App\Services\Assistant\ModelClient;
 use App\Services\Assistant\OpenAiResponsesModelClient;
+use App\Services\Auth\IdentityUserProvider;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\DevCommands;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
@@ -40,6 +44,8 @@ class AppServiceProvider extends ServiceProvider
             return str_replace(':format', implode(' or ', $formats), $message);
         });
 
+        Auth::provider('identity', static fn ($app, array $config): IdentityUserProvider => new IdentityUserProvider($app['hash'], $config['model'], $config['platform'] ?? false));
+
         $caBundle = config('assistant.tls_ca_bundle');
         if (is_string($caBundle) && is_file($caBundle)) {
             Http::globalOptions(['verify' => $caBundle]);
@@ -52,6 +58,19 @@ class AppServiceProvider extends ServiceProvider
                 config('assistant.queue'),
             ), 'queue');
         }
+
+        ResetPassword::createUrlUsing(static function (User $user, string $token): string {
+            $parameters = ['token' => $token, 'email' => $user->email];
+            if ($user->accountBookId !== null) {
+                $parameters['agency_code'] = DB::table('AccountBook')->where('id', $user->accountBookId)->value('code');
+            }
+
+            $baseUrl = rtrim((string) (config('atlas.public_url') ?: config('app.url')), '/');
+
+            return $baseUrl.route($user->accountBookId === null ? 'platform.password.reset' : 'password.reset', $parameters, false);
+        });
+
+        Gate::define('access-platform', static fn (User $user): bool => $user->fresh()?->isPlatformOwner() ?? false);
 
         foreach (['view-financial-ledger', 'manage-financial-ledger', 'override-commission', 'manage-visa-pipeline', 'use-assistant'] as $ability) {
             Gate::define($ability, static fn (User $user): bool => app(AtlasAccessPolicy::class)->allows($user, $ability));

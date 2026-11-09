@@ -49,7 +49,7 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
             throw new \RuntimeException('Atlas travel and finance demo data may only be seeded in local or testing environments.');
         }
 
-        $owner = DB::table('User')->whereRaw('LOWER("email") = ?', ['ariff@jazaria.ai'])->first(['id', 'accountBookId']);
+        $owner = DB::table('User')->whereIn('accountBookId', DB::table('AccountBook')->where('code', AtlasLocalCompanySeeder::COMPANY_CODE)->select('id'))->whereRaw('LOWER("email") = ?', ['ariff@jazaria.ai'])->first(['id', 'accountBookId']);
         $company = DB::table('AccountBook')->where('code', 'ATLASLOCAL')->first(['id', 'baseCurrency']);
         $company ??= $owner?->accountBookId ? DB::table('AccountBook')->where('id', $owner->accountBookId)->first(['id', 'baseCurrency']) : null;
         if (! $company || ! $owner) {
@@ -124,7 +124,9 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
     private function ensureFiscalYear(string $companyId, CarbonImmutable $now): string
     {
         $existing = DB::table('FiscalYear')->where('accountBookId', $companyId)->where('year', self::YEAR)->first(['id']);
-        if ($existing) return $existing->id;
+        if ($existing) {
+            return $existing->id;
+        }
 
         $id = $this->demoUuid('fiscal-year:'.self::YEAR);
         $this->upsert('FiscalYear', ['id' => $id, 'accountBookId' => $companyId, 'year' => self::YEAR, 'startDate' => $now->startOfYear(), 'endDate' => $now->endOfYear(), 'closed' => false]);
@@ -370,7 +372,9 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
                     ]);
                 }
 
-                if ($status !== 'CONFIRMED') continue;
+                if ($status !== 'CONFIRMED') {
+                    continue;
+                }
 
                 $invoiceSerial++;
                 $invoiceNumber = 'DEMO26-CI-'.str_pad((string) $invoiceSerial, 4, '0', STR_PAD_LEFT);
@@ -548,10 +552,14 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
                     ->where('journal.accountBookId', $companyId)->where('journal.status', 'POSTED')->where('line.accountId', $accountId)
                     ->whereBetween('journal.date', [$start, $end])->orderBy('journal.date')->orderBy('journal.number')
                     ->get(['line.id', 'line.debit', 'line.credit', 'line.description', 'journal.date', 'journal.number']);
-                if ($lines->isEmpty()) continue;
+                if ($lines->isEmpty()) {
+                    continue;
+                }
 
                 $monthEndBalance = $runningBalance;
-                foreach ($lines as $line) $monthEndBalance += (float) $line->debit - (float) $line->credit;
+                foreach ($lines as $line) {
+                    $monthEndBalance += (float) $line->debit - (float) $line->credit;
+                }
                 $statementDate = CarbonImmutable::create(self::YEAR, $month, 1, 0, 0, 0, 'Asia/Kuala_Lumpur')
                     ->setDay($month === 10 ? 20 : CarbonImmutable::create(self::YEAR, $month, 1)->endOfMonth()->day);
                 $reconciliationId = $this->demoUuid('bank-reconciliation:'.$bankKey.':'.$month);
@@ -580,7 +588,9 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
     {
         $debit = round(array_sum(array_column($lines, 1)), 2);
         $credit = round(array_sum(array_column($lines, 2)), 2);
-        if (abs($debit - $credit) > 0.01) throw new \LogicException('Demo journal entry '.$number.' is not balanced.');
+        if (abs($debit - $credit) > 0.01) {
+            throw new \LogicException('Demo journal entry '.$number.' is not balanced.');
+        }
         $journalId = $this->demoUuid('journal:'.$number);
         $this->upsert('JournalEntry', [
             'id' => $journalId, 'accountBookId' => $companyId, 'number' => $number, 'fiscalYearId' => $fiscalYearId,

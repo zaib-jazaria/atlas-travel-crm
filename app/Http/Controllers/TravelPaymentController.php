@@ -26,15 +26,21 @@ class TravelPaymentController extends Controller
     {
         $companyId = $request->attributes->get('atlas.company')->id;
         $receipts = DB::table('TravelBookingPayment as receipt')->join('TravelBooking as booking', 'booking.id', '=', 'receipt.bookingId')
-            ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('TravelCustomer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+            })
             ->where('booking.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->when(RecordAccess::restricted($request), fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
             ->leftJoin('User as creator', 'creator.id', '=', 'receipt.created_by_id')
             ->orderByDesc('receipt.createdAt')->limit(100)
             ->get(['receipt.created_at', 'creator.name as createdBy', 'receipt.id', 'receipt.financePaymentId', 'receipt.paymentNumber', 'receipt.amount', 'receipt.date',
                 'receipt.method', 'receipt.proofFileName', 'booking.reference as bookingReference', 'customer.name as customerName']);
-        $deposits = RecordAccess::scope($request, DB::table('TravelUnallocatedDeposit as deposit'), 'TravelUnallocatedDeposit', 'deposit')->join('TravelCustomer as customer', 'customer.id', '=', 'deposit.customerId')
-            ->leftJoin('TravelBooking as booking', 'booking.id', '=', 'deposit.bookingId')
+        $deposits = RecordAccess::scope($request, DB::table('TravelUnallocatedDeposit as deposit'), 'TravelUnallocatedDeposit', 'deposit')->join('TravelCustomer as customer', function ($join): void {
+            $join->on('customer.id', '=', 'deposit.customerId')->on('customer.accountBookId', '=', 'deposit.accountBookId');
+        })
+            ->leftJoin('TravelBooking as booking', function ($join): void {
+                $join->on('booking.id', '=', 'deposit.bookingId')->on('booking.accountBookId', '=', 'deposit.accountBookId');
+            })
             ->where('deposit.accountBookId', $companyId)->where('customer.accountBookId', $companyId)
             ->leftJoin('User as creator', 'creator.id', '=', 'deposit.created_by_id')
             ->orderByDesc('deposit.createdAt')->limit(100)
@@ -48,7 +54,9 @@ class TravelPaymentController extends Controller
         $invoices = DB::table('TravelBooking as booking')->leftJoin('CustomerInvoice as invoice', function ($join) use ($companyId): void {
             $join->on('invoice.id', '=', 'booking.financeInvoiceId')->where('invoice.accountBookId', '=', $companyId);
         })
-            ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('TravelCustomer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+            })
             ->where('booking.accountBookId', $companyId)
             ->where(function ($query): void {
                 $query->where(function ($quoted): void {

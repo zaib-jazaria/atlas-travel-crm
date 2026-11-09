@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Role;
+use App\Services\Auth\UserIdentityProtection;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,14 +23,15 @@ final class AtlasAdminUserSeeder extends Seeder
         }
 
         DB::transaction(function () use ($company): void {
+            app(UserIdentityProtection::class)->lockForSeeding();
             $now = now();
-            $user = DB::table('User')->whereRaw('LOWER("email") = ?', [self::EMAIL])->first(['id', 'passwordHash']);
+            $user = DB::table('User')->whereIn('accountBookId', DB::table('AccountBook')->where('code', AtlasLocalCompanySeeder::COMPANY_CODE)->select('id'))->whereRaw('LOWER("email") = ?', [self::EMAIL])->first(['id', 'passwordHash']);
             $userId = $user?->id ?? (string) Str::uuid();
+            $roleId = Role::query()->where('accountBookId', $company->id)->where('name', 'ADMIN')->sole()->id;
             $values = [
                 'email' => self::EMAIL,
                 'name' => 'Ariff',
                 'role' => 'ADMIN',
-                'role_id' => Role::query()->where('name', 'ADMIN')->sole()->id,
                 'accountBookId' => $company->id,
                 'active' => true,
                 'updatedAt' => $now,
@@ -51,11 +53,11 @@ final class AtlasAdminUserSeeder extends Seeder
             if ($membership === null) {
                 DB::table('AtlasCompanyMembership')->insert([
                     'id' => (string) Str::uuid(), 'accountBookId' => $company->id,
-                    'userId' => $userId, 'role' => 'ADMIN', 'active' => true, 'createdAt' => $now,
+                    'userId' => $userId, 'role' => 'ADMIN', 'role_id' => $roleId, 'active' => true, 'createdAt' => $now,
                 ]);
             } else {
                 DB::table('AtlasCompanyMembership')->where('id', $membership->id)
-                    ->update(['role' => 'ADMIN', 'active' => true]);
+                    ->update(['role' => 'ADMIN', 'role_id' => $roleId, 'active' => true]);
             }
         });
 

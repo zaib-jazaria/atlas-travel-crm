@@ -11,7 +11,7 @@ final class AtlasCompanySettingsSeeder extends Seeder
     public function run(): void
     {
         $company = DB::table('AccountBook')->where('code', AtlasLocalCompanySeeder::COMPANY_CODE)->first(['id']);
-        $owner = DB::table('User')->whereRaw('LOWER("email") = ?', ['ariff@jazaria.ai'])->first(['id']);
+        $owner = DB::table('User')->whereIn('accountBookId', DB::table('AccountBook')->where('code', AtlasLocalCompanySeeder::COMPANY_CODE)->select('id'))->whereRaw('LOWER("email") = ?', ['ariff@jazaria.ai'])->first(['id']);
         if ($company === null || $owner === null) {
             throw new \RuntimeException('Run AtlasLocalCompanySeeder and AtlasAdminUserSeeder before AtlasCompanySettingsSeeder.');
         }

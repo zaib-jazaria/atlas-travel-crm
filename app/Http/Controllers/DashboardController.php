@@ -19,16 +19,6 @@ class DashboardController extends Controller
         $accountBookId = $company->id;
         $role = $request->attributes->get('atlas.role');
         $permissions = $request->attributes->get('atlas.permissions', []);
-        $legacyPermissions = match ($role) {
-            'OWNER', 'ADMIN' => ['travel.view', 'finance.view', 'hr.view', 'marketing.view', 'settings.view'],
-            'ACCOUNTANT' => ['finance.view'],
-            'HR' => ['hr.view'],
-            'CLERK', 'TICKETING' => ['travel.view'],
-            default => [],
-        };
-        if ($permissions === []) {
-            $permissions = $legacyPermissions;
-        }
         $hasPermission = static function (string $permission) use ($permissions): bool {
             return in_array($permission, $permissions, true)
                 || (str_ends_with($permission, '.view') && in_array(substr($permission, 0, -5).'.manage', $permissions, true));
@@ -81,7 +71,9 @@ class DashboardController extends Controller
             ->when($role === 'CLERK', fn ($query) => $query->where('salesUserId', $request->user()->id))
             ->groupBy('departureId');
         $departures = RecordAccess::scope($request, DB::table('TravelDeparture as departure'), 'TravelDeparture', 'departure')
-            ->join('TravelPackage as package', 'package.id', '=', 'departure.packageId')
+            ->join('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'departure.packageId')->on('package.accountBookId', '=', 'departure.accountBookId');
+            })
             ->leftJoinSub($confirmedPax, 'pax', fn ($join) => $join->on('pax.departureId', '=', 'departure.id'))
             ->where('departure.accountBookId', $accountBookId)
             ->whereNotIn('departure.status', ['CANCELLED', 'COMPLETED'])
@@ -187,7 +179,9 @@ class DashboardController extends Controller
         ];
         if ($canViewBookings && in_array($role, ['OWNER', 'ADMIN'], true)) {
             $pendingEdits = DB::table('AtlasBookingEditRequest as editRequest')
-                ->join('TravelBooking as booking', 'booking.id', '=', 'editRequest.bookingId')
+                ->join('TravelBooking as booking', function ($join): void {
+                    $join->on('booking.id', '=', 'editRequest.bookingId')->on('booking.accountBookId', '=', 'editRequest.accountBookId');
+                })
                 ->leftJoin('User as requester', 'requester.id', '=', 'editRequest.requestedById')
                 ->where('editRequest.accountBookId', $accountBookId)->where('booking.accountBookId', $accountBookId)
                 ->where('editRequest.status', 'PENDING');
@@ -282,7 +276,9 @@ class DashboardController extends Controller
             'receipts' => $canViewReceipts ? RecordAccess::table($request, 'CustomerPayment')->where('accountBookId', $accountBookId)->where('status', 'POSTED')
                 ->where('date', '>=', $monthStart->toDateString())->where('date', '<', $nextMonth->toDateString())->orderByDesc('date')->limit(25)->get()
                 ->map(fn (object $row): array => $attentionRecord($row->number ?? $row->id, $row->reference ?? 'Posted receipt', 'RM '.number_format((float) ($row->amount ?? 0), 2).' · '.$row->date))->all() : [],
-            'leaveOnToday' => $canSeeHrLeave && Schema::hasColumn('AtlasEmployee', 'fullName') ? RecordAccess::scope($request, DB::table('AtlasHrLeaveRequest as leave'), 'AtlasHrLeaveRequest', 'leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+            'leaveOnToday' => $canSeeHrLeave && Schema::hasColumn('AtlasEmployee', 'fullName') ? RecordAccess::scope($request, DB::table('AtlasHrLeaveRequest as leave'), 'AtlasHrLeaveRequest', 'leave')->join('AtlasEmployee as employee', function ($join): void {
+                $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+            })
                 ->where('leave.accountBookId', $accountBookId)->where('employee.accountBookId', $accountBookId)->where('employee.employmentStatus', 'ACTIVE')
                 ->where('leave.status', 'APPROVED')->whereDate('leave.startDate', '<=', $today->toDateString())->whereDate('leave.endDate', '>=', $today->toDateString())
                 ->orderBy('employee.fullName')->limit(25)->get(['employee.fullName', 'leave.startDate', 'leave.endDate'])
@@ -291,7 +287,9 @@ class DashboardController extends Controller
                 ->map(fn (object $row): array => $attentionRecord($row->leaveType ?? 'Leave request', 'Employee ID '.$row->employeeId, ($row->startDate ?? '').' – '.($row->endDate ?? '')))->all() : [],
             'claims' => $canSeeHrClaims ? (clone $claimReviewQuery)->orderByDesc(Schema::hasColumn('AtlasHrClaim', 'claimDate') ? 'claimDate' : 'id')->limit(25)->get()
                 ->map(fn (object $row): array => $attentionRecord($row->category ?? 'Claim', $row->description ?? 'Pending review', 'RM '.number_format((float) ($row->amount ?? 0), 2).' · '.($row->claimDate ?? '')))->all() : [],
-            'attendance' => $canSeeHrAttendance && Schema::hasColumn('AtlasHrAttendance', 'employeeId') && Schema::hasColumn('AtlasEmployee', 'fullName') ? RecordAccess::scope($request, DB::table('AtlasHrAttendance as attendance'), 'AtlasHrAttendance', 'attendance')->join('AtlasEmployee as employee', 'employee.id', '=', 'attendance.employeeId')
+            'attendance' => $canSeeHrAttendance && Schema::hasColumn('AtlasHrAttendance', 'employeeId') && Schema::hasColumn('AtlasEmployee', 'fullName') ? RecordAccess::scope($request, DB::table('AtlasHrAttendance as attendance'), 'AtlasHrAttendance', 'attendance')->join('AtlasEmployee as employee', function ($join): void {
+                $join->on('employee.id', '=', 'attendance.employeeId')->on('employee.accountBookId', '=', 'attendance.accountBookId');
+            })
                 ->where('attendance.accountBookId', $accountBookId)->where('employee.accountBookId', $accountBookId)->whereNull('attendance.clockOut')
                 ->orderBy('attendance.clockIn')->limit(25)->get(['employee.fullName', 'attendance.clockIn'])
                 ->map(fn (object $row): array => $attentionRecord($row->fullName, 'Currently clocked in', (string) $row->clockIn))->all() : [],
@@ -318,7 +316,9 @@ class DashboardController extends Controller
             'people' => $canSeeHr ? [
                 'activeEmployees' => $canSeeHrEmployees ? RecordAccess::table($request, 'AtlasEmployee')->where('accountBookId', $accountBookId)->where('employmentStatus', 'ACTIVE')->count() : null,
                 'peopleOnLeave' => $canSeeHrLeave ? RecordAccess::scope($request, DB::table('AtlasHrLeaveRequest as leave'), 'AtlasHrLeaveRequest', 'leave')
-                    ->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+                    ->join('AtlasEmployee as employee', function ($join): void {
+                        $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+                    })
                     ->where('leave.accountBookId', $accountBookId)
                     ->where('employee.accountBookId', $accountBookId)
                     ->where('employee.employmentStatus', 'ACTIVE')
@@ -356,7 +356,6 @@ class DashboardController extends Controller
         $validated = $request->validate(['company_id' => ['required', 'uuid']]);
         $user = $request->user();
 
-        $isPrimaryCompany = $user->accountBookId === $validated['company_id'];
         $hasMembership = DB::table('AtlasCompanyMembership')
             ->where('userId', $user->id)
             ->where('accountBookId', $validated['company_id'])
@@ -367,7 +366,7 @@ class DashboardController extends Controller
             ->where('active', true)
             ->exists();
 
-        abort_unless($isActiveCompany && ($isPrimaryCompany || $hasMembership), 403);
+        abort_unless($isActiveCompany && $hasMembership, 403);
 
         $request->session()->put('atlas_account_book_id', $validated['company_id']);
 

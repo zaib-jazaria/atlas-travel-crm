@@ -43,8 +43,12 @@ final class AssistantContextBuilder
 
         if (in_array($actor->role, ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'], true) && $actor->allowsPermission('travel.bookings.view')) {
             $context['booking_candidates'] = DB::table('TravelBooking as booking')
-                ->leftJoin('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
-                ->leftJoin('TravelPackage as package', 'package.id', '=', 'booking.packageId')
+                ->leftJoin('TravelCustomer as customer', function ($join): void {
+                    $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+                })
+                ->leftJoin('TravelPackage as package', function ($join): void {
+                    $join->on('package.id', '=', 'booking.packageId')->on('package.accountBookId', '=', 'booking.accountBookId');
+                })
                 ->where('booking.accountBookId', $actor->companyId)
                 ->when($actor->role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $actor->user->id))
                 ->where(fn ($query) => $query->where('booking.reference', 'like', $like)->orWhere('customer.name', 'like', $like)

@@ -18,6 +18,7 @@ class UserAccessRequested extends Mailable
         public string $roleName,
         public string $inviterName,
         public string $setupUrl,
+        public ?string $agencyCode = null,
     ) {}
 
     public function envelope(): Envelope

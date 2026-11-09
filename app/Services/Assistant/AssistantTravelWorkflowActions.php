@@ -336,7 +336,9 @@ final class AssistantTravelWorkflowActions
 
     private function tourOperations(AssistantActor $actor, array $args, string $query): array
     {
-        $q = DB::table('TravelDeparture as d')->join('TravelPackage as p', 'p.id', '=', 'd.packageId')->where('d.accountBookId', $actor->companyId)->where('p.accountBookId', $actor->companyId)
+        $q = DB::table('TravelDeparture as d')->join('TravelPackage as p', function ($join): void {
+            $join->on('p.id', '=', 'd.packageId')->on('p.accountBookId', '=', 'd.accountBookId');
+        })->where('d.accountBookId', $actor->companyId)->where('p.accountBookId', $actor->companyId)
             ->when(! empty($args['departureId']), fn ($b) => $b->where('d.id', $args['departureId']))
             ->when(! empty($args['departureDate']), fn ($b) => $b->whereDate('d.departureDate', $args['departureDate']))
             ->when($query !== '', fn ($b) => $b->where('p.name', 'like', "%{$query}%"))->orderBy('d.departureDate')->limit(10);
@@ -383,7 +385,11 @@ final class AssistantTravelWorkflowActions
 
     private function commissions(AssistantActor $actor, array $args, string $query): array
     {
-        return ['commissions' => DB::table('TravelBooking as b')->leftJoin('TravelCustomer as c', 'c.id', '=', 'b.customerId')->leftJoin('TravelPackage as p', 'p.id', '=', 'b.packageId')
+        return ['commissions' => DB::table('TravelBooking as b')->leftJoin('TravelCustomer as c', function ($join): void {
+            $join->on('c.id', '=', 'b.customerId')->on('c.accountBookId', '=', 'b.accountBookId');
+        })->leftJoin('TravelPackage as p', function ($join): void {
+            $join->on('p.id', '=', 'b.packageId')->on('p.accountBookId', '=', 'b.accountBookId');
+        })
             ->where('b.accountBookId', $actor->companyId)->where('b.status', '<>', 'CANCELLED')
             ->when($actor->role === 'CLERK', fn ($q) => $q->where('b.salesUserId', $actor->user->id))
             ->when(! empty($args['status']), fn ($q) => $q->where('b.commissionStatus', strtoupper($args['status'])))

@@ -32,7 +32,9 @@ class TourOperationsController extends Controller
                 ? DB::table('SupplierInvoice')->where('accountBookId', $companyId)->where('status', '!=', 'VOID')
                     ->orderByDesc('date')->limit(300)->get(['id', 'number', 'currency', 'total', 'status']) : [],
             'supplierMatches' => in_array($request->attributes->get('atlas.role'), ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)
-                ? DB::table('TourSupplierBillMatch as matches')->join('SupplierInvoice as bill', 'bill.id', '=', 'matches.supplierInvoiceId')
+                ? DB::table('TourSupplierBillMatch as matches')->join('SupplierInvoice as bill', function ($join): void {
+                    $join->on('bill.id', '=', 'matches.supplierInvoiceId')->on('bill.accountBookId', '=', 'matches.accountBookId');
+                })
                     ->where('matches.accountBookId', $companyId)->where('bill.accountBookId', $companyId)
                     ->where('matches.departureId', $id)->orderByDesc('matches.createdAt')
                     ->get(['matches.id', 'matches.componentId', 'matches.supplierInvoiceId', 'matches.amountOriginal', 'matches.fxRate', 'matches.amountMyr', 'bill.number', 'bill.currency']) : [],

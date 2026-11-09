@@ -2,13 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Finance\GeneralLedgerService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
-use App\Services\Finance\GeneralLedgerService;
-use Barryvdh\DomPDF\Facade\Pdf;
 
 class FinanceReportsController extends Controller
 {
@@ -221,7 +222,9 @@ class FinanceReportsController extends Controller
             return $this->buildInvoiceDetailRows($companyId, 'customer', $filters);
         }
         if ($report === 'sales-by-customer') {
-            $rows = DB::table('CustomerInvoice as i')->join('Customer as c', 'c.id', '=', 'i.customerId')
+            $rows = DB::table('CustomerInvoice as i')->join('Customer as c', function ($join): void {
+                $join->on('c.id', '=', 'i.customerId')->on('c.accountBookId', '=', 'i.accountBookId');
+            })
                 ->where('i.accountBookId', $companyId)->where('c.accountBookId', $companyId)->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])
                 ->whereBetween('i.date', [$filters['from'], $filters['to']])->groupBy('c.id', 'c.code', 'c.name')
                 ->orderBy('c.name')->get(['c.code as partyCode', 'c.name as partyName', DB::raw('COUNT(i.id) as invoiceCount'), DB::raw('SUM(i.subtotal) as subtotal'), DB::raw('SUM(i.taxTotal) as taxTotal'), DB::raw('SUM(i.total) as salesAmount')]);
@@ -230,7 +233,9 @@ class FinanceReportsController extends Controller
         }
         if ($report === 'sales-by-item') {
             $rows = DB::table('CustomerInvoiceLine as line')->join('CustomerInvoice as invoice', 'invoice.id', '=', 'line.invoiceId')
-                ->join('Customer as customer', 'customer.id', '=', 'invoice.customerId')->leftJoin('Item as item', function ($join) use ($companyId): void {
+                ->join('Customer as customer', function ($join): void {
+                    $join->on('customer.id', '=', 'invoice.customerId')->on('customer.accountBookId', '=', 'invoice.accountBookId');
+                })->leftJoin('Item as item', function ($join) use ($companyId): void {
                     $join->on('item.id', '=', 'line.itemId')->where('item.accountBookId', '=', $companyId);
                 })
                 ->where('invoice.accountBookId', $companyId)->where('customer.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
@@ -240,7 +245,9 @@ class FinanceReportsController extends Controller
             return ['Sales report by item', $rows];
         }
         if ($report === 'sales-by-salesperson') {
-            $rows = DB::table('CustomerInvoice as i')->join('Customer as c', 'c.id', '=', 'i.customerId')
+            $rows = DB::table('CustomerInvoice as i')->join('Customer as c', function ($join): void {
+                $join->on('c.id', '=', 'i.customerId')->on('c.accountBookId', '=', 'i.accountBookId');
+            })
                 ->where('i.accountBookId', $companyId)->where('c.accountBookId', $companyId)->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])
                 ->whereBetween('i.date', [$filters['from'], $filters['to']])->groupBy('c.salesperson')
                 ->orderBy('c.salesperson')->get([DB::raw("COALESCE(NULLIF(TRIM(c.salesperson), ''), 'Not assigned') as salesperson"), DB::raw('COUNT(i.id) as invoiceCount'), DB::raw('SUM(i.subtotal) as subtotal'), DB::raw('SUM(i.taxTotal) as taxTotal'), DB::raw('SUM(i.total) as salesAmount')]);
@@ -249,7 +256,9 @@ class FinanceReportsController extends Controller
         }
         if ($report === 'collection-by-salesperson') {
             $monthExpression = DB::getDriverName() === 'sqlite' ? "strftime('%Y-%m', payment.date)" : "TO_CHAR(payment.date, 'YYYY-MM')";
-            $rows = DB::table('CustomerPayment as payment')->join('Customer as customer', 'customer.id', '=', 'payment.customerId')
+            $rows = DB::table('CustomerPayment as payment')->join('Customer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'payment.customerId')->on('customer.accountBookId', '=', 'payment.accountBookId');
+            })
                 ->where('payment.accountBookId', $companyId)->where('customer.accountBookId', $companyId)->where('payment.status', 'POSTED')
                 ->whereBetween('payment.date', [$filters['from'], $filters['to']])->groupBy('customer.salesperson')
                 ->groupByRaw($monthExpression)->orderByRaw($monthExpression)->orderBy('customer.salesperson')
@@ -286,7 +295,9 @@ class FinanceReportsController extends Controller
             return $this->buildInvoiceDetailRows($companyId, 'supplier', $filters);
         }
         if ($report === 'purchases-by-supplier') {
-            $rows = DB::table('SupplierInvoice as i')->join('Supplier as s', 's.id', '=', 'i.supplierId')
+            $rows = DB::table('SupplierInvoice as i')->join('Supplier as s', function ($join): void {
+                $join->on('s.id', '=', 'i.supplierId')->on('s.accountBookId', '=', 'i.accountBookId');
+            })
                 ->where('i.accountBookId', $companyId)->where('s.accountBookId', $companyId)->whereIn('i.status', ['ISSUED', 'PARTIAL', 'PAID'])
                 ->whereBetween('i.date', [$filters['from'], $filters['to']])->groupBy('s.id', 's.code', 's.name')
                 ->orderBy('s.name')->get(['s.code as partyCode', 's.name as partyName', DB::raw('COUNT(i.id) as invoiceCount'), DB::raw('SUM(i.subtotal) as subtotal'), DB::raw('SUM(i.taxTotal) as taxTotal'), DB::raw('SUM(i.total) as purchaseAmount')]);
@@ -295,7 +306,9 @@ class FinanceReportsController extends Controller
         }
         if ($report === 'purchases-by-item') {
             $rows = DB::table('SupplierInvoiceLine as line')->join('SupplierInvoice as invoice', 'invoice.id', '=', 'line.invoiceId')
-                ->join('Supplier as supplier', 'supplier.id', '=', 'invoice.supplierId')->leftJoin('Item as item', function ($join) use ($companyId): void {
+                ->join('Supplier as supplier', function ($join): void {
+                    $join->on('supplier.id', '=', 'invoice.supplierId')->on('supplier.accountBookId', '=', 'invoice.accountBookId');
+                })->leftJoin('Item as item', function ($join) use ($companyId): void {
                     $join->on('item.id', '=', 'line.itemId')->where('item.accountBookId', '=', $companyId);
                 })
                 ->where('invoice.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
@@ -305,7 +318,9 @@ class FinanceReportsController extends Controller
             return ['Purchase report by item', $rows];
         }
         if ($report === 'purchases-by-salesperson') {
-            $totals = DB::table('SupplierInvoice as invoice')->join('Supplier as supplier', 'supplier.id', '=', 'invoice.supplierId')
+            $totals = DB::table('SupplierInvoice as invoice')->join('Supplier as supplier', function ($join): void {
+                $join->on('supplier.id', '=', 'invoice.supplierId')->on('supplier.accountBookId', '=', 'invoice.accountBookId');
+            })
                 ->where('invoice.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
                 ->whereBetween('invoice.date', [$filters['from'], $filters['to']])
                 ->selectRaw('COUNT(invoice.id) as invoiceCount, SUM(invoice.subtotal) as subtotal, SUM(invoice.taxTotal) as taxTotal, SUM(invoice.total) as purchaseAmount')->first();
@@ -317,7 +332,9 @@ class FinanceReportsController extends Controller
             return ['Purchase report by salesperson', $rows];
         }
         if ($report === 'purchase-orders-by-customer') {
-            $totals = DB::table('PurchaseOrder as po')->join('Supplier as supplier', 'supplier.id', '=', 'po.supplierId')
+            $totals = DB::table('PurchaseOrder as po')->join('Supplier as supplier', function ($join): void {
+                $join->on('supplier.id', '=', 'po.supplierId')->on('supplier.accountBookId', '=', 'po.accountBookId');
+            })
                 ->where('po.accountBookId', $companyId)->where('supplier.accountBookId', $companyId)->where('po.status', '!=', 'CANCELLED')
                 ->whereBetween('po.date', [$filters['from'], $filters['to']])
                 ->selectRaw('COUNT(po.id) as orderCount, SUM(po.total) as orderAmount')->first();
@@ -341,13 +358,13 @@ class FinanceReportsController extends Controller
         $paymentTable = $isCustomer ? 'CustomerPayment' : 'SupplierPayment';
         $noteTable = $isCustomer ? 'CreditNote' : 'DebitNote';
         $openingBalances = [];
-        $openingInvoices = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)
+        $openingInvoices = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)->where('party.accountBookId', $companyId)
             ->where('invoice.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
             ->where('invoice.date', '<', $filters['from'])->groupBy('party.code', 'party.name')->get(['party.code as partyCode', 'party.name as partyName', DB::raw('SUM(invoice.total) as amount')]);
-        $openingPayments = DB::table($paymentTable.' as payment')->join($partyTable.' as party', 'party.id', '=', 'payment.'.$partyKey)
+        $openingPayments = DB::table($paymentTable.' as payment')->join($partyTable.' as party', 'party.id', '=', 'payment.'.$partyKey)->where('party.accountBookId', $companyId)
             ->where('payment.accountBookId', $companyId)->where('party.accountBookId', $companyId)->where('payment.status', 'POSTED')
             ->where('payment.date', '<', $filters['from'])->groupBy('party.code', 'party.name')->get(['party.code as partyCode', 'party.name as partyName', DB::raw('SUM(payment.amount) as amount')]);
-        $openingNotes = DB::table($noteTable.' as note')->join($partyTable.' as party', 'party.id', '=', 'note.'.$partyKey)
+        $openingNotes = DB::table($noteTable.' as note')->join($partyTable.' as party', 'party.id', '=', 'note.'.$partyKey)->where('party.accountBookId', $companyId)
             ->where('note.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('note.status', ['ISSUED', 'APPLIED'])
             ->where('note.date', '<', $filters['from'])->groupBy('party.code', 'party.name')->get(['party.code as partyCode', 'party.name as partyName', DB::raw('SUM(note.total) as amount')]);
         foreach ($openingInvoices as $row) {
@@ -375,7 +392,7 @@ class FinanceReportsController extends Controller
                     'sortKey' => 0,
                 ];
             })->values();
-        $invoiceRows = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)
+        $invoiceRows = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)->where('party.accountBookId', $companyId)
             ->where('invoice.accountBookId', $companyId)->where('party.accountBookId', $companyId)->whereIn('invoice.status', ['ISSUED', 'PARTIAL', 'PAID'])
             ->whereBetween('invoice.date', [$filters['from'], $filters['to']])->get([
                 'party.code as partyCode', 'party.name as partyName', 'invoice.date as transactionDate',
@@ -388,7 +405,7 @@ class FinanceReportsController extends Controller
 
                 return $row;
             });
-        $paymentRows = DB::table($paymentTable.' as payment')->join($partyTable.' as party', 'party.id', '=', 'payment.'.$partyKey)
+        $paymentRows = DB::table($paymentTable.' as payment')->join($partyTable.' as party', 'party.id', '=', 'payment.'.$partyKey)->where('party.accountBookId', $companyId)
             ->where('payment.accountBookId', $companyId)->where('party.accountBookId', $companyId)->where('payment.status', 'POSTED')
             ->whereBetween('payment.date', [$filters['from'], $filters['to']])->get([
                 'party.code as partyCode', 'party.name as partyName', 'payment.date as transactionDate',
@@ -401,7 +418,7 @@ class FinanceReportsController extends Controller
 
                 return $row;
             });
-        $noteRows = DB::table($noteTable.' as note')->join($partyTable.' as party', 'party.id', '=', 'note.'.$partyKey)
+        $noteRows = DB::table($noteTable.' as note')->join($partyTable.' as party', 'party.id', '=', 'note.'.$partyKey)->where('party.accountBookId', $companyId)
             ->where('note.accountBookId', $companyId)->where('party.accountBookId', $companyId)
             ->whereIn('note.status', ['ISSUED', 'APPLIED'])->whereBetween('note.date', [$filters['from'], $filters['to']])
             ->get(['party.code as partyCode', 'party.name as partyName', 'note.date as transactionDate', 'note.number as reference', 'note.total as amount',
@@ -435,7 +452,7 @@ class FinanceReportsController extends Controller
         $lineTable = $isCustomer ? 'CustomerInvoiceLine' : 'SupplierInvoiceLine';
         $partyTable = $isCustomer ? 'Customer' : 'Supplier';
         $partyKey = $isCustomer ? 'customerId' : 'supplierId';
-        $rows = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)
+        $rows = DB::table($invoiceTable.' as invoice')->join($partyTable.' as party', 'party.id', '=', 'invoice.'.$partyKey)->where('party.accountBookId', $companyId)
             ->leftJoin($lineTable.' as line', 'line.invoiceId', '=', 'invoice.id')->leftJoin('Item as item', function ($join) use ($companyId): void {
                 $join->on('item.id', '=', 'line.itemId')->where('item.accountBookId', '=', $companyId);
             })
@@ -462,7 +479,7 @@ class FinanceReportsController extends Controller
         $this->applyAccountRange($query, $filters);
         $rows = $query->groupBy('a.id', 'a.code', 'a.name', 'a.type')->orderBy('a.code')
             ->get(['a.code as accountCode', 'a.name as accountName', 'a.type', DB::raw('SUM(l.debit) as debit'), DB::raw('SUM(l.credit) as credit')])
-            ->map(function ($row) use ($report): object {
+            ->map(function ($row): object {
                 $signed = in_array($row->type, ['REVENUE', 'LIABILITY', 'EQUITY'], true)
                     ? GeneralLedgerService::toCents((string) $row->credit) - GeneralLedgerService::toCents((string) $row->debit)
                     : GeneralLedgerService::toCents((string) $row->debit) - GeneralLedgerService::toCents((string) $row->credit);
@@ -564,7 +581,7 @@ class FinanceReportsController extends Controller
         $noteTotals = DB::table($notes)->where('accountBookId', $companyId)->whereNotNull('invoiceId')
             ->whereIn('status', ['ISSUED', 'APPLIED'])->where('date', '<=', $filters['asOf'])
             ->groupBy('invoiceId')->select('invoiceId', DB::raw('SUM(total) as "noteAmount"'));
-        $rows = DB::table($invoiceTable.' as i')->join($partyTable.' as p', 'p.id', '=', 'i.'.$partyKey)
+        $rows = DB::table($invoiceTable.' as i')->join($partyTable.' as p', 'p.id', '=', 'i.'.$partyKey)->where('p.accountBookId', $companyId)
             ->leftJoinSub($paymentTotals, 'paid', static fn ($join) => $join->on('paid.invoiceId', '=', 'i.id'))
             ->leftJoinSub($noteTotals, 'adjustment', static fn ($join) => $join->on('adjustment.invoiceId', '=', 'i.id'))
             ->where('i.accountBookId', $companyId)->where('p.accountBookId', $companyId)
@@ -662,7 +679,7 @@ class FinanceReportsController extends Controller
         return $totals;
     }
 
-    /** @return array{0: string, 1: \Illuminate\Support\Collection<int, object>} */
+    /** @return array{0: string, 1: Collection<int, object>} */
     private function buildCashFlowRows(string $companyId, string $from, string $to): array
     {
         $cashCodes = DB::table('BankAccount')->where('accountBookId', $companyId)->where('active', true)

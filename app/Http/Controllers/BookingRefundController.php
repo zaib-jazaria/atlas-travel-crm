@@ -21,9 +21,15 @@ class BookingRefundController extends Controller
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
         $refunds = RecordAccess::scope($request, DB::table('AtlasBookingRefund as refund'), 'AtlasBookingRefund', 'refund')
-            ->join('TravelBooking as booking', 'booking.id', '=', 'refund.bookingId')
-            ->join('CustomerInvoice as invoice', 'invoice.id', '=', 'refund.invoiceId')
-            ->join('Customer as customer', 'customer.id', '=', 'refund.customerId')
+            ->join('TravelBooking as booking', function ($join): void {
+                $join->on('booking.id', '=', 'refund.bookingId')->on('booking.accountBookId', '=', 'refund.accountBookId');
+            })
+            ->join('CustomerInvoice as invoice', function ($join): void {
+                $join->on('invoice.id', '=', 'refund.invoiceId')->on('invoice.accountBookId', '=', 'refund.accountBookId');
+            })
+            ->join('Customer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'refund.customerId')->on('customer.accountBookId', '=', 'refund.accountBookId');
+            })
             ->leftJoin('CreditNote as note', function (JoinClause $join): void {
                 $join->on('note.id', '=', 'refund.creditNoteId')->on('note.accountBookId', '=', 'refund.accountBookId');
             })
@@ -64,7 +70,9 @@ class BookingRefundController extends Controller
             $reserved = DB::table('AtlasBookingRefund')->where('accountBookId', $companyId)
                 ->where('invoiceId', $invoice->id)->whereIn('status', ['PENDING', 'APPROVED'])->sum('amount');
             $legacyNotes = DB::table('AtlasBookingRefundDebitNote as note')
-                ->leftJoin('AtlasBookingRefund as refund', 'refund.debitNoteId', '=', 'note.id')
+                ->leftJoin('AtlasBookingRefund as refund', function ($join): void {
+                    $join->on('refund.debitNoteId', '=', 'note.id')->on('refund.accountBookId', '=', 'note.accountBookId');
+                })
                 ->where('note.accountBookId', $companyId)->where('note.invoiceId', $invoice->id)
                 ->whereNull('refund.id')->sum('note.amount');
             $remainingCents = GeneralLedgerService::toCents((string) $invoice->paid)
@@ -101,7 +109,9 @@ class BookingRefundController extends Controller
             $approved = DB::table('AtlasBookingRefund')->where('accountBookId', $companyId)
                 ->where('invoiceId', $invoice->id)->where('status', 'APPROVED')->sum('amount');
             $legacyNotes = DB::table('AtlasBookingRefundDebitNote as note')
-                ->leftJoin('AtlasBookingRefund as other', 'other.debitNoteId', '=', 'note.id')
+                ->leftJoin('AtlasBookingRefund as other', function ($join): void {
+                    $join->on('other.debitNoteId', '=', 'note.id')->on('other.accountBookId', '=', 'note.accountBookId');
+                })
                 ->where('note.accountBookId', $companyId)->where('note.invoiceId', $invoice->id)
                 ->whereNull('other.id')->sum('note.amount');
             $availableCents = GeneralLedgerService::toCents((string) $invoice->paid)

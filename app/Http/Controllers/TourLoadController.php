@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
@@ -15,7 +15,9 @@ class TourLoadController extends Controller
         $companyId = $request->attributes->get('atlas.company')->id;
         $role = (string) $request->attributes->get('atlas.role');
         $departure = DB::table('TravelDeparture as departure')
-            ->join('TravelPackage as package', 'package.id', '=', 'departure.packageId')
+            ->join('TravelPackage as package', function ($join): void {
+                $join->on('package.id', '=', 'departure.packageId')->on('package.accountBookId', '=', 'departure.accountBookId');
+            })
             ->where('departure.accountBookId', $companyId)
             ->where('package.accountBookId', $companyId)
             ->where('departure.id', $id)
@@ -23,7 +25,9 @@ class TourLoadController extends Controller
         abort_unless($departure, 404);
 
         $bookings = DB::table('TravelBooking as booking')
-            ->join('TravelCustomer as customer', 'customer.id', '=', 'booking.customerId')
+            ->join('TravelCustomer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'booking.customerId')->on('customer.accountBookId', '=', 'booking.accountBookId');
+            })
             ->where('booking.accountBookId', $companyId)
             ->where('booking.departureId', $id)
             ->when($role === 'CLERK', fn ($query) => $query->where('booking.salesUserId', $request->user()->id))
@@ -32,7 +36,9 @@ class TourLoadController extends Controller
         $confirmed = $bookings->where('status', 'CONFIRMED');
         $invoiceIds = $confirmed->pluck('financeInvoiceId')->filter()->unique()->values();
         $invoices = $invoiceIds->isEmpty() ? collect() : DB::table('CustomerInvoice as invoice')
-            ->join('Customer as customer', 'customer.id', '=', 'invoice.customerId')
+            ->join('Customer as customer', function ($join): void {
+                $join->on('customer.id', '=', 'invoice.customerId')->on('customer.accountBookId', '=', 'invoice.accountBookId');
+            })
             ->where('invoice.accountBookId', $companyId)->where('customer.accountBookId', $companyId)->whereIn('invoice.id', $invoiceIds)
             ->whereNotIn('invoice.status', ['VOID', 'DRAFT'])
             ->orderBy('invoice.dueDate')->get(['invoice.id', 'invoice.number', 'invoice.date', 'invoice.dueDate', 'invoice.currency', 'invoice.exchangeRate', 'invoice.total', 'invoice.paid', 'invoice.balance', 'invoice.status', 'customer.name as customerName']);
@@ -190,7 +196,9 @@ class TourLoadController extends Controller
                     'supplierBills' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)
                         ? DB::table('SupplierInvoice')->where('accountBookId', $companyId)->where('status', '!=', 'VOID')->orderByDesc('date')->limit(300)->get(['id', 'number', 'currency', 'total', 'status']) : [],
                     'supplierMatches' => in_array($role, ['OWNER', 'ADMIN', 'ACCOUNTANT'], true)
-                        ? DB::table('TourSupplierBillMatch as matches')->join('SupplierInvoice as bill', 'bill.id', '=', 'matches.supplierInvoiceId')
+                        ? DB::table('TourSupplierBillMatch as matches')->join('SupplierInvoice as bill', function ($join): void {
+                            $join->on('bill.id', '=', 'matches.supplierInvoiceId')->on('bill.accountBookId', '=', 'matches.accountBookId');
+                        })
                             ->where('matches.accountBookId', $companyId)->where('bill.accountBookId', $companyId)->where('matches.departureId', $departure->id)
                             ->orderByDesc('matches.createdAt')->get(['matches.id', 'matches.componentId', 'matches.supplierInvoiceId', 'matches.amountOriginal', 'matches.fxRate', 'matches.amountMyr', 'bill.number', 'bill.currency']) : [],
                     'confirmed' => $confirmed,

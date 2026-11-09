@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\DocumentNumber;
 use App\Services\Finance\GeneralLedgerService;
+use App\Support\DocumentNumber;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,10 +19,14 @@ class FinanceAdjustmentController extends Controller
     {
         $this->authorizeFinance($request);
         $companyId = $request->attributes->get('atlas.company')->id;
-        $creditNotes = DB::table('CreditNote as n')->join('Customer as p', 'p.id', '=', 'n.customerId')
+        $creditNotes = DB::table('CreditNote as n')->join('Customer as p', function ($join): void {
+            $join->on('p.id', '=', 'n.customerId')->on('p.accountBookId', '=', 'n.accountBookId');
+        })
             ->where('n.accountBookId', $companyId)->where('p.accountBookId', $companyId)
             ->orderByDesc('n.date')->limit(100)->get(['n.*', 'p.name as partyName']);
-        $debitNotes = DB::table('DebitNote as n')->join('Supplier as p', 'p.id', '=', 'n.supplierId')
+        $debitNotes = DB::table('DebitNote as n')->join('Supplier as p', function ($join): void {
+            $join->on('p.id', '=', 'n.supplierId')->on('p.accountBookId', '=', 'n.accountBookId');
+        })
             ->where('n.accountBookId', $companyId)->where('p.accountBookId', $companyId)
             ->orderByDesc('n.date')->limit(100)->get(['n.*', 'p.name as partyName']);
         $creditNotes->each(fn ($note) => $note->partyId = $note->customerId);

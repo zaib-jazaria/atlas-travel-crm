@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Auth\AgencyAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -52,7 +53,7 @@ class WhatsAppWebhookController extends Controller
                 $phoneNumberId = (string) ($value['metadata']['phone_number_id'] ?? '');
                 $mapping = DB::table('WhatsAppNumberMapping')->where('phoneNumberId', $phoneNumberId)
                     ->where('isActive', true)->whereNull('removedAt')->first();
-                if (! $mapping) {
+                if (! $mapping || ! DB::table('AccountBook')->where('id', $mapping->accountBookId)->where('active', true)->exists()) {
                     continue;
                 }
                 $this->applyStatuses($mapping, is_array($value['statuses'] ?? null) ? $value['statuses'] : []);
@@ -91,13 +92,13 @@ class WhatsAppWebhookController extends Controller
             if (DB::table('TravelCommunicationLog')->where('providerMessageId', $providerId)->exists()) {
                 return false;
             }
-            $conversation = DB::table('TravelConversation')->where('mappingId', $mapping->id)->where('customerPhone', $phone)->first();
+            $conversation = DB::table('TravelConversation')->where('accountBookId', $mapping->accountBookId)->where('mappingId', $mapping->id)->where('customerPhone', $phone)->first();
             $staffId = $conversation?->assignedToUserId ?? $mapping->assignedStaffId;
-            $validStaff = $staffId ? DB::table('User')->where('accountBookId', $mapping->accountBookId)
-                ->where('id', $staffId)->where('active', true)->where('role', '!=', 'VIEWER')->exists() : false;
+            $validStaff = $staffId ? app(AgencyAccess::class)->staff($mapping->accountBookId)
+                ->where('id', $staffId)->where('active', true)->exists() : false;
             if (! $validStaff) {
-                $staffId = DB::table('User')->where('accountBookId', $mapping->accountBookId)
-                    ->where('active', true)->whereIn('role', ['OWNER', 'ADMIN', 'ACCOUNTANT', 'CLERK'])
+                $staffId = app(AgencyAccess::class)->staff($mapping->accountBookId)
+                    ->where('active', true)
                     ->orderBy('createdAt')->value('id');
             }
             abort_unless($staffId, 503);
@@ -159,7 +160,9 @@ class WhatsAppWebhookController extends Controller
             if (! isset($ranks[$next]) || ! isset($status['id'])) {
                 continue;
             }
-            $log = DB::table('TravelCommunicationLog as log')->join('TravelConversation as conversation', 'conversation.id', '=', 'log.conversationId')
+            $log = DB::table('TravelCommunicationLog as log')->join('TravelConversation as conversation', function ($join): void {
+                $join->on('conversation.id', '=', 'log.conversationId')->on('conversation.accountBookId', '=', 'log.accountBookId');
+            })
                 ->where('log.providerMessageId', $status['id'])->where('log.accountBookId', $mapping->accountBookId)
                 ->where('conversation.mappingId', $mapping->id)->first(['log.id', 'log.status']);
             if ($log && ($next === 'FAILED' || $ranks[$next] > ($ranks[$log->status] ?? 0))) {

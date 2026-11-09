@@ -224,7 +224,9 @@ class LeaveController extends Controller
     private function requestRow(Request $request, string $id, bool $review = false): object
     {
         $companyId = $request->attributes->get('atlas.company')->id;
-        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', 'employee.id', '=', 'leave.employeeId')
+        $query = DB::table('AtlasHrLeaveRequest as leave')->join('AtlasEmployee as employee', function ($join): void {
+            $join->on('employee.id', '=', 'leave.employeeId')->on('employee.accountBookId', '=', 'leave.accountBookId');
+        })
             ->where('leave.accountBookId', $companyId)->where('employee.accountBookId', $companyId)->where('leave.id', $id);
         RecordAccess::scope($request, $query, 'AtlasHrLeaveRequest', 'leave', $review);
 

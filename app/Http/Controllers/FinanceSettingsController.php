@@ -24,7 +24,9 @@ final class FinanceSettingsController extends Controller
     {
         $companyId = $this->authorizeFinance($request);
         $configured = DB::table('AtlasFinanceDocumentNumber as n')
-            ->leftJoin('AtlasBranch as b', 'b.id', '=', 'n.branchId')
+            ->leftJoin('AtlasBranch as b', function ($join): void {
+                $join->on('b.id', '=', 'n.branchId')->on('b.accountBookId', '=', 'n.accountBookId');
+            })
             ->where('n.accountBookId', $companyId)->whereIn('n.documentType', array_keys(self::DOCUMENT_TYPES))->orderBy('n.documentType')->orderBy('b.name')
             ->get(['n.id', 'n.branchId', 'n.branchKey', 'n.documentType', 'n.prefix', 'n.suffix', 'n.nextNumber', 'n.numberWidth', 'n.includeYear', 'n.editableOnEntry', 'b.name as branchName']);
         $configuredDefaults = $configured->where('branchKey', 'DEFAULT')->keyBy('documentType');

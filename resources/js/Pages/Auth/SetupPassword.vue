@@ -2,7 +2,7 @@
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import BrandLogo from '../../Components/BrandLogo.vue';
 
-const props = defineProps<{ token: string; recipient: { name: string; email: string } | null }>();
+const props = defineProps<{ token: string; recipient: { name: string; email: string; agencyCode: string } | null }>();
 const form = useForm({ password: '', password_confirmation: '' });
 const travelHeroImage = '/travel-login-hero-8k.png';
 const travelHeroImageWebp = '/travel-login-hero.webp';
@@ -52,6 +52,7 @@ const travelHeroImageWebp = '/travel-login-hero.webp';
                     <p class="text-xs font-semibold uppercase tracking-[0.18em] text-atlas-600">Account invitation</p>
                     <h2 class="mt-3 text-3xl font-semibold tracking-tight text-slate-950">Create your password</h2>
                     <p class="mt-3 text-sm leading-6 text-slate-500">{{ recipient ? `Hello ${recipient.name}. Choose at least 12 characters with letters and numbers.` : 'This invitation has expired or has already been used. Please ask your administrator for a new invitation.' }}</p>
+                    <p v-if="recipient" class="mt-4 text-sm text-slate-700">Agency code: <strong>{{ recipient.agencyCode }}</strong></p>
                     <form v-if="recipient" class="mt-7 space-y-5" @submit.prevent="form.post(`/account/setup/${token}`)">
                         <p v-if="form.errors.invitation" role="alert" class="text-sm text-rose-600">{{ form.errors.invitation }}</p>
                         <div>

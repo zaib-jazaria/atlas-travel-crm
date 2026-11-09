@@ -46,8 +46,12 @@ final class FinanceCashTransactionController extends Controller
             ->when($bankAccountCodes !== [], fn ($query) => $query->whereNotIn('code', $bankAccountCodes))
             ->whereNotIn('code', ['1200', '2000'])->orderBy('code')->get(['id', 'code', 'name', 'type', 'currency']);
         $transactions = RecordAccess::scope($request, DB::table('AtlasCashTransaction as t'), 'AtlasCashTransaction', 't')
-            ->join('BankAccount as b', 'b.id', '=', 't.cashBankAccountId')
-            ->join('Account as a', 'a.id', '=', 't.counterpartAccountId')
+            ->join('BankAccount as b', function ($join): void {
+                $join->on('b.id', '=', 't.cashBankAccountId')->on('b.accountBookId', '=', 't.accountBookId');
+            })
+            ->join('Account as a', function ($join): void {
+                $join->on('a.id', '=', 't.counterpartAccountId')->on('a.accountBookId', '=', 't.accountBookId');
+            })
             ->where('t.accountBookId', $companyId)->where('t.kind', $kind)
             ->orderByDesc('t.date')->orderByDesc('t.createdAt')->limit(100)
             ->get(['t.id', 't.number', 't.date', 't.amount', 't.description', 't.method', 't.reference', 't.status', 'b.name as cashBankAccountName', 'b.currency', 'a.code as counterpartCode', 'a.name as counterpartName']);
