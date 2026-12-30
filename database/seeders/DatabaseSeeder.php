@@ -10,7 +10,7 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        if (! app()->environment('local', 'testing')) {
+        if (! app()->environment('local', 'testing', 'Development')) {
             throw new \RuntimeException('The default Atlas seeder is for local and test databases only.');
         }
 

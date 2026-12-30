@@ -45,7 +45,7 @@ final class AtlasTravelFinanceDemoDataSeeder extends Seeder
 
     public function run(): void
     {
-        if (! app()->environment('local', 'testing')) {
+        if (! app()->environment('local', 'testing', 'Development')) {
             throw new \RuntimeException('Atlas travel and finance demo data may only be seeded in local or testing environments.');
         }
 

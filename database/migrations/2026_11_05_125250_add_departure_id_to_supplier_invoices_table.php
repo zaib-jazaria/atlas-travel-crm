@@ -6,24 +6,22 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
-        Schema::table('SupplierInvoice', function (Blueprint $table) {
-            $table->string('departureId', 36)->nullable()->index();
-        });
+        if (!Schema::hasColumn('SupplierInvoice', 'departureId')) {
+            Schema::table('SupplierInvoice', function (Blueprint $table) {
+                $table->string('departureId', 36)->nullable()->index();
+            });
+        }
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
-        Schema::table('SupplierInvoice', function (Blueprint $table) {
-            $table->dropIndex(['departureId']);
-            $table->dropColumn('departureId');
-        });
+        if (Schema::hasColumn('SupplierInvoice', 'departureId')) {
+            Schema::table('SupplierInvoice', function (Blueprint $table) {
+                $table->dropIndex(['departureId']);
+                $table->dropColumn('departureId');
+            });
+        }
     }
 };
