@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'platform_owner' => [
+        'database' => env('ATLAS_PLATFORM_OWNER_DATABASE'),
+        'name' => env('ATLAS_PLATFORM_OWNER_NAME'),
+        'email' => env('ATLAS_PLATFORM_OWNER_EMAIL'),
+        'password' => env('ATLAS_PLATFORM_OWNER_PASSWORD'),
+    ],
     'legacy_upload_dir' => env('ATLAS_LEGACY_UPLOAD_DIR', '/var/lib/vibe/uploads'),
     'public_url' => rtrim((string) env('ATLAS_PUBLIC_URL', env('APP_URL', 'http://localhost')), '/'),
     'whatsapp' => [

@@ -45,20 +45,32 @@ class PlatformOwnerBootstrapTest extends TestCase
 
     private function seedOwner(string $email, string $password = self::PASSWORD): void
     {
-        $variables = ['DATABASE' => ':memory:', 'NAME' => 'Platform Operator', 'EMAIL' => $email, 'PASSWORD' => $password];
-        $original = [];
-        foreach ($variables as $key => $value) {
-            $variable = 'ATLAS_PLATFORM_OWNER_'.$key;
-            $original[$variable] = getenv($variable);
-            putenv($variable.'='.$value);
-        }
-        try {
-            app()->call([new PlatformOwnerSeeder, 'run']);
-        } finally {
-            foreach ($original as $variable => $value) {
-                putenv($value === false ? $variable : $variable.'='.$value);
-            }
-        }
+        config(['atlas.platform_owner' => [
+            'database' => ':memory:',
+            'name' => 'Platform Operator',
+            'email' => $email,
+            'password' => $password,
+        ]]);
+        $this->seed(PlatformOwnerSeeder::class);
+    }
+
+    public function test_seeding_preserves_an_owner_created_by_console(): void
+    {
+        $this->bootstrap()->assertSuccessful();
+        $this->seedOwner('owner@example.test', 'DifferentTestPassword123!');
+
+        $owner = User::query()->whereNull('accountBookId')->sole();
+        $this->assertTrue(Hash::check(self::PASSWORD, $owner->passwordHash));
+        $this->assertDatabaseCount('platform_access_audits', 1);
+    }
+
+    public function test_production_seeding_rejects_sqlite_before_writing_any_data(): void
+    {
+        $this->app['env'] = 'production';
+        config(['atlas.platform_owner.database' => ':memory:']);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('explicitly named PostgreSQL database');
+        $this->artisan('db:seed', ['--force' => true, '--no-interaction' => true])->run();
     }
 
     public function test_seeder_creates_one_central_identity_and_repeat_does_not_reset_it(): void

@@ -10,10 +10,10 @@ class PlatformOwnerSeeder extends Seeder
     public function run(PlatformOwnerBootstrap $bootstrap): void
     {
         $bootstrap->provision(
-            (string) getenv('ATLAS_PLATFORM_OWNER_DATABASE'),
-            (string) getenv('ATLAS_PLATFORM_OWNER_NAME'),
-            (string) getenv('ATLAS_PLATFORM_OWNER_EMAIL'),
-            (string) getenv('ATLAS_PLATFORM_OWNER_PASSWORD'),
+            (string) config('atlas.platform_owner.database'),
+            (string) config('atlas.platform_owner.name'),
+            (string) config('atlas.platform_owner.email'),
+            (string) config('atlas.platform_owner.password'),
             seeding: true,
         );
     }
